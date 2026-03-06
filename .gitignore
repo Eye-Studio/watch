@@ -1,0 +1,17 @@
+.DS_Store
+.pnpm-store/
+
+node_modules/
+**/node_modules/
+
+dist/
+**/dist/
+coverage/
+**/coverage/
+
+.env
+.env.*
+!.env.example
+
+*.log
+pnpm-debug.log*

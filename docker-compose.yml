@@ -1,0 +1,42 @@
+services:
+  server:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+    container_name: cinema_server
+    environment:
+      PORT: 3000
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      REDIS_URL: redis://redis:6379
+      ROOM_STATE_TTL_SEC: ${ROOM_STATE_TTL_SEC:-86400}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    container_name: cinema_web
+    depends_on:
+      - server
+    ports:
+      - "${LOCAL_WEB_PORT:-3100}:80"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: cinema_redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - cinema_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  cinema_redis_data:

@@ -1,0 +1,266 @@
+import { Injectable } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+import { RedisService } from './redis.service';
+
+export type DeviceType = 'phone' | 'tv';
+export type DeviceState = 'idle' | 'waiter' | 'in_room' | 'offline';
+export type SourceType = 'url' | 'webrtc_file' | 'webrtc_camera';
+
+export interface RoomPlaybackState {
+  positionMs: number;
+  paused: boolean;
+  updatedAt: number;
+}
+
+export interface RoomSourceState {
+  sourceType: SourceType;
+  mediaUrl?: string;
+  publisherSocketId?: string;
+}
+
+export interface RoomMember {
+  deviceId: string;
+  socketId: string;
+  deviceType: DeviceType;
+  userName?: string;
+  joinedAt: number;
+}
+
+export interface CinemaRoom {
+  roomId: string;
+  createdAt: number;
+  updatedAt: number;
+  source: RoomSourceState;
+  playback: RoomPlaybackState;
+  members: RoomMember[];
+}
+
+export interface DevicePresence {
+  deviceId: string;
+  deviceType: DeviceType;
+  state: DeviceState;
+  roomId: string | null;
+  socketId: string;
+  updatedAt: number;
+}
+
+interface WaiterRecord {
+  waiterToken: string;
+  deviceId: string;
+  deviceType: DeviceType;
+  socketId: string;
+  createdAt: number;
+}
+
+@Injectable()
+export class CinemaRoomService {
+  private readonly roomTtlSec = Number(process.env.ROOM_STATE_TTL_SEC ?? 86400);
+  private readonly inviteTtlSec = Number(process.env.INVITE_TTL_SEC ?? 600);
+  private readonly waiterTtlSec = Number(process.env.WAITER_TTL_SEC ?? 600);
+  private readonly deviceTtlSec = Number(process.env.DEVICE_STATE_TTL_SEC ?? 86400);
+
+  constructor(private readonly redisService: RedisService) {}
+
+  private roomKey(roomId: string) {
+    return `cinema:v1:room:${roomId}`;
+  }
+
+  private inviteKey(token: string) {
+    return `cinema:v1:invite:${token}`;
+  }
+
+  private waiterKey(token: string) {
+    return `cinema:v1:waiter:${token}`;
+  }
+
+  private deviceKey(deviceId: string) {
+    return `cinema:v1:device:${deviceId}`;
+  }
+
+  private roomToken() {
+    return randomBytes(6).toString('base64url');
+  }
+
+  private inviteToken() {
+    return randomBytes(24).toString('base64url');
+  }
+
+  private parseJson<T>(raw: string | null): T | null {
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  }
+
+  async createRoom(params: {
+    sourceType: SourceType;
+    mediaUrl?: string;
+    publisherSocketId?: string;
+  }) {
+    const now = Date.now();
+    const roomId = this.roomToken();
+    const inviteToken = this.inviteToken();
+
+    const room: CinemaRoom = {
+      roomId,
+      createdAt: now,
+      updatedAt: now,
+      source: {
+        sourceType: params.sourceType,
+        mediaUrl: params.mediaUrl,
+        publisherSocketId: params.publisherSocketId,
+      },
+      playback: {
+        positionMs: 0,
+        paused: true,
+        updatedAt: now,
+      },
+      members: [],
+    };
+
+    const client = this.redisService.getClient();
+    await client.set(this.roomKey(roomId), JSON.stringify(room), { EX: this.roomTtlSec });
+    await client.set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });
+
+    return { room, inviteToken };
+  }
+
+  async getRoom(roomId: string) {
+    const raw = await this.redisService.getClient().get(this.roomKey(roomId));
+    return this.parseJson<CinemaRoom>(raw);
+  }
+
+  async saveRoom(room: CinemaRoom) {
+    await this.redisService
+      .getClient()
+      .set(this.roomKey(room.roomId), JSON.stringify(room), { EX: this.roomTtlSec });
+  }
+
+  async getRoomIdByInvite(inviteToken: string) {
+    return this.redisService.getClient().get(this.inviteKey(inviteToken));
+  }
+
+  async addMember(roomId: string, member: Omit<RoomMember, 'joinedAt'>) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+
+    const now = Date.now();
+    room.members = room.members.filter((existing) => existing.deviceId !== member.deviceId);
+    room.members.push({
+      ...member,
+      joinedAt: now,
+    });
+    room.updatedAt = now;
+    await this.saveRoom(room);
+
+    return room;
+  }
+
+  async removeMemberBySocket(roomId: string, socketId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+
+    const prevLen = room.members.length;
+    room.members = room.members.filter((member) => member.socketId !== socketId);
+    if (room.members.length === prevLen) return room;
+
+    if (room.members.length === 0) {
+      await this.redisService.getClient().del(this.roomKey(roomId));
+      return null;
+    }
+
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
+    return room;
+  }
+
+  async isMember(roomId: string, deviceId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return false;
+    return room.members.some((member) => member.deviceId === deviceId);
+  }
+
+  async updateSource(
+    roomId: string,
+    source: { sourceType: SourceType; mediaUrl?: string; publisherSocketId?: string },
+  ) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+
+    const now = Date.now();
+    room.source = {
+      sourceType: source.sourceType,
+      mediaUrl: source.mediaUrl,
+      publisherSocketId: source.publisherSocketId,
+    };
+    room.playback = {
+      positionMs: 0,
+      paused: true,
+      updatedAt: now,
+    };
+    room.updatedAt = now;
+    await this.saveRoom(room);
+    return room;
+  }
+
+  async updatePlayback(roomId: string, patch: Partial<Pick<RoomPlaybackState, 'positionMs' | 'paused'>>) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+
+    room.playback = {
+      ...room.playback,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
+    return room;
+  }
+
+  async registerWaiter(params: { deviceId: string; deviceType: DeviceType; socketId: string }) {
+    const waiterToken = this.inviteToken();
+    const record: WaiterRecord = {
+      waiterToken,
+      deviceId: params.deviceId,
+      deviceType: params.deviceType,
+      socketId: params.socketId,
+      createdAt: Date.now(),
+    };
+
+    await this.redisService
+      .getClient()
+      .set(this.waiterKey(waiterToken), JSON.stringify(record), { EX: this.waiterTtlSec });
+
+    return record;
+  }
+
+  async consumeWaiter(waiterToken: string) {
+    const client = this.redisService.getClient();
+    const key = this.waiterKey(waiterToken);
+    const raw = await client.get(key);
+    if (!raw) return null;
+    await client.del(key);
+    return this.parseJson<WaiterRecord>(raw);
+  }
+
+  async upsertDevice(
+    deviceId: string,
+    patch: Partial<Pick<DevicePresence, 'deviceType' | 'state' | 'roomId' | 'socketId'>>,
+  ) {
+    const client = this.redisService.getClient();
+    const key = this.deviceKey(deviceId);
+    const prevRaw = await client.get(key);
+    const prev = this.parseJson<DevicePresence>(prevRaw);
+    const now = Date.now();
+
+    const next: DevicePresence = {
+      deviceId,
+      deviceType: patch.deviceType ?? prev?.deviceType ?? 'phone',
+      state: patch.state ?? prev?.state ?? 'idle',
+      roomId: patch.roomId ?? prev?.roomId ?? null,
+      socketId: patch.socketId ?? prev?.socketId ?? '',
+      updatedAt: now,
+    };
+
+    await client.set(key, JSON.stringify(next), { EX: this.deviceTtlSec });
+    return next;
+  }
+}

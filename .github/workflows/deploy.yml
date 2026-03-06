@@ -1,0 +1,272 @@
+name: Deploy
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "apps/server/**"
+      - "apps/web/**"
+      - "deploy/**"
+      - ".github/workflows/deploy.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-push:
+    runs-on: self-hosted
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      telegram_message_id: ${{ steps.telegram_start.outputs.message_id }}
+      started_at: ${{ steps.telegram_start.outputs.started_at }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Notify Telegram (build started card)
+        id: telegram_start
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          started_at="$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+          echo "started_at=$started_at" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ]; then
+            echo "message_id=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "⚪ <b>Watch Project</b>" \
+            "<b>Status:</b> Build started" \
+            "<b>Started:</b> ${started_at}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+
+          response="$(curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true")"
+
+          message_id="$(echo "$response" | sed -n 's/.*"message_id":\([0-9]\+\).*/\1/p' | head -n1)"
+          echo "message_id=$message_id" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        run: echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Login GHCR (push)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push server image
+        run: |
+          docker build -f apps/server/Dockerfile \
+            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-server \
+            apps/server
+          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-server
+
+      - name: Build and push web image
+        run: |
+          docker build -f apps/web/Dockerfile \
+            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-web \
+            apps/web
+          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-web
+
+      - name: Notify Telegram (build failed)
+        if: ${{ failure() && steps.telegram_start.outputs.message_id != '' }}
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          MESSAGE_ID: ${{ steps.telegram_start.outputs.message_id }}
+          STARTED_AT: ${{ steps.telegram_start.outputs.started_at }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "🔴 <b>Watch Project</b>" \
+            "<b>Status:</b> Build failed" \
+            "<b>Started:</b> ${STARTED_AT}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+
+          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "message_id=${MESSAGE_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true" >/dev/null
+
+      - name: Notify Telegram (build cancelled)
+        if: ${{ cancelled() && steps.telegram_start.outputs.message_id != '' }}
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          MESSAGE_ID: ${{ steps.telegram_start.outputs.message_id }}
+          STARTED_AT: ${{ steps.telegram_start.outputs.started_at }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "⚫ <b>Watch Project</b>" \
+            "<b>Status:</b> Build cancelled" \
+            "<b>Started:</b> ${STARTED_AT}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+
+          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "message_id=${MESSAGE_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true" >/dev/null
+
+  deploy:
+    runs-on: self-hosted
+    needs: [build-push]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Notify Telegram (deploy started)
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
+          STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "⚪ <b>Watch Project</b>" \
+            "<b>Status:</b> Build finished, deploy started" \
+            "<b>Started:</b> ${STARTED_AT}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "message_id=${MESSAGE_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true" >/dev/null
+
+      - name: Upload compose file
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ vars.SSH_PORT }}
+          source: "deploy/docker-compose.prod.yml"
+          target: "${{ vars.SERVER_DIR }}"
+          strip_components: 1
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ vars.SSH_PORT }}
+          script: |
+            set -e
+            mkdir -p "${{ vars.SERVER_DIR }}"
+            cd "${{ vars.SERVER_DIR }}"
+
+            cat > .env << 'EOF'
+            GHCR_OWNER=${{ vars.GHCR_OWNER }}
+            GHCR_REPO=${{ vars.GHCR_REPO }}
+            IMAGE_TAG=${{ needs.build-push.outputs.tag }}
+            PROJECT_WATCH_DOMAIN=${{ vars.PROJECT_WATCH_DOMAIN }}
+            PROJECT_WATCH_PORT=${{ vars.PROJECT_WATCH_PORT }}
+            ROOM_STATE_TTL_SEC=${{ vars.ROOM_STATE_TTL_SEC }}
+            REDIS_URL=${{ secrets.REDIS_URL }}
+            EOF
+
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ vars.GHCR_OWNER }}" --password-stdin
+
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env pull
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env ps
+
+      - name: Notify Telegram (deployed)
+        if: ${{ success() }}
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
+          STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "🟢 <b>Watch Project</b>" \
+            "<b>Status:</b> Deployed successfully" \
+            "<b>Started:</b> ${STARTED_AT}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "message_id=${MESSAGE_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true" >/dev/null
+
+      - name: Notify Telegram (deploy failed)
+        if: ${{ failure() }}
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
+          STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "🔴 <b>Watch Project</b>" \
+            "<b>Status:</b> Deploy failed" \
+            "<b>Started:</b> ${STARTED_AT}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "message_id=${MESSAGE_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true" >/dev/null
+
+      - name: Notify Telegram (deploy cancelled)
+        if: ${{ cancelled() }}
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
+          STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          text="$(printf '%s\n%s\n%s\n%s\n%s' \
+            "⚫ <b>Watch Project</b>" \
+            "<b>Status:</b> Deploy cancelled" \
+            "<b>Started:</b> ${STARTED_AT}" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
+          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+            -d "chat_id=${TG_CHAT_ID}" \
+            -d "message_id=${MESSAGE_ID}" \
+            -d "parse_mode=HTML" \
+            --data-urlencode "text=${text}" \
+            -d "disable_web_page_preview=true" >/dev/null
