@@ -1,6 +1,6 @@
 services:
-  server:
-    image: ghcr.io/${GHCR_OWNER}/${GHCR_REPO}:${IMAGE_TAG}-server
+  backend:
+    image: ghcr.io/${GHCR_OWNER}/${GHCR_REPO}-backend:${IMAGE_TAG}
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -13,12 +13,19 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  web:
-    image: ghcr.io/${GHCR_OWNER}/${GHCR_REPO}:${IMAGE_TAG}-web
-    depends_on:
-      - server
+  frontend:
+    image: ghcr.io/${GHCR_OWNER}/${GHCR_REPO}-frontend:${IMAGE_TAG}
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
     ports:
       - "${PROJECT_WATCH_PORT:-3100}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+      - frontend
     restart: unless-stopped
 
   redis:

@@ -32,11 +32,14 @@ jobs:
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           started_at="$(date -u +'%Y-%m-%d %H:%M:%S UTC')"
           echo "started_at=$started_at" >> "$GITHUB_OUTPUT"
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
 
           if [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ]; then
             echo "message_id=" >> "$GITHUB_OUTPUT"
@@ -47,7 +50,7 @@ jobs:
             "⚪ <b>Watch Project</b>" \
             "<b>Status:</b> Build started" \
             "<b>Started:</b> ${started_at}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
 
           response="$(curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
@@ -72,16 +75,16 @@ jobs:
       - name: Build and push server image
         run: |
           docker build -f apps/server/Dockerfile \
-            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-server \
+            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-backend:${{ steps.meta.outputs.tag }} \
             apps/server
-          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-server
+          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-backend:${{ steps.meta.outputs.tag }}
 
       - name: Build and push web image
         run: |
           docker build -f apps/web/Dockerfile \
-            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-web \
+            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-frontend:${{ steps.meta.outputs.tag }} \
             apps/web
-          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}:${{ steps.meta.outputs.tag }}-web
+          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-frontend:${{ steps.meta.outputs.tag }}
 
       - name: Notify Telegram (build failed)
         if: ${{ failure() && steps.telegram_start.outputs.message_id != '' }}
@@ -90,14 +93,17 @@ jobs:
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ steps.telegram_start.outputs.message_id }}
           STARTED_AT: ${{ steps.telegram_start.outputs.started_at }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
           text="$(printf '%s\n%s\n%s\n%s\n%s' \
             "🔴 <b>Watch Project</b>" \
             "<b>Status:</b> Build failed" \
             "<b>Started:</b> ${STARTED_AT}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
 
           curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
@@ -114,14 +120,17 @@ jobs:
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ steps.telegram_start.outputs.message_id }}
           STARTED_AT: ${{ steps.telegram_start.outputs.started_at }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
           text="$(printf '%s\n%s\n%s\n%s\n%s' \
             "⚫ <b>Watch Project</b>" \
             "<b>Status:</b> Build cancelled" \
             "<b>Started:</b> ${STARTED_AT}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
 
           curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
@@ -143,15 +152,18 @@ jobs:
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
           STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
           text="$(printf '%s\n%s\n%s\n%s\n%s' \
             "⚪ <b>Watch Project</b>" \
             "<b>Status:</b> Build finished, deploy started" \
             "<b>Started:</b> ${STARTED_AT}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
           curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
@@ -167,7 +179,7 @@ jobs:
           username: ${{ vars.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: ${{ vars.SSH_PORT }}
-          source: "deploy/docker-compose.prod.yml"
+          source: "deploy/docker-compose.prod.yml,deploy/nginx.conf"
           target: "${{ vars.SERVER_DIR }}"
           strip_components: 1
 
@@ -206,15 +218,18 @@ jobs:
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
           STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
           text="$(printf '%s\n%s\n%s\n%s\n%s' \
             "🟢 <b>Watch Project</b>" \
             "<b>Status:</b> Deployed successfully" \
             "<b>Started:</b> ${STARTED_AT}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
           curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
@@ -230,15 +245,18 @@ jobs:
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
           STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
           text="$(printf '%s\n%s\n%s\n%s\n%s' \
             "🔴 <b>Watch Project</b>" \
             "<b>Status:</b> Deploy failed" \
             "<b>Started:</b> ${STARTED_AT}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
           curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
@@ -254,15 +272,18 @@ jobs:
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           MESSAGE_ID: ${{ needs.build-push.outputs.telegram_message_id }}
           STARTED_AT: ${{ needs.build-push.outputs.started_at }}
+          COMMIT_LABEL: ${{ github.event.head_commit.message }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           [ -z "$TG_BOT_TOKEN" ] || [ -z "$TG_CHAT_ID" ] || [ -z "$MESSAGE_ID" ] && exit 0
+          commit_label="$(printf '%s' "$COMMIT_LABEL" | head -n1)"
+          [ -z "$commit_label" ] && commit_label="$GITHUB_SHA"
           text="$(printf '%s\n%s\n%s\n%s\n%s' \
             "⚫ <b>Watch Project</b>" \
             "<b>Status:</b> Deploy cancelled" \
             "<b>Started:</b> ${STARTED_AT}" \
-            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${GITHUB_SHA}</a>" \
+            "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
           curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
