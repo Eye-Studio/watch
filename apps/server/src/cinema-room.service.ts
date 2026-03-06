@@ -9,12 +9,15 @@ export type SourceType = 'url' | 'webrtc_file' | 'webrtc_camera';
 export interface RoomPlaybackState {
   positionMs: number;
   paused: boolean;
+  anchorStartedAtMs?: number | null;
+  anchorPositionMs?: number | null;
   updatedAt: number;
 }
 
 export interface RoomSourceState {
   sourceType: SourceType;
   mediaUrl?: string;
+  durationMs?: number;
   publisherSocketId?: string;
 }
 
@@ -93,12 +96,14 @@ export class CinemaRoomService {
   async createRoom(params: {
     sourceType: SourceType;
     mediaUrl?: string;
+    durationMs?: number;
     publisherSocketId?: string;
   }) {
     const now = Date.now();
     const roomId = this.roomToken();
     const inviteToken = this.inviteToken();
 
+    const startsPlaying = params.sourceType === 'webrtc_file';
     const room: CinemaRoom = {
       roomId,
       createdAt: now,
@@ -106,11 +111,14 @@ export class CinemaRoomService {
       source: {
         sourceType: params.sourceType,
         mediaUrl: params.mediaUrl,
+        durationMs: params.durationMs,
         publisherSocketId: params.publisherSocketId,
       },
       playback: {
         positionMs: 0,
-        paused: true,
+        paused: !startsPlaying,
+        anchorStartedAtMs: startsPlaying ? now : null,
+        anchorPositionMs: startsPlaying ? 0 : null,
         updatedAt: now,
       },
       members: [],
@@ -143,7 +151,8 @@ export class CinemaRoomService {
     if (!room) return null;
 
     const now = Date.now();
-    room.members = room.members.filter((existing) => existing.deviceId !== member.deviceId);
+    // Replace by socketId only (same tab re-join). Allow multiple members per deviceId (e.g. two tabs).
+    room.members = room.members.filter((existing) => existing.socketId !== member.socketId);
     room.members.push({
       ...member,
       joinedAt: now,
@@ -162,13 +171,28 @@ export class CinemaRoomService {
     room.members = room.members.filter((member) => member.socketId !== socketId);
     if (room.members.length === prevLen) return room;
 
-    if (room.members.length === 0) {
-      await this.redisService.getClient().del(this.roomKey(roomId));
-      return null;
-    }
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
+    return room;
+  }
+
+  async removeMemberByDevice(roomId: string, deviceId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+
+    const prevLen = room.members.length;
+    room.members = room.members.filter((member) => member.deviceId !== deviceId);
+    if (room.members.length === prevLen) return room;
 
     room.updatedAt = Date.now();
     await this.saveRoom(room);
+    return room;
+  }
+
+  async closeRoom(roomId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    await this.redisService.getClient().del(this.roomKey(roomId));
     return room;
   }
 
@@ -180,20 +204,29 @@ export class CinemaRoomService {
 
   async updateSource(
     roomId: string,
-    source: { sourceType: SourceType; mediaUrl?: string; publisherSocketId?: string },
+    source: {
+      sourceType: SourceType;
+      mediaUrl?: string;
+      durationMs?: number;
+      publisherSocketId?: string;
+    },
   ) {
     const room = await this.getRoom(roomId);
     if (!room) return null;
 
     const now = Date.now();
+    const startsPlaying = source.sourceType === 'webrtc_file';
     room.source = {
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
+      durationMs: source.durationMs,
       publisherSocketId: source.publisherSocketId,
     };
     room.playback = {
       positionMs: 0,
-      paused: true,
+      paused: !startsPlaying,
+      anchorStartedAtMs: startsPlaying ? now : null,
+      anchorPositionMs: startsPlaying ? 0 : null,
       updatedAt: now,
     };
     room.updatedAt = now;
@@ -201,7 +234,15 @@ export class CinemaRoomService {
     return room;
   }
 
-  async updatePlayback(roomId: string, patch: Partial<Pick<RoomPlaybackState, 'positionMs' | 'paused'>>) {
+  async updatePlayback(
+    roomId: string,
+    patch: Partial<
+      Pick<
+        RoomPlaybackState,
+        'positionMs' | 'paused' | 'anchorStartedAtMs' | 'anchorPositionMs'
+      >
+    >,
+  ) {
     const room = await this.getRoom(roomId);
     if (!room) return null;
 

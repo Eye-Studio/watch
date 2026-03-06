@@ -2,22 +2,49 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   AppBar,
+  Backdrop,
   Box,
   Button,
-  Card,
-  CardContent,
   Chip,
   CircularProgress,
   Container,
-  Divider,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Fab,
+  Menu,
+  MenuItem,
   Paper,
+  SpeedDial,
+  SpeedDialAction,
+  SpeedDialIcon,
   Slider,
+  Snackbar,
   Stack,
   TextField,
+  Tooltip,
   Toolbar,
   Typography,
 } from '@mui/material';
+import { ThemeProvider, createTheme } from '@mui/material/styles';
+import AddLinkIcon from '@mui/icons-material/AddLink';
+import ExitToAppIcon from '@mui/icons-material/ExitToApp';
+import FolderOpenIcon from '@mui/icons-material/FolderOpen';
+import GroupAddIcon from '@mui/icons-material/GroupAdd';
+import LinkIcon from '@mui/icons-material/Link';
+import PauseIcon from '@mui/icons-material/Pause';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import QrCode2Icon from '@mui/icons-material/QrCode2';
+import QrCodeScannerIcon from '@mui/icons-material/QrCodeScanner';
+import StopCircleIcon from '@mui/icons-material/StopCircle';
+import VideocamIcon from '@mui/icons-material/Videocam';
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
+import HighQualityIcon from '@mui/icons-material/HighQuality';
+import AudiotrackIcon from '@mui/icons-material/Audiotrack';
 import { io, Socket } from 'socket.io-client';
+import { FitScreen } from '@mui/icons-material';
+import type Hls from 'hls.js';
 
 type DeviceType = 'phone' | 'tv';
 type SourceType = 'url' | 'webrtc_file' | 'webrtc_camera';
@@ -35,10 +62,14 @@ interface JoinedRoomPayload {
     source: {
       sourceType: SourceType;
       mediaUrl?: string;
+      durationMs?: number;
+      publisherSocketId?: string;
     };
     playback?: {
       positionMs: number;
       paused: boolean;
+      anchorStartedAtMs?: number | null;
+      anchorPositionMs?: number | null;
     };
     members: RoomMember[];
   };
@@ -82,19 +113,50 @@ interface SignalPayload {
 
 interface MediaStateChangedPayload {
   roomId: string;
+  action?: 'play' | 'pause' | 'seek' | 'sync';
   source: {
     sourceType: SourceType;
     mediaUrl?: string;
+    durationMs?: number;
+    publisherSocketId?: string;
   };
   playback: {
     positionMs: number;
     paused: boolean;
+    anchorStartedAtMs?: number | null;
+    anchorPositionMs?: number | null;
   };
+}
+
+interface MediaControlRequestedPayload {
+  roomId: string;
+  action: 'play' | 'pause' | 'seek';
+  positionMs: number;
 }
 
 interface StreamableVideoElement extends HTMLVideoElement {
   captureStream?: () => MediaStream;
   mozCaptureStream?: () => MediaStream;
+}
+
+interface NativeAudioTrackLike {
+  id?: string;
+  label?: string;
+  language?: string;
+  enabled: boolean;
+}
+
+interface AudioTrackHostVideoElement extends HTMLVideoElement {
+  audioTracks?: ArrayLike<NativeAudioTrackLike>;
+}
+
+interface FullscreenElementLike extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenDocumentLike extends Document {
+  webkitExitFullscreen?: () => Promise<void> | void;
+  webkitFullscreenElement?: Element | null;
 }
 
 interface BarcodeDetectionResult {
@@ -108,6 +170,20 @@ interface BarcodeDetectorLike {
 interface BarcodeDetectorConstructor {
   new (options?: { formats?: string[] }): BarcodeDetectorLike;
 }
+
+interface QualityOption {
+  level: number;
+  label: string;
+}
+
+interface AudioTrackOption {
+  index: number;
+  label: string;
+}
+
+const webrtcLog = (...args: unknown[]) => {
+  console.log('[WebRTC]', new Date().toISOString().slice(11, 23), ...args);
+};
 
 const getBarcodeDetectorCtor = (): BarcodeDetectorConstructor | null => {
   const detector = (
@@ -131,38 +207,91 @@ const guessDeviceType = (): DeviceType => {
   return isMobile ? 'phone' : 'tv';
 };
 
-const StreamVideo: React.FC<{ stream: MediaStream; muted: boolean; compact: boolean }> = ({
-  stream,
-  muted,
-  compact,
-}) => {
+const formatPlaybackClock = (ms: number, withHours: boolean) => {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (withHours) {
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  const mm = Math.floor(totalSeconds / 60);
+  return `${String(mm).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+};
+
+const normalizeDurationMs = (durationMs?: number | null) => {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs)) return 0;
+  if (durationMs <= 0) return 0;
+  return Math.round(durationMs);
+};
+
+const isLikelyHlsUrl = (url: string) => {
+  const clean = url.split('?')[0]?.toLowerCase() ?? '';
+  return clean.endsWith('.m3u8') || clean.endsWith('.m3u');
+};
+
+const formatQualityLabel = (height?: number, bitrate?: number, fallback = 'Level') => {
+  const parts: string[] = [];
+  if (typeof height === 'number' && Number.isFinite(height) && height > 0) {
+    parts.push(`${Math.round(height)}p`);
+  }
+  if (typeof bitrate === 'number' && Number.isFinite(bitrate) && bitrate > 0) {
+    parts.push(`${Math.round(bitrate / 1000)} kbps`);
+  }
+  return parts.length ? parts.join(' · ') : fallback;
+};
+
+const FullscreenStreamVideo: React.FC<{ stream: MediaStream; muted: boolean }> = ({ stream, muted }) => {
   const ref = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    if (!ref.current) return;
-    ref.current.srcObject = stream;
-  }, [stream]);
+    const video = ref.current;
+    if (!video) return;
+
+    video.muted = muted;
+    video.srcObject = stream;
+    void video.play().catch(() => {
+      video.muted = true;
+      void video.play().catch(() => undefined);
+    });
+  }, [stream, muted]);
 
   return (
-    <Paper variant="outlined" sx={{ p: 1.5 }}>
-      <video
-        ref={ref}
-        playsInline
-        autoPlay
-        controls
-        muted={muted}
-        style={{ width: '100%', maxHeight: compact ? 220 : 380, borderRadius: 8, background: '#000' }}
-      />
-    </Paper>
+    <video
+      ref={ref}
+      playsInline
+      autoPlay
+      muted={muted}
+      style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+    />
   );
 };
+
+const lightTheme = createTheme({
+  palette: {
+    mode: 'dark',
+    background: {
+      default: '#000000',
+      paper: '#0a0a0a',
+    },
+  },
+  shape: {
+    borderRadius: 14,
+  },
+});
 
 const App: React.FC = () => {
   const socketRef = useRef<Socket | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
+  const roomIdRef = useRef<string | null>(null);
+  const sourceTypeRef = useRef<SourceType | null>(null);
+  const sourcePublisherSocketIdRef = useRef<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
   const scannerStreamRef = useRef<MediaStream | null>(null);
   const scannerTimerRef = useRef<number | null>(null);
@@ -173,10 +302,29 @@ const App: React.FC = () => {
   const isMobileClient = deviceType === 'phone';
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
 
-  const inviteTokenFromUrl = useMemo(() => {
+  const getInviteTokenFromUrl = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
     return (params.get('token') ?? params.get('inviteToken') ?? '').trim();
   }, []);
+
+  const replaceBrowserUrl = useCallback((nextPath: string) => {
+    const target = nextPath || '/';
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (current === target) return;
+    window.history.replaceState({}, '', target);
+  }, []);
+
+  const replaceBrowserUrlFromInviteLink = useCallback(
+    (inviteLink: string) => {
+      try {
+        const parsed = new URL(inviteLink, window.location.origin);
+        replaceBrowserUrl(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+      } catch {
+        replaceBrowserUrl('/');
+      }
+    },
+    [replaceBrowserUrl],
+  );
 
   const [connected, setConnected] = useState(false);
   const [userName, setUserName] = useState(initialUserName);
@@ -186,11 +334,15 @@ const App: React.FC = () => {
   const [urlToPlay, setUrlToPlay] = useState('');
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
+  const [sourcePublisherSocketId, setSourcePublisherSocketId] = useState<string | null>(null);
+  const [playbackDurationMs, setPlaybackDurationMs] = useState(0);
+  const [playbackAnchorStartedAtMs, setPlaybackAnchorStartedAtMs] = useState<number | null>(null);
+  const [playbackAnchorPositionMs, setPlaybackAnchorPositionMs] = useState<number | null>(null);
   const [status, setStatus] = useState('Idle');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [joinTokenInput, setJoinTokenInput] = useState('');
   const [claimTokenInput, setClaimTokenInput] = useState('');
-  const [localFileUrl, setLocalFileUrl] = useState<string | null>(null);
+  const localFileUrlRef = useRef<string | null>(null);
   const [localPreviewStream, setLocalPreviewStream] = useState<MediaStream | null>(null);
   const [playbackPositionMs, setPlaybackPositionMs] = useState(0);
   const [isPlaybackPaused, setIsPlaybackPaused] = useState(true);
@@ -199,13 +351,412 @@ const App: React.FC = () => {
   const [scannerError, setScannerError] = useState<string | null>(null);
   const [scannerMode, setScannerMode] = useState<'join' | 'claim'>('join');
   const [scannerLoading, setScannerLoading] = useState(false);
+  const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
+  const [joinDialogOpen, setJoinDialogOpen] = useState(false);
+  const [urlDialogOpen, setUrlDialogOpen] = useState(false);
+  const [claimDialogOpen, setClaimDialogOpen] = useState(false);
+  const [controlsFabOpen, setControlsFabOpen] = useState(false);
+  const [qrDialogOpen, setQrDialogOpen] = useState(false);
+  const [topChromeVisible, setTopChromeVisible] = useState(false);
+  const [bottomChromeVisible, setBottomChromeVisible] = useState(false);
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+  const [qualityOptions, setQualityOptions] = useState<QualityOption[]>([]);
+  const [selectedQualityLevel, setSelectedQualityLevel] = useState(-1);
+  const [audioTrackOptions, setAudioTrackOptions] = useState<AudioTrackOption[]>([]);
+  const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
+  const [qualityMenuAnchor, setQualityMenuAnchor] = useState<HTMLElement | null>(null);
+  const [audioMenuAnchor, setAudioMenuAnchor] = useState<HTMLElement | null>(null);
+  const playerShellRef = useRef<HTMLDivElement | null>(null);
+  const bottomChromeHideTimerRef = useRef<number | null>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const usingNativeAudioTracksRef = useRef(false);
+  const closeControlsFab = useCallback(() => {
+    setControlsFabOpen(false);
+  }, []);
+  const updatePlaybackDuration = useCallback(
+    (durationMs?: number | null, preserveOnZero = false) => {
+      const normalized = normalizeDurationMs(durationMs);
+      setPlaybackDurationMs((prev) => {
+        if (normalized > 0) return normalized;
+        return preserveOnZero ? prev : 0;
+      });
+    },
+    [],
+  );
+  const closeQualityMenu = useCallback(() => setQualityMenuAnchor(null), []);
+  const closeAudioMenu = useCallback(() => setAudioMenuAnchor(null), []);
 
-  const qrLink = roomInviteLink ?? waiterLink;
+  const clearPlaybackVariantOptions = useCallback(() => {
+    setQualityOptions([]);
+    setSelectedQualityLevel(-1);
+    setAudioTrackOptions([]);
+    setSelectedAudioTrackIndex(0);
+    usingNativeAudioTracksRef.current = false;
+    closeQualityMenu();
+    closeAudioMenu();
+  }, [closeAudioMenu, closeQualityMenu]);
+
+  const cleanupHlsPlayer = useCallback(() => {
+    const hls = hlsRef.current;
+    if (hls) {
+      hls.destroy();
+      hlsRef.current = null;
+    }
+  }, []);
+
+  const onSelectQualityLevel = useCallback((level: number) => {
+    setSelectedQualityLevel(level);
+    const hls = hlsRef.current;
+    if (hls) {
+      hls.currentLevel = level;
+    }
+    closeQualityMenu();
+  }, [closeQualityMenu]);
+
+  const onSelectAudioTrack = useCallback((trackIndex: number) => {
+    setSelectedAudioTrackIndex(trackIndex);
+    const hls = hlsRef.current;
+    if (hls) {
+      hls.audioTrack = trackIndex;
+      closeAudioMenu();
+      return;
+    }
+    if (usingNativeAudioTracksRef.current) {
+      const video = urlVideoRef.current as AudioTrackHostVideoElement | null;
+      const tracks = video?.audioTracks;
+      if (tracks) {
+        for (let index = 0; index < tracks.length; index += 1) {
+          const track = tracks[index];
+          if (track) {
+            track.enabled = index === trackIndex;
+          }
+        }
+      }
+    }
+    closeAudioMenu();
+  }, [closeAudioMenu]);
+
+  useEffect(() => {
+    roomIdRef.current = roomId;
+  }, [roomId]);
+
+  useEffect(() => {
+    sourceTypeRef.current = sourceType;
+  }, [sourceType]);
+
+  useEffect(() => {
+    sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
+  }, [sourcePublisherSocketId]);
+
+  const inviteLinkFromUrl = useMemo(() => {
+    const token = getInviteTokenFromUrl();
+    if (!token) return null;
+    return `${window.location.origin}/join?token=${encodeURIComponent(token)}`;
+  }, [getInviteTokenFromUrl, roomId]);
+  const qrLink = roomId ? (roomInviteLink ?? inviteLinkFromUrl) : waiterLink;
   const qrImageSrc = qrLink ? `/api/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
   const canTransport = sourceType !== null && sourceType !== 'webrtc_camera';
   const firstRemoteEntry = Object.entries(remoteStreams)[0] ?? null;
   const activeRemoteStream = firstRemoteEntry?.[1] ?? null;
   const showPlayer = Boolean(roomId && sourceType);
+  const clearBottomChromeHideTimer = useCallback(() => {
+    if (bottomChromeHideTimerRef.current !== null) {
+      window.clearTimeout(bottomChromeHideTimerRef.current);
+      bottomChromeHideTimerRef.current = null;
+    }
+  }, []);
+  const showBottomChrome = useCallback(() => {
+    if (!showPlayer || isMobileClient) return;
+    clearBottomChromeHideTimer();
+    setBottomChromeVisible(true);
+  }, [clearBottomChromeHideTimer, isMobileClient, showPlayer]);
+  const hideBottomChrome = useCallback(() => {
+    if (!showPlayer || isMobileClient) return;
+    clearBottomChromeHideTimer();
+    bottomChromeHideTimerRef.current = window.setTimeout(() => {
+      setBottomChromeVisible(false);
+      bottomChromeHideTimerRef.current = null;
+    }, 140);
+  }, [clearBottomChromeHideTimer, isMobileClient, showPlayer]);
+  const showSideFabs = !showPlayer || isMobileClient || bottomChromeVisible;
+  const effectiveDurationMs = playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs;
+  const useHoursClock = effectiveDurationMs >= 3600000;
+  const playbackLabel = `${formatPlaybackClock(playbackPositionMs, useHoursClock)} / ${formatPlaybackClock(effectiveDurationMs, useHoursClock)}`;
+  const hasQualitySelector = qualityOptions.length > 0;
+  const hasAudioSelector = audioTrackOptions.length > 1;
+  const sliderMaxSeconds = Math.max(
+    1,
+    Math.round((playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs) / 1000),
+  );
+  const headerStatus = roomId ? 'In room' : status;
+  const qrTitle = !roomId ? 'Invite me' : 'We are here';
+  const qrHint = roomId
+    ? 'Scan this code to join my room.'
+    : 'Scan this code from any room participant device to add this waiter.';
+  const renderQrSideFab = (margin?: boolean) => {
+    if (!showPlayer || !qrImageSrc) return null;
+    return (
+      <Tooltip
+        arrow
+        placement="top-start"
+        title={
+          <Stack spacing={1} sx={{ p: 0.5, maxWidth: 280 }}>
+            <Typography variant="caption" textAlign="center">
+              {qrTitle}
+            </Typography>
+            <Box
+              component="img"
+              src={qrImageSrc}
+              alt="QR preview"
+              sx={{
+                width: 220,
+                height: 220,
+                borderRadius: 1,
+                mixBlendMode: "screen",
+                bgcolor: '#000',
+                filter: 'invert(1) hue-rotate(180deg)',
+              }}
+            />
+            <Typography variant="caption" textAlign="center" sx={{ opacity: 0.9 }}>
+              {qrHint}
+            </Typography>
+          </Stack>
+        }
+      >
+        <Fab
+          color="primary"
+          onClick={() => setQrDialogOpen(true)}
+          onMouseEnter={showBottomChrome}
+          onMouseLeave={hideBottomChrome}
+          sx={{
+            position: 'fixed',
+            left: margin ? -74 : 16,
+            bottom: margin ? 2 : 16,
+            zIndex: 1306,
+            transform: showSideFabs ? 'translateX(0)' : 'translateX(-155%)',
+            transition: 'transform 220ms ease',
+          }}
+        >
+          <QrCode2Icon />
+        </Fab>
+      </Tooltip>
+    );
+  };
+  const renderControlsSpeedDial = (margin?: boolean) => (
+    <Box
+      sx={{
+        position: 'fixed',
+        right: margin ? -74 : 16,
+        bottom: margin ? 2 : 16,
+        zIndex: 1306,
+        transform: showSideFabs ? 'translateX(0)' : 'translateX(155%)',
+        transition: 'transform 220ms ease',
+      }}
+      onMouseEnter={showBottomChrome}
+      onMouseLeave={hideBottomChrome}
+    >
+      <SpeedDial
+        ariaLabel="Controls"
+        sx={{ zIndex: 1305 }}
+        icon={<SpeedDialIcon icon={<VideocamIcon />} openIcon={<StopCircleIcon />} />}
+        direction="up"
+        open={controlsFabOpen}
+        onOpen={(_event, reason) => {
+          if (reason === 'mouseEnter' || reason === 'toggle') {
+            setControlsFabOpen(true);
+          }
+        }}
+        onClose={(_event, reason) => {
+          if (reason === 'mouseLeave' || reason === 'toggle' || reason === 'escapeKeyDown') {
+            setControlsFabOpen(false);
+          }
+        }}
+        FabProps={{
+          color: 'secondary',
+          onClick: () => setControlsFabOpen((prev) => !prev),
+        }}
+      >
+        {!roomId && (
+          <SpeedDialAction
+            icon={<GroupAddIcon />}
+            tooltipTitle="Join room"
+            onClick={() => {
+              closeControlsFab();
+              setJoinTokenInput((prev) => getInviteTokenFromUrl() || prev);
+              setJoinDialogOpen(true);
+            }}
+          />
+        )}
+        {!showPlayer && (
+          <SpeedDialAction
+            icon={<LinkIcon />}
+            tooltipTitle="Open URL"
+            onClick={() => {
+              closeControlsFab();
+              setUrlDialogOpen(true);
+            }}
+          />
+        )}
+        {!showPlayer && (
+          <SpeedDialAction
+            icon={<VideocamIcon />}
+            tooltipTitle="Start camera stream"
+            onClick={() => {
+              closeControlsFab();
+              void startCamera();
+            }}
+          />
+        )}
+        {!showPlayer && (
+          <SpeedDialAction
+            icon={<FolderOpenIcon />}
+            tooltipTitle="Open local file"
+            onClick={() => {
+              closeControlsFab();
+              openLocalFilePicker();
+            }}
+          />
+        )}
+        {roomId && (
+          <SpeedDialAction
+            icon={<AddLinkIcon />}
+            tooltipTitle="Claim user"
+            onClick={() => {
+              closeControlsFab();
+              setClaimDialogOpen(true);
+            }}
+          />
+        )}
+        {isMobileClient && !scannerActive && !roomId && (
+          <SpeedDialAction
+            icon={<QrCodeScannerIcon />}
+            tooltipTitle="Join by QR"
+            onClick={() => {
+              closeControlsFab();
+              void startScanner('join');
+            }}
+          />
+        )}
+        {isMobileClient && !scannerActive && roomId && (
+          <SpeedDialAction
+            icon={<QrCodeScannerIcon />}
+            tooltipTitle="Add by QR"
+            onClick={() => {
+              closeControlsFab();
+              void startScanner('claim');
+            }}
+          />
+        )}
+        {isMobileClient && scannerActive && (
+          <SpeedDialAction
+            icon={<StopCircleIcon />}
+            tooltipTitle="Stop scanner"
+            onClick={() => {
+              closeControlsFab();
+              stopScanner();
+            }}
+          />
+        )}
+        {roomId && (
+          <SpeedDialAction
+            icon={<ExitToAppIcon />}
+            tooltipTitle="Exit"
+            onClick={() => {
+              closeControlsFab();
+              handleExitRoom();
+            }}
+          />
+        )}
+      </SpeedDial>
+    </Box>
+  );
+
+  const exitPlayerFullscreen = useCallback(async () => {
+    const fullscreenDoc = document as FullscreenDocumentLike;
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen();
+      return;
+    }
+    if (fullscreenDoc.webkitFullscreenElement && fullscreenDoc.webkitExitFullscreen) {
+      await fullscreenDoc.webkitExitFullscreen();
+    }
+  }, []);
+
+  const togglePlayerFullscreen = useCallback(async () => {
+    const target = playerShellRef.current as FullscreenElementLike | null;
+    if (!target) return;
+    const fullscreenDoc = document as FullscreenDocumentLike;
+    const currentlyFullscreen = Boolean(document.fullscreenElement || fullscreenDoc.webkitFullscreenElement);
+    if (!currentlyFullscreen) {
+      if (target.requestFullscreen) {
+        await target.requestFullscreen();
+        return;
+      }
+      if (target.webkitRequestFullscreen) {
+        await target.webkitRequestFullscreen();
+      }
+      return;
+    }
+    await exitPlayerFullscreen();
+  }, [exitPlayerFullscreen]);
+
+  useEffect(() => {
+    const fullscreenDoc = document as FullscreenDocumentLike;
+    const syncFullscreenState = () => {
+      const current = document.fullscreenElement ?? fullscreenDoc.webkitFullscreenElement;
+      setIsPlayerFullscreen(Boolean(current && playerShellRef.current && playerShellRef.current.contains(current)));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState as EventListener);
+    syncFullscreenState();
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreenState);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreenState as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (showPlayer) return;
+    void exitPlayerFullscreen();
+  }, [exitPlayerFullscreen, showPlayer]);
+
+  useEffect(() => () => {
+    clearBottomChromeHideTimer();
+  }, [clearBottomChromeHideTimer]);
+
+  const resetRoomState = useCallback(() => {
+    cleanupHlsPlayer();
+    clearPlaybackVariantOptions();
+    setRoomId(null);
+    setRoomInviteLink(null);
+    setSourceType(null);
+    setSourceMediaUrl(null);
+    setSourcePublisherSocketId(null);
+    setPlaybackDurationMs(0);
+    setPlaybackAnchorStartedAtMs(null);
+    setPlaybackAnchorPositionMs(null);
+    setPlaybackPositionMs(0);
+    setIsPlaybackPaused(true);
+    setClaimTokenInput('');
+    setRemoteStreams({});
+
+    peersRef.current.forEach((pc) => pc.close());
+    peersRef.current.clear();
+
+    if (urlVideoRef.current) {
+      urlVideoRef.current.pause();
+      urlVideoRef.current.removeAttribute('src');
+      urlVideoRef.current.load();
+    }
+  }, [clearPlaybackVariantOptions, cleanupHlsPlayer]);
+
+  const enterWaiterMode = useCallback(() => {
+    socketRef.current?.emit('waiter:register', {
+      deviceId,
+      deviceType,
+    });
+    setStatus('Waiter mode');
+  }, [deviceId, deviceType]);
 
   const applyPlaybackToUrlVideo = useCallback((positionMs: number, paused: boolean) => {
     const video = urlVideoRef.current;
@@ -222,7 +773,164 @@ const App: React.FC = () => {
     }
   }, []);
 
+  const applyPlaybackSnapshot = useCallback(
+    (playback?: {
+      positionMs?: number;
+      paused?: boolean;
+      anchorStartedAtMs?: number | null;
+      anchorPositionMs?: number | null;
+    }) => {
+      const paused = playback?.paused ?? true;
+      const basePosition = Math.max(0, playback?.positionMs ?? 0);
+      setIsPlaybackPaused(paused);
+
+      if (paused) {
+        setPlaybackAnchorStartedAtMs(null);
+        setPlaybackAnchorPositionMs(null);
+        setPlaybackPositionMs(basePosition);
+        return;
+      }
+
+      const anchorStartedAtMs =
+        typeof playback?.anchorStartedAtMs === 'number'
+          ? playback.anchorStartedAtMs
+          : Date.now();
+      const anchorPositionMs =
+        typeof playback?.anchorPositionMs === 'number'
+          ? Math.max(0, playback.anchorPositionMs)
+          : basePosition;
+
+      setPlaybackAnchorStartedAtMs(anchorStartedAtMs);
+      setPlaybackAnchorPositionMs(anchorPositionMs);
+      setPlaybackPositionMs(
+        Math.max(0, anchorPositionMs + (Date.now() - anchorStartedAtMs)),
+      );
+    },
+    [],
+  );
+
+  const emitSyncState = useCallback(
+    (paused: boolean, positionMs: number) => {
+      if (!roomId) return;
+      socketRef.current?.emit('sync:state', {
+        roomId,
+        paused,
+        positionMs: Math.max(0, Math.round(positionMs)),
+      });
+    },
+    [roomId],
+  );
+
+  const getLivePlaybackPositionMs = useCallback(() => {
+    if (
+      !isPlaybackPaused &&
+      playbackAnchorStartedAtMs !== null &&
+      playbackAnchorPositionMs !== null
+    ) {
+      const nextPosition =
+        playbackAnchorPositionMs + (Date.now() - playbackAnchorStartedAtMs);
+      if (playbackDurationMs > 0) {
+        return Math.max(0, Math.min(playbackDurationMs, nextPosition));
+      }
+      return Math.max(0, nextPosition);
+    }
+    return Math.max(0, playbackPositionMs);
+  }, [
+    isPlaybackPaused,
+    playbackAnchorPositionMs,
+    playbackAnchorStartedAtMs,
+    playbackDurationMs,
+    playbackPositionMs,
+  ]);
+
+  useEffect(() => {
+    if (
+      isPlaybackPaused ||
+      playbackAnchorStartedAtMs === null ||
+      playbackAnchorPositionMs === null
+    ) {
+      return;
+    }
+
+    const tick = () => {
+      const nextPosition =
+        playbackAnchorPositionMs + (Date.now() - playbackAnchorStartedAtMs);
+      const clamped =
+        playbackDurationMs > 0
+          ? Math.min(playbackDurationMs, nextPosition)
+          : nextPosition;
+      setPlaybackPositionMs(Math.max(0, clamped));
+    };
+
+    tick();
+    const timerId = window.setInterval(tick, 250);
+    return () => window.clearInterval(timerId);
+  }, [
+    isPlaybackPaused,
+    playbackAnchorPositionMs,
+    playbackAnchorStartedAtMs,
+    playbackDurationMs,
+  ]);
+
+  const applyLocalFileControl = useCallback(
+    async (action: 'play' | 'pause' | 'seek', positionMs: number) => {
+      const video = localVideoRef.current;
+      if (!video) return;
+
+      if (action === 'seek') {
+        const nextSec = Math.max(0, positionMs / 1000);
+        try {
+          video.currentTime = nextSec;
+        } catch {
+          // Ignore seek errors while metadata is not ready.
+        }
+      }
+
+      if (action === 'pause') {
+        video.pause();
+        const pausedPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+        setIsPlaybackPaused(true);
+        setPlaybackAnchorStartedAtMs(null);
+        setPlaybackAnchorPositionMs(null);
+        setPlaybackPositionMs(pausedPositionMs);
+        emitSyncState(true, pausedPositionMs);
+        return;
+      }
+
+      if (action === 'play') {
+        await video.play().catch(() => undefined);
+        const playPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+        const now = Date.now();
+        setIsPlaybackPaused(false);
+        setPlaybackAnchorStartedAtMs(now);
+        setPlaybackAnchorPositionMs(playPositionMs);
+        setPlaybackPositionMs(playPositionMs);
+        emitSyncState(false, playPositionMs);
+        return;
+      }
+
+      const seekPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+      if (video.paused) {
+        setIsPlaybackPaused(true);
+        setPlaybackAnchorStartedAtMs(null);
+        setPlaybackAnchorPositionMs(null);
+      } else {
+        const now = Date.now();
+        setIsPlaybackPaused(false);
+        setPlaybackAnchorStartedAtMs(now);
+        setPlaybackAnchorPositionMs(seekPositionMs);
+      }
+      setPlaybackPositionMs(seekPositionMs);
+      emitSyncState(video.paused, seekPositionMs);
+    },
+    [emitSyncState],
+  );
+
   const stopLocalStream = useCallback(() => {
+    if (localFileUrlRef.current) {
+      URL.revokeObjectURL(localFileUrlRef.current);
+      localFileUrlRef.current = null;
+    }
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
     setLocalPreviewStream(null);
@@ -254,32 +962,50 @@ const App: React.FC = () => {
   const createPeerConnection = useCallback(
     (peerSocketId: string) => {
       const existing = peersRef.current.get(peerSocketId);
-      if (existing) return existing;
+      if (existing) {
+        webrtcLog('createPeerConnection: reuse existing PC for', peerSocketId);
+        return existing;
+      }
 
+      webrtcLog('createPeerConnection: new PC for', peerSocketId);
       const pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:global.stun.twilio.com:3478' },
+        ],
       });
 
       const localStream = localStreamRef.current;
       if (localStream) {
-        localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+        const tracks = localStream.getTracks();
+        webrtcLog('createPeerConnection: adding', tracks.length, 'tracks to PC for', peerSocketId);
+        tracks.forEach((track) => pc.addTrack(track, localStream));
+      } else {
+        webrtcLog('createPeerConnection: no localStream! peer=', peerSocketId);
       }
 
       pc.onicecandidate = (event) => {
         if (!event.candidate) return;
+        webrtcLog('icecandidate: sending to', peerSocketId);
         emitSignal(peerSocketId, { type: 'candidate', candidate: event.candidate.toJSON() });
       };
 
       pc.ontrack = (event) => {
         const [stream] = event.streams;
+        webrtcLog('ontrack: from', peerSocketId, 'streams=', event.streams?.length, 'stream=', !!stream);
         if (!stream) return;
         setRemoteStreams((prev) => ({ ...prev, [peerSocketId]: stream }));
       };
 
       pc.onconnectionstatechange = () => {
+        webrtcLog('connectionState:', peerSocketId, pc.connectionState);
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
           cleanupPeer(peerSocketId);
         }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        webrtcLog('iceConnectionState:', peerSocketId, pc.iceConnectionState);
       };
 
       peersRef.current.set(peerSocketId, pc);
@@ -290,9 +1016,11 @@ const App: React.FC = () => {
 
   const createOfferToPeer = useCallback(
     async (peerSocketId: string) => {
+      webrtcLog('createOfferToPeer: to', peerSocketId);
       const pc = createPeerConnection(peerSocketId);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      webrtcLog('createOfferToPeer: offer sent to', peerSocketId);
       emitSignal(peerSocketId, { type: 'offer', sdp: offer });
     },
     [createPeerConnection, emitSignal],
@@ -301,14 +1029,14 @@ const App: React.FC = () => {
   const registerWaiterIfNeeded = useCallback(() => {
     if (roomId) return;
     if (localStreamRef.current) return;
-    if (inviteTokenFromUrl) return;
+    if (getInviteTokenFromUrl()) return;
 
     socketRef.current?.emit('waiter:register', {
       deviceId,
       deviceType,
     });
     setStatus('Waiter mode');
-  }, [deviceId, deviceType, inviteTokenFromUrl, roomId]);
+  }, [deviceId, deviceType, getInviteTokenFromUrl, roomId]);
 
   const joinByInviteToken = useCallback(
     (token: string) => {
@@ -325,13 +1053,14 @@ const App: React.FC = () => {
   );
 
   const createRoomForSource = useCallback(
-    (nextSourceType: SourceType, mediaUrl?: string) => {
+    (nextSourceType: SourceType, mediaUrl?: string, durationMs?: number) => {
       socketRef.current?.emit('room:create', {
         deviceId,
         deviceType,
         userName: userName.trim() || initialUserName,
         sourceType: nextSourceType,
         mediaUrl,
+        durationMs,
       });
       setStatus(`Creating room (${nextSourceType})...`);
     },
@@ -339,9 +1068,9 @@ const App: React.FC = () => {
   );
 
   const updateRoomSource = useCallback(
-    (nextSourceType: SourceType, mediaUrl?: string) => {
+    (nextSourceType: SourceType, mediaUrl?: string, durationMs?: number) => {
       if (!roomId) {
-        createRoomForSource(nextSourceType, mediaUrl);
+        createRoomForSource(nextSourceType, mediaUrl, durationMs);
         return;
       }
 
@@ -349,6 +1078,7 @@ const App: React.FC = () => {
         roomId,
         sourceType: nextSourceType,
         mediaUrl,
+        durationMs,
       });
       setStatus(`Updating room source (${nextSourceType})...`);
     },
@@ -356,8 +1086,14 @@ const App: React.FC = () => {
   );
 
   const publishStream = useCallback(
-    (stream: MediaStream, nextSourceType: SourceType, mediaUrl?: string) => {
+    (
+      stream: MediaStream,
+      nextSourceType: SourceType,
+      mediaUrl?: string,
+      durationMs?: number,
+    ) => {
       setSourceMediaUrl(mediaUrl ?? null);
+      setPlaybackDurationMs(normalizeDurationMs(durationMs));
       setPlaybackPositionMs(0);
       setIsPlaybackPaused(false);
       if (urlVideoRef.current) {
@@ -369,14 +1105,10 @@ const App: React.FC = () => {
       localStreamRef.current = stream;
       setLocalPreviewStream(stream);
       setSourceType(nextSourceType);
+      setPlaybackAnchorStartedAtMs(Date.now());
+      setPlaybackAnchorPositionMs(0);
 
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
-        localVideoRef.current.muted = true;
-        void localVideoRef.current.play().catch(() => undefined);
-      }
-
-      updateRoomSource(nextSourceType, mediaUrl);
+      updateRoomSource(nextSourceType, mediaUrl, durationMs);
     },
     [updateRoomSource],
   );
@@ -395,12 +1127,13 @@ const App: React.FC = () => {
       const file = event.target.files?.[0];
       if (!file) return;
 
-      if (localFileUrl) {
-        URL.revokeObjectURL(localFileUrl);
+      if (localFileUrlRef.current) {
+        URL.revokeObjectURL(localFileUrlRef.current);
+        localFileUrlRef.current = null;
       }
 
       const fileUrl = URL.createObjectURL(file);
-      setLocalFileUrl(fileUrl);
+      localFileUrlRef.current = fileUrl;
       setSourceMediaUrl(`file://${encodeURIComponent(file.name)}`);
 
       const video = localVideoRef.current as StreamableVideoElement | null;
@@ -409,27 +1142,38 @@ const App: React.FC = () => {
         return;
       }
 
-      video.srcObject = null;
-      video.src = fileUrl;
-      video.muted = true;
-      await video.play();
+      try {
+        video.srcObject = null;
+        video.src = fileUrl;
+        video.muted = true;
+        await video.play();
 
-      const stream = video.captureStream?.() ?? video.mozCaptureStream?.();
-      if (!stream) {
-        setErrorText('captureStream() is not supported by this browser');
-        return;
+        const stream = video.captureStream?.() ?? video.mozCaptureStream?.();
+        if (!stream) {
+          setErrorText('captureStream() is not supported by this browser');
+          return;
+        }
+
+        const durationMs = Number.isFinite(video.duration)
+          ? Math.max(0, Math.round(video.duration * 1000))
+          : 0;
+        publishStream(
+          stream,
+          'webrtc_file',
+          `file://${encodeURIComponent(file.name)}`,
+          durationMs,
+        );
+      } catch (error) {
+        setErrorText(`Local file open failed: ${String(error)}`);
       }
-
-      publishStream(stream, 'webrtc_file', `file://${encodeURIComponent(file.name)}`);
     },
-    [localFileUrl, publishStream],
+    [publishStream],
   );
 
   const handlePlayUrl = useCallback(() => {
     const nextUrl = urlToPlay.trim();
     if (!nextUrl) return;
     stopLocalStream();
-    setLocalFileUrl(null);
     setSourceMediaUrl(nextUrl);
     setSourceType('url');
     updateRoomSource('url', nextUrl);
@@ -438,25 +1182,120 @@ const App: React.FC = () => {
   const emitPlaybackAction = useCallback(
     (action: 'play' | 'pause' | 'seek', positionMs: number) => {
       if (!roomId || !canTransport) return;
+      const boundedPositionMs =
+        playbackDurationMs > 0
+          ? Math.min(playbackDurationMs, Math.max(0, positionMs))
+          : Math.max(0, positionMs);
+      const nextPositionMs =
+        action === 'seek' ? boundedPositionMs : getLivePlaybackPositionMs();
+      if (sourceType === 'webrtc_file') {
+        const currentSocketId = socketRef.current?.id;
+        const isPublisher = Boolean(
+          sourcePublisherSocketId &&
+            currentSocketId &&
+            sourcePublisherSocketId === currentSocketId,
+        );
+
+        if (isPublisher) {
+          void applyLocalFileControl(action, nextPositionMs);
+          return;
+        }
+
+        socketRef.current?.emit('media:control_request', {
+          roomId,
+          action,
+          positionMs: nextPositionMs,
+        });
+        return;
+      }
+
       if (action === 'seek') {
-        socketRef.current?.emit('media:seek', { roomId, toMs: positionMs });
+        socketRef.current?.emit('media:seek', { roomId, toMs: nextPositionMs });
       } else if (action === 'play') {
-        socketRef.current?.emit('media:play', { roomId, atMs: positionMs });
+        socketRef.current?.emit('media:play', { roomId, atMs: nextPositionMs });
       } else {
-        socketRef.current?.emit('media:pause', { roomId, atMs: positionMs });
+        socketRef.current?.emit('media:pause', { roomId, atMs: nextPositionMs });
       }
     },
-    [canTransport, roomId],
+    [
+      applyLocalFileControl,
+      canTransport,
+      getLivePlaybackPositionMs,
+      playbackDurationMs,
+      roomId,
+      sourcePublisherSocketId,
+      sourceType,
+    ],
   );
 
   const copyText = useCallback(async (text: string | null) => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
-      setStatus('Copied to clipboard');
+      setCopiedMessage(`ссылка ${text} скопирована`);
     } catch {
       setErrorText('Cannot copy link');
     }
+  }, []);
+
+  const handleExitRoom = useCallback(() => {
+    if (!roomId) return;
+
+    if (sourceType === 'url') {
+      socketRef.current?.emit('room:leave', { roomId });
+      stopLocalStream();
+      // room:left handler will reset state and either re-join (if token in URL) or enter waiter mode
+      return;
+    }
+
+    const currentSocketId = socketRef.current?.id;
+    const isStreamOwner = Boolean(
+      sourcePublisherSocketId &&
+        currentSocketId &&
+        sourcePublisherSocketId === currentSocketId,
+    );
+
+    stopLocalStream();
+    if (isStreamOwner) {
+      socketRef.current?.emit('room:close', { roomId });
+      setStatus('Closing room...');
+      return;
+    }
+
+    socketRef.current?.emit('room:leave', { roomId });
+    setStatus('Leaving room...');
+  }, [roomId, sourcePublisherSocketId, sourceType, stopLocalStream]);
+
+  const handleJoinFromDialog = useCallback(() => {
+    const token = joinTokenInput.trim();
+    if (!token) return;
+    joinByInviteToken(token);
+    setJoinDialogOpen(false);
+    closeControlsFab();
+  }, [closeControlsFab, joinByInviteToken, joinTokenInput]);
+
+  const handleOpenUrlFromDialog = useCallback(() => {
+    const nextUrl = urlToPlay.trim();
+    if (!nextUrl) return;
+    handlePlayUrl();
+    setUrlDialogOpen(false);
+    closeControlsFab();
+  }, [closeControlsFab, handlePlayUrl, urlToPlay]);
+
+  const handleClaimFromDialog = useCallback(() => {
+    const token = claimTokenInput.trim();
+    if (!roomId || !token) return;
+    socketRef.current?.emit('waiter:claim', {
+      waiterToken: token,
+      roomId,
+    });
+    setStatus('Claiming waiter...');
+    setClaimDialogOpen(false);
+    closeControlsFab();
+  }, [claimTokenInput, closeControlsFab, roomId]);
+
+  const openLocalFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
   }, []);
 
   const stopScanner = useCallback(() => {
@@ -584,12 +1423,129 @@ const App: React.FC = () => {
   }, [handleScannedText, scannerLoading, stopScanner]);
 
   useEffect(() => {
-    if (!roomId || sourceType !== 'url' || !sourceMediaUrl) return;
-    if (urlVideoRef.current && urlVideoRef.current.src !== sourceMediaUrl) {
-      urlVideoRef.current.src = sourceMediaUrl;
+    const video = urlVideoRef.current;
+    if (!video || !roomId || sourceType !== 'url' || !sourceMediaUrl) {
+      cleanupHlsPlayer();
+      clearPlaybackVariantOptions();
+      return;
     }
+
+    let cancelled = false;
+    const setup = async () => {
+      cleanupHlsPlayer();
+      clearPlaybackVariantOptions();
+
+      const isHlsSource = isLikelyHlsUrl(sourceMediaUrl);
+      if (!isHlsSource) {
+        if (video.src !== sourceMediaUrl) {
+          video.src = sourceMediaUrl;
+        }
+        return;
+      }
+
+      const HlsModule = await import('hls.js').catch(() => null);
+      const HlsCtor = HlsModule?.default;
+      if (cancelled || !HlsCtor) {
+        if (video.src !== sourceMediaUrl) {
+          video.src = sourceMediaUrl;
+        }
+        return;
+      }
+
+      if (HlsCtor.isSupported()) {
+        const hls = new HlsCtor({
+          capLevelToPlayerSize: true,
+          enableWorker: true,
+        });
+        hlsRef.current = hls;
+        hls.attachMedia(video);
+        hls.on(HlsCtor.Events.MEDIA_ATTACHED, () => {
+          hls.loadSource(sourceMediaUrl);
+        });
+        hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+          const nextQualityOptions: QualityOption[] = hls.levels.map((level, index) => ({
+            level: index,
+            label: formatQualityLabel(level.height, level.bitrate, `Level ${index + 1}`),
+          }));
+          setQualityOptions(nextQualityOptions);
+          setSelectedQualityLevel(hls.currentLevel);
+
+          const nextAudioOptions: AudioTrackOption[] = hls.audioTracks.map((track, index) => ({
+            index,
+            label: track.name || track.lang || `Track ${index + 1}`,
+          }));
+          setAudioTrackOptions(nextAudioOptions);
+          setSelectedAudioTrackIndex(Math.max(0, hls.audioTrack));
+        });
+        hls.on(HlsCtor.Events.AUDIO_TRACKS_UPDATED, (_event, data) => {
+          const nextAudioOptions: AudioTrackOption[] = data.audioTracks.map((track, index) => ({
+            index,
+            label: track.name || track.lang || `Track ${index + 1}`,
+          }));
+          setAudioTrackOptions(nextAudioOptions);
+        });
+        hls.on(HlsCtor.Events.LEVEL_SWITCHED, (_event, data) => {
+          setSelectedQualityLevel(data.level);
+        });
+        hls.on(HlsCtor.Events.AUDIO_TRACK_SWITCHED, (_event, data) => {
+          setSelectedAudioTrackIndex(data.id);
+        });
+        hls.on(HlsCtor.Events.ERROR, (_event, data) => {
+          if (data.fatal) {
+            setErrorText(`HLS error: ${data.details}`);
+          }
+        });
+        return;
+      }
+
+      if (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')) {
+        if (video.src !== sourceMediaUrl) {
+          video.src = sourceMediaUrl;
+        }
+        const maybeTracks = (video as AudioTrackHostVideoElement).audioTracks;
+        if (maybeTracks && maybeTracks.length > 1) {
+          usingNativeAudioTracksRef.current = true;
+          const nextAudioOptions: AudioTrackOption[] = [];
+          let selectedIndex = 0;
+          for (let index = 0; index < maybeTracks.length; index += 1) {
+            const track = maybeTracks[index];
+            if (!track) continue;
+            nextAudioOptions.push({
+              index,
+              label: track.label || track.language || `Track ${index + 1}`,
+            });
+            if (track.enabled) selectedIndex = index;
+          }
+          setAudioTrackOptions(nextAudioOptions);
+          setSelectedAudioTrackIndex(selectedIndex);
+        }
+        return;
+      }
+
+      if (video.src !== sourceMediaUrl) {
+        video.src = sourceMediaUrl;
+      }
+    };
+
+    void setup();
+
+    return () => {
+      cancelled = true;
+      cleanupHlsPlayer();
+      clearPlaybackVariantOptions();
+    };
+  }, [clearPlaybackVariantOptions, cleanupHlsPlayer, roomId, sourceMediaUrl, sourceType]);
+
+  useEffect(() => {
+    if (!roomId || sourceType !== 'url' || !sourceMediaUrl) return;
     applyPlaybackToUrlVideo(playbackPositionMs, isPlaybackPaused);
   }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, roomId, sourceMediaUrl, sourceType]);
+
+  useEffect(() => {
+    if (joinDialogOpen || urlDialogOpen || claimDialogOpen || qrDialogOpen) {
+      setControlsFabOpen(false);
+    }
+  }, [claimDialogOpen, joinDialogOpen, qrDialogOpen, urlDialogOpen]);
 
   useEffect(() => {
     const socket = io(import.meta.env.VITE_SOCKET_URL ?? window.location.origin, {
@@ -612,37 +1568,48 @@ const App: React.FC = () => {
     socket.on('disconnect', () => {
       setConnected(false);
       setStatus('Disconnected');
+      replaceBrowserUrl('/');
     });
 
     socket.on('device:registered', () => {
-      if (inviteTokenFromUrl) {
-        joinByInviteToken(inviteTokenFromUrl);
+      const inviteToken = getInviteTokenFromUrl();
+      if (inviteToken) {
+        joinByInviteToken(inviteToken);
       } else {
         registerWaiterIfNeeded();
       }
     });
 
-    socket.on('waiter:registered', (payload: WaiterRegisteredPayload) => {
+    socket.on('waiter:registered', (payload?: WaiterRegisteredPayload) => {
+      if (!payload?.claimLink) return;
       setWaiterLink(payload.claimLink);
       setStatus('Waiter link is ready');
     });
 
-    socket.on('room:created', (payload: RoomCreatedPayload) => {
+    socket.on('room:created', (payload?: RoomCreatedPayload) => {
+      if (!payload?.roomId || !payload.inviteLink) return;
       setRoomId(payload.roomId);
       setRoomInviteLink(payload.inviteLink);
       setWaiterLink(null);
       setStatus('Room created');
+      replaceBrowserUrlFromInviteLink(payload.inviteLink);
     });
 
-    socket.on('room:joined', async (payload: JoinedRoomPayload) => {
+    socket.on('room:joined', async (payload?: JoinedRoomPayload) => {
+      if (!payload?.room?.roomId || !payload.room.source || !Array.isArray(payload.room.members)) return;
       if (payload.room.source.sourceType === 'url') {
         stopLocalStream();
       }
       setRoomId(payload.room.roomId);
       setSourceType(payload.room.source.sourceType);
       setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
-      setPlaybackPositionMs(payload.room.playback?.positionMs ?? 0);
-      setIsPlaybackPaused(payload.room.playback?.paused ?? true);
+      setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);
+      if (payload.room.source.sourceType === 'webrtc_camera') {
+        setPlaybackDurationMs(0);
+      } else {
+        updatePlaybackDuration(payload.room.source.durationMs, true);
+      }
+      applyPlaybackSnapshot(payload.room.playback);
       setWaiterLink(null);
       setStatus('Joined room');
 
@@ -650,54 +1617,142 @@ const App: React.FC = () => {
         setUrlToPlay(payload.room.source.mediaUrl);
       }
 
-      const peers = payload.room.members.filter((member) => member.deviceId !== deviceId);
+      const peers = payload.room.members.filter((member) => member.socketId !== socket.id);
+      webrtcLog('room:joined: peers=', peers.length, 'localStream=', !!localStreamRef.current, 'peers=', peers.map((p) => p.socketId));
       if (localStreamRef.current) {
         for (const peer of peers) {
           await createOfferToPeer(peer.socketId);
         }
+      } else {
+        webrtcLog('room:joined: no localStream, waiting for room:user_joined or media from publisher');
       }
     });
 
-    socket.on('room:user_joined', async (payload: RoomUserJoinedPayload) => {
-      if (payload.deviceId === deviceId) return;
+    socket.on('room:left', () => {
+      stopLocalStream();
+      resetRoomState();
+      replaceBrowserUrl('/');
+      enterWaiterMode();
+      setStatus('Left room');
+    });
+
+    socket.on('room:closed', () => {
+      stopLocalStream();
+      resetRoomState();
+      replaceBrowserUrl('/');
+      enterWaiterMode();
+      setStatus('Room closed');
+    });
+
+    socket.on('room:user_joined', async (payload?: RoomUserJoinedPayload) => {
+      if (!payload?.deviceId || !payload.socketId) return;
+      if (payload.socketId === socket.id) return;
+      webrtcLog('room:user_joined:', payload.socketId, 'localStream=', !!localStreamRef.current);
       if (!localStreamRef.current) return;
       await createOfferToPeer(payload.socketId);
     });
 
-    socket.on('room:user_left', (payload: RoomUserLeftPayload) => {
+    socket.on('room:user_left', (payload?: RoomUserLeftPayload) => {
+      if (!payload?.socketId) return;
       cleanupPeer(payload.socketId);
     });
 
-    socket.on('signal', async (payload: SignalPayload) => {
+    socket.on(
+      'media:control_requested',
+      async (payload?: MediaControlRequestedPayload) => {
+        if (!payload?.roomId) return;
+        if (payload.roomId !== roomIdRef.current) return;
+        if (sourceTypeRef.current !== 'webrtc_file') return;
+        const currentSocketId = socket.id;
+        const publisherSocketId = sourcePublisherSocketIdRef.current;
+        if (!publisherSocketId || publisherSocketId !== currentSocketId) {
+          return;
+        }
+        const video = localVideoRef.current;
+        if (!video) return;
+        if (payload.action === 'seek') {
+          const nextSec = Math.max(0, payload.positionMs / 1000);
+          try {
+            video.currentTime = nextSec;
+          } catch {
+            // Ignore seek errors while metadata is not ready.
+          }
+        }
+
+        if (payload.action === 'pause') {
+          video.pause();
+        } else if (payload.action === 'play') {
+          await video.play().catch(() => undefined);
+        }
+
+        const activeRoomId = roomIdRef.current;
+        if (!activeRoomId) return;
+        const nextPositionMs = Math.max(
+          0,
+          Math.round(video.currentTime * 1000),
+        );
+        if (video.paused) {
+          setIsPlaybackPaused(true);
+          setPlaybackAnchorStartedAtMs(null);
+          setPlaybackAnchorPositionMs(null);
+        } else {
+          const now = Date.now();
+          setIsPlaybackPaused(false);
+          setPlaybackAnchorStartedAtMs(now);
+          setPlaybackAnchorPositionMs(nextPositionMs);
+        }
+        setPlaybackPositionMs(nextPositionMs);
+        socket.emit('sync:state', {
+          roomId: activeRoomId,
+          paused: video.paused,
+          positionMs: nextPositionMs,
+        });
+      },
+    );
+
+    socket.on('signal', async (payload?: SignalPayload) => {
+      if (!payload?.from || !payload.data) return;
       const { from, data } = payload;
+      webrtcLog('signal received:', data.type, 'from', from);
+
       const pc = createPeerConnection(from);
 
       if (data.type === 'offer' && data.sdp) {
+        webrtcLog('signal: setting remote desc (offer) from', from);
         await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
+        webrtcLog('signal: answer sent to', from);
         emitSignal(from, { type: 'answer', sdp: answer });
         return;
       }
 
       if (data.type === 'answer' && data.sdp) {
+        webrtcLog('signal: setting remote desc (answer) from', from);
         await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
         return;
       }
 
       if (data.type === 'candidate' && data.candidate) {
+        webrtcLog('signal: adding ICE candidate from', from);
         await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
       }
     });
 
-    socket.on('media:state_changed', (payload: MediaStateChangedPayload) => {
+    socket.on('media:state_changed', (payload?: MediaStateChangedPayload) => {
+      if (!payload?.source || !payload.playback) return;
       if (payload.source.sourceType === 'url') {
         stopLocalStream();
       }
       setSourceType(payload.source.sourceType);
       setSourceMediaUrl(payload.source.mediaUrl ?? null);
-      setPlaybackPositionMs(payload.playback.positionMs);
-      setIsPlaybackPaused(payload.playback.paused);
+      setSourcePublisherSocketId(payload.source.publisherSocketId ?? null);
+      if (payload.source.sourceType === 'webrtc_camera') {
+        setPlaybackDurationMs(0);
+      } else {
+        updatePlaybackDuration(payload.source.durationMs, true);
+      }
+      applyPlaybackSnapshot(payload.playback);
 
       if (payload.source.sourceType === 'url' && payload.source.mediaUrl) {
         if (urlVideoRef.current && urlVideoRef.current.src !== payload.source.mediaUrl) {
@@ -708,8 +1763,15 @@ const App: React.FC = () => {
       }
 
       if (payload.source.sourceType === 'webrtc_file' && localVideoRef.current) {
+        const currentSocketId = socket.id;
+        if (!payload.source.publisherSocketId || payload.source.publisherSocketId !== currentSocketId) {
+          return;
+        }
         try {
-          localVideoRef.current.currentTime = Math.max(0, payload.playback.positionMs / 1000);
+          localVideoRef.current.currentTime = Math.max(
+            0,
+            payload.playback.positionMs / 1000,
+          );
         } catch {
           // Ignore seek errors.
         }
@@ -724,6 +1786,13 @@ const App: React.FC = () => {
     socket.on('error', (payload: { code?: string; message?: string }) => {
       const message = payload?.message ?? 'Unknown error';
       const code = payload?.code ?? 'ERROR';
+      if (code === 'ROOM_NOT_FOUND' || code === 'INVITE_EXPIRED') {
+        stopLocalStream();
+        resetRoomState();
+        replaceBrowserUrl('/');
+        enterWaiterMode();
+        setStatus('Room not found');
+      }
       setErrorText(`${code}: ${message}`);
     });
 
@@ -737,173 +1806,94 @@ const App: React.FC = () => {
       stopLocalStream();
       stopScanner();
     };
-  }, [
-    applyPlaybackToUrlVideo,
-    cleanupPeer,
-    createOfferToPeer,
-    createPeerConnection,
-    deviceId,
-    deviceType,
-    emitSignal,
-    initialUserName,
-    inviteTokenFromUrl,
-    joinByInviteToken,
-    registerWaiterIfNeeded,
-    stopScanner,
-    stopLocalStream,
-    userName,
-  ]);
-
-  const claimWaiterByToken = useCallback(() => {
-    if (!roomId || !claimTokenInput.trim()) return;
-    socketRef.current?.emit('waiter:claim', {
-      waiterToken: claimTokenInput.trim(),
-      roomId,
-    });
-    setStatus('Claiming waiter...');
-  }, [claimTokenInput, roomId]);
+  // Keep socket lifecycle stable for the entire component lifetime.
+  // Recreating this effect on state updates can stop active local streams.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
-    <>
-      <AppBar position="sticky" color="transparent" elevation={0} sx={{ backdropFilter: 'blur(10px)' }}>
-        <Toolbar sx={{ maxWidth: 1180, width: '100%', mx: 'auto' }}>
-          <Typography variant="h6" fontWeight={700}>
-            Watch Room
-          </Typography>
+    <ThemeProvider theme={lightTheme}>
+      <Box sx={{ minHeight: '100vh', bgcolor: '#000' }}>
+      <AppBar
+        position="fixed"
+        color="transparent"
+        elevation={0}
+        sx={{
+          bgcolor: 'rgba(0, 0, 0, 0.45)',
+          backdropFilter: 'blur(16px)',
+          WebkitBackdropFilter: 'blur(16px)',
+          boxShadow: 'none',
+          border: 'none',
+          zIndex: 1302,
+          transform: showPlayer && !isMobileClient && !topChromeVisible ? 'translateY(-120%)' : 'translateY(0)',
+          transition: 'transform 220ms ease',
+        }}
+      >
+        <Toolbar sx={{ width: '100%', minHeight: '56px !important', gap: 1, overflowX: 'auto', flexWrap: 'nowrap' }}>
+          <Chip size="small" label={connected ? 'Connected' : 'Disconnected'} color={connected ? 'success' : 'error'} />
+          <Chip size="small" label={headerStatus} color={roomId ? 'primary' : 'default'} variant={roomId ? 'filled' : 'outlined'} />
+          <Chip size="small" label={`device: ${deviceType}`} variant="outlined" />
+          <Chip size="small" label={`id: ...${deviceId.slice(-8)}`} variant="outlined" />
+          {sourceType && <Chip size="small" color="secondary" label={`source: ${sourceType}`} />}
+          {roomId && <Chip size="small" label={`room: ${roomId}`} variant="outlined" />}
           <Box sx={{ flexGrow: 1 }} />
-          <Chip
+          <TextField
             size="small"
-            label={connected ? 'Connected' : 'Disconnected'}
-            color={connected ? 'success' : 'error'}
-            variant="outlined"
+            label="Display name"
+            value={userName}
+            onChange={(event) => setUserName(event.target.value)}
+            sx={{ minWidth: 180 }}
           />
         </Toolbar>
       </AppBar>
 
-      <Container maxWidth="lg" sx={{ py: 3 }}>
-        <Stack spacing={2.5}>
-          <Card variant="outlined">
-            <CardContent>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-                <Chip size="small" label={`device: ${deviceType}`} />
-                <Chip size="small" label={`id: ${deviceId}`} variant="outlined" />
-                {roomId && <Chip size="small" color="primary" label={`room: ${roomId}`} />}
-                {sourceType && <Chip size="small" color="secondary" label={`source: ${sourceType}`} />}
-              </Stack>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                {status}
-              </Typography>
-              {errorText && (
-                <Alert severity="error" sx={{ mt: 1.5 }}>
-                  {errorText}
-                </Alert>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card variant="outlined">
-            <CardContent>
-              <Typography variant="h6" fontWeight={700} gutterBottom>
-                Sources
-              </Typography>
-              <Stack spacing={1.5}>
-                <TextField
-                  label="Display name"
-                  size="small"
-                  value={userName}
-                  onChange={(event) => setUserName(event.target.value)}
-                />
-
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="Video URL (mp4/m3u/m3u8)"
-                    value={urlToPlay}
-                    onChange={(event) => setUrlToPlay(event.target.value)}
+      <Container
+        maxWidth={false}
+        sx={{
+          py: 0,
+          px: { xs: 2, md: 3 },
+          pt: showPlayer ? 0 : 11,
+          minHeight: '100vh',
+        }}
+      >
+        <Stack spacing={2.5} sx={{ minHeight: '100%' }}>
+          {!showPlayer && (
+            <Box
+              sx={{
+                minHeight: 'calc(100vh - 84px)',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <Stack spacing={2} alignItems="center">
+                <Typography variant="h5" fontWeight={700} textAlign="center">
+                  {qrTitle}
+                </Typography>
+                <Typography variant="body2" color="text.secondary" textAlign="center">
+                  {qrHint}
+                </Typography>
+                {qrImageSrc && (
+                  <Box
+                    component="img"
+                    src={qrImageSrc}
+                    alt="QR code"
+                    sx={{
+                      width: { xs: 260, md: 360 },
+                      mixBlendMode: "screen",
+                      height: 'auto',
+                      borderRadius: 2,
+                      filter: 'invert(1) hue-rotate(180deg)',
+                    }}
                   />
-                  <Button variant="contained" onClick={handlePlayUrl}>
-                    Open URL
-                  </Button>
-                </Stack>
-
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
-                  <Button variant="outlined" onClick={startCamera}>
-                    Start camera stream
-                  </Button>
-                  <Button variant="outlined" component="label">
-                    Open local file
-                    <input hidden type="file" accept="video/*" onChange={onPickVideoFile} />
-                  </Button>
-                </Stack>
-              </Stack>
-            </CardContent>
-          </Card>
-
-          <Card variant="outlined">
-            <CardContent>
-              <Typography variant="h6" fontWeight={700} gutterBottom>
-                Room controls
-              </Typography>
-              <Stack spacing={1.5}>
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="Invite token"
-                    value={joinTokenInput}
-                    onChange={(event) => setJoinTokenInput(event.target.value)}
-                  />
-                  <Button variant="contained" onClick={() => joinByInviteToken(joinTokenInput)}>
-                    Join room
-                  </Button>
-                </Stack>
-
-                {roomId && (
-                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      label="Waiter token"
-                      value={claimTokenInput}
-                      onChange={(event) => setClaimTokenInput(event.target.value)}
-                    />
-                    <Button variant="outlined" onClick={claimWaiterByToken}>
-                      Claim waiter
-                    </Button>
+                )}
+                {isMobileClient && scannerLoading && (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <CircularProgress size={16} />
+                    <Typography variant="caption" color="text.secondary">
+                      Loading fallback scanner...
+                    </Typography>
                   </Stack>
                 )}
-
-                {isMobileClient && (
-                  <Stack direction="row" spacing={1} flexWrap="wrap">
-                    {!scannerActive && !roomId && (
-                      <Button variant="outlined" onClick={() => void startScanner('join')}>
-                        Join by QR
-                      </Button>
-                    )}
-                    {!scannerActive && roomId && (
-                      <Button variant="outlined" onClick={() => void startScanner('claim')}>
-                        Add devices (QR)
-                      </Button>
-                    )}
-                    {scannerActive && (
-                      <Button color="error" variant="outlined" onClick={stopScanner}>
-                        Stop scanner
-                      </Button>
-                    )}
-                    {scannerLoading && (
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <CircularProgress size={16} />
-                        <Typography variant="caption" color="text.secondary">
-                          Loading fallback scanner...
-                        </Typography>
-                      </Stack>
-                    )}
-                  </Stack>
-                )}
-
-                {scannerError && <Alert severity="warning">{scannerError}</Alert>}
-
                 {isMobileClient && scannerActive && (
                   <Box
                     component="video"
@@ -914,141 +1904,11 @@ const App: React.FC = () => {
                     sx={{ width: '100%', maxWidth: 380, borderRadius: 2, bgcolor: '#000' }}
                   />
                 )}
+                <Button variant="outlined" onClick={() => void copyText(qrLink)}>
+                  Copy link
+                </Button>
               </Stack>
-            </CardContent>
-          </Card>
-
-          {qrImageSrc && (
-            <Card variant="outlined">
-              <CardContent>
-                <Typography variant="h6" fontWeight={700} gutterBottom>
-                  QR code
-                </Typography>
-                <Stack
-                  direction={{ xs: 'column', md: 'row' }}
-                  spacing={2}
-                  alignItems={{ xs: 'flex-start', md: 'center' }}
-                >
-                  <Box
-                    component="img"
-                    src={qrImageSrc}
-                    alt="QR code"
-                    sx={{ width: { xs: 280, md: 360 }, height: 'auto', borderRadius: 2 }}
-                  />
-                  <Stack spacing={1}>
-                    {qrLink && (
-                      <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
-                        {qrLink}
-                      </Typography>
-                    )}
-                    <Button variant="outlined" onClick={() => void copyText(qrLink)}>
-                      Copy link
-                    </Button>
-                    {roomInviteLink && (
-                      <Typography variant="caption" color="text.secondary">
-                        Invite link for room participants
-                      </Typography>
-                    )}
-                    {!roomId && waiterLink && (
-                      <Typography variant="caption" color="text.secondary">
-                        Waiter link for adding this device to a room
-                      </Typography>
-                    )}
-                  </Stack>
-                </Stack>
-              </CardContent>
-            </Card>
-          )}
-
-          {!showPlayer && (
-            <Card variant="outlined">
-              <CardContent>
-                <Typography color="text.secondary">
-                  No room source yet. Choose a source (URL/file/camera) or join a room.
-                </Typography>
-              </CardContent>
-            </Card>
-          )}
-
-          {showPlayer && (
-            <Card variant="outlined">
-              <CardContent>
-                <Typography variant="h6" fontWeight={700} gutterBottom>
-                  Player
-                </Typography>
-
-                {sourceType === 'url' && (
-                  <Box
-                    component="video"
-                    ref={urlVideoRef}
-                    src={sourceMediaUrl ?? undefined}
-                    controls
-                    muted={isMobileClient}
-                    playsInline
-                    sx={{
-                      width: '100%',
-                      maxHeight: isMobileClient ? 240 : 520,
-                      bgcolor: '#000',
-                      borderRadius: 2,
-                    }}
-                  />
-                )}
-
-                {sourceType !== 'url' && localPreviewStream && (
-                  <StreamVideo stream={localPreviewStream} muted={isMobileClient} compact={isMobileClient} />
-                )}
-
-                {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
-                  <StreamVideo stream={activeRemoteStream} muted={isMobileClient} compact={isMobileClient} />
-                )}
-
-                {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
-                  <Alert severity="info">Waiting for WebRTC stream...</Alert>
-                )}
-
-                <Divider sx={{ my: 2 }} />
-
-                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
-                  <Button
-                    variant="contained"
-                    disabled={!canTransport}
-                    onClick={() => emitPlaybackAction('play', playbackPositionMs)}
-                  >
-                    Play
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    disabled={!canTransport}
-                    onClick={() => emitPlaybackAction('pause', playbackPositionMs)}
-                  >
-                    Pause
-                  </Button>
-                  <Box sx={{ flexGrow: 1, px: 1 }}>
-                    <Slider
-                      min={0}
-                      max={10800}
-                      value={Math.max(0, Math.min(10800, Math.round(playbackPositionMs / 1000)))}
-                      disabled={!canTransport}
-                      onChange={(_event, value) => {
-                        const nextSec = typeof value === 'number' ? value : value[0];
-                        const nextMs = nextSec * 1000;
-                        setPlaybackPositionMs(nextMs);
-                        emitPlaybackAction('seek', nextMs);
-                      }}
-                    />
-                  </Box>
-                  <Typography variant="body2" sx={{ minWidth: 170 }}>
-                    {Math.round(playbackPositionMs / 1000)}s | {isPlaybackPaused ? 'paused' : 'playing'}
-                  </Typography>
-                </Stack>
-
-                {sourceType === 'webrtc_camera' && (
-                  <Alert sx={{ mt: 1.5 }} severity="info">
-                    Camera stream: pause and seek are disabled.
-                  </Alert>
-                )}
-              </CardContent>
-            </Card>
+            </Box>
           )}
 
           <video
@@ -1056,12 +1916,423 @@ const App: React.FC = () => {
             playsInline
             muted
             autoPlay
+            onLoadedMetadata={(event) => {
+              const nextMs = Number.isFinite(event.currentTarget.duration)
+                ? Math.max(0, event.currentTarget.duration * 1000)
+                : 0;
+              updatePlaybackDuration(nextMs, true);
+            }}
+            onDurationChange={(event) => {
+              const nextMs = Number.isFinite(event.currentTarget.duration)
+                ? Math.max(0, event.currentTarget.duration * 1000)
+                : 0;
+              updatePlaybackDuration(nextMs, true);
+            }}
             style={{ display: 'none' }}
-            src={localFileUrl ?? undefined}
           />
         </Stack>
       </Container>
-    </>
+      {showPlayer && (
+        <Box
+          ref={playerShellRef}
+          sx={{ position: 'fixed', inset: 0, bgcolor: '#000', zIndex: 1201 }}
+        >
+          <Box
+            sx={{ position: 'absolute', inset: 0 }}
+          >
+            {sourceType === 'url' && (
+              <Box
+                component="video"
+                ref={urlVideoRef}
+                src={sourceMediaUrl ?? undefined}
+                muted={isMobileClient}
+                playsInline
+                onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  const nextMs = Number.isFinite(event.currentTarget.duration)
+                    ? Math.max(0, event.currentTarget.duration * 1000)
+                    : 0;
+                  updatePlaybackDuration(nextMs, true);
+                }}
+                onDurationChange={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  const nextMs = Number.isFinite(event.currentTarget.duration)
+                    ? Math.max(0, event.currentTarget.duration * 1000)
+                    : 0;
+                  updatePlaybackDuration(nextMs, true);
+                }}
+                onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  const video = event.currentTarget;
+                  const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+                  setPlaybackPositionMs(nextPositionMs);
+                  const nextDurationMs = Number.isFinite(video.duration)
+                    ? Math.max(0, Math.round(video.duration * 1000))
+                    : 0;
+                  updatePlaybackDuration(nextDurationMs, true);
+                }}
+                sx={{ width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#000' }}
+              />
+            )}
+            {sourceType !== 'url' && localPreviewStream && (
+              <FullscreenStreamVideo stream={localPreviewStream} muted={isMobileClient} />
+            )}
+            {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
+              <FullscreenStreamVideo stream={activeRemoteStream} muted={isMobileClient} />
+            )}
+            {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
+              <Stack
+                sx={{ width: '100%', height: '100%' }}
+                alignItems="center"
+                justifyContent="center"
+              >
+                <Alert severity="info">Waiting for WebRTC stream...</Alert>
+              </Stack>
+            )}
+          </Box>
+          {!isMobileClient && (
+            <>
+              <Box
+                sx={{ position: 'fixed', top: 0, left: 0, right: 0, height: 28, zIndex: 1304 }}
+                onMouseEnter={() => setTopChromeVisible(true)}
+                onMouseLeave={() => setTopChromeVisible(false)}
+              />
+              <Box
+                sx={{ position: 'fixed', bottom: 0, left: 0, right: 0, height: 132, zIndex: 1304 }}
+                onMouseEnter={showBottomChrome}
+                onMouseLeave={hideBottomChrome}
+              />
+            </>
+          )}
+          <Box
+            sx={{
+              position: 'fixed',
+              left: 90,
+              right: 90,
+              bottom: 16,
+              zIndex: 1305,
+              transform: !isMobileClient && !bottomChromeVisible ? 'translateY(130%)' : 'translateY(4px)',
+              transition: 'transform 220ms ease',
+            }}
+            onMouseEnter={showBottomChrome}
+            onMouseLeave={hideBottomChrome}
+          >
+            {renderQrSideFab(true)}
+            {renderControlsSpeedDial(true)}
+            
+            <Paper
+              elevation={0}
+              sx={{
+                px: 1.5,
+                py: 1.2,
+                borderRadius: 999,
+                bgcolor: 'rgba(0, 0, 0, 0.55)',
+                backdropFilter: 'blur(16px)',
+                WebkitBackdropFilter: 'blur(16px)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+              }}
+            >
+              <Stack direction="row" gap={4} alignItems="center">
+                <Fab
+                  size="small"
+                  color="primary"
+                  disabled={!canTransport}
+                  onClick={() =>
+                    emitPlaybackAction(
+                      isPlaybackPaused ? 'play' : 'pause',
+                      playbackPositionMs,
+                    )
+                  }
+                >
+                  {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
+                </Fab>
+                <Box flex={1} gap={2} display="flex" alignItems="center" sx={{ flexGrow: 1 }}>
+                  <Slider
+                    min={0}
+                    max={sliderMaxSeconds}
+                    value={Math.max(0, Math.min(sliderMaxSeconds, Math.round(playbackPositionMs / 1000)))}
+                    disabled={!canTransport}
+                    onChange={(_event, value) => {
+                      const nextSec = typeof value === 'number' ? value : value[0];
+                      const nextMs = nextSec * 1000;
+                      setPlaybackPositionMs(nextMs);
+                      emitPlaybackAction('seek', nextMs);
+                    }}
+                  />
+                </Box>
+                <Typography variant="body2" sx={{ minWidth: 128, textAlign: 'center' }}>
+                  {playbackLabel}
+                </Typography>
+                {hasQualitySelector && (
+                  <Fab
+                    size="small"
+                    color="primary"
+                    onClick={(event) => setQualityMenuAnchor(event.currentTarget)}
+                  >
+                    <HighQualityIcon />
+                  </Fab>
+                )}
+                {hasAudioSelector && (
+                  <Fab
+                    size="small"
+                    color="primary"
+                    onClick={(event) => setAudioMenuAnchor(event.currentTarget)}
+                  >
+                    <AudiotrackIcon />
+                  </Fab>
+                )}
+                <Fab
+                  size="small"
+                  color="primary"
+                  onClick={() => {
+                    void togglePlayerFullscreen();
+                  }}
+                >
+                  {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
+                </Fab>
+              </Stack>
+            </Paper>
+          </Box>
+        </Box>
+      )}
+      <input ref={fileInputRef} hidden type="file" accept="video/*" onChange={onPickVideoFile} />
+      <Backdrop
+        open={controlsFabOpen}
+        sx={{
+          zIndex: 1200,
+          pointerEvents: 'none',
+          backgroundColor: 'rgba(15, 23, 42, 0.42)',
+          backdropFilter: 'blur(9px)',
+          WebkitBackdropFilter: 'blur(9px)',
+          transition: 'opacity 260ms ease',
+        }}
+      />
+      <Menu
+        anchorEl={qualityMenuAnchor}
+        open={Boolean(qualityMenuAnchor)}
+        onClose={closeQualityMenu}
+      >
+        <MenuItem
+          selected={selectedQualityLevel === -1}
+          onClick={() => onSelectQualityLevel(-1)}
+        >
+          Auto
+        </MenuItem>
+        {qualityOptions.map((option) => (
+          <MenuItem
+            key={`quality-${option.level}`}
+            selected={selectedQualityLevel === option.level}
+            onClick={() => onSelectQualityLevel(option.level)}
+          >
+            {option.label}
+          </MenuItem>
+        ))}
+      </Menu>
+      <Menu
+        anchorEl={audioMenuAnchor}
+        open={Boolean(audioMenuAnchor)}
+        onClose={closeAudioMenu}
+      >
+        {audioTrackOptions.map((option) => (
+          <MenuItem
+            key={`audio-${option.index}`}
+            selected={selectedAudioTrackIndex === option.index}
+            onClick={() => onSelectAudioTrack(option.index)}
+          >
+            {option.label}
+          </MenuItem>
+        ))}
+      </Menu>
+      {!showPlayer && renderControlsSpeedDial()}
+      <Dialog
+        open={joinDialogOpen}
+        onClose={() => {
+          setJoinDialogOpen(false);
+          closeControlsFab();
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>Join room</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            margin="dense"
+            fullWidth
+            size="small"
+            label="Invite token"
+            value={joinTokenInput}
+            onChange={(event) => setJoinTokenInput(event.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setJoinDialogOpen(false);
+              closeControlsFab();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleJoinFromDialog}>
+            Join
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={urlDialogOpen}
+        onClose={() => {
+          setUrlDialogOpen(false);
+          closeControlsFab();
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>Open URL</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            margin="dense"
+            fullWidth
+            size="small"
+            label="Video URL (mp4/m3u/m3u8)"
+            value={urlToPlay}
+            onChange={(event) => setUrlToPlay(event.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setUrlDialogOpen(false);
+              closeControlsFab();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleOpenUrlFromDialog}>
+            Open
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={claimDialogOpen}
+        onClose={() => {
+          setClaimDialogOpen(false);
+          closeControlsFab();
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>Claim user</DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            margin="dense"
+            fullWidth
+            size="small"
+            label="Waiter token"
+            value={claimTokenInput}
+            onChange={(event) => setClaimTokenInput(event.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setClaimDialogOpen(false);
+              closeControlsFab();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={handleClaimFromDialog}>
+            Claim
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={qrDialogOpen}
+        onClose={() => {
+          setQrDialogOpen(false);
+          closeControlsFab();
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle sx={{ textAlign: 'center' }}>{qrTitle}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} alignItems="center">
+            {qrImageSrc && (
+              <Box
+                component="img"
+                src={qrImageSrc}
+                alt="QR code"
+                sx={{
+                  width: { xs: 280, md: 420 },
+                  height: 'auto',
+                  mixBlendMode: "screen",
+                  borderRadius: 2,
+                  filter: 'invert(1) hue-rotate(180deg)',
+                }}
+              />
+            )}
+            <Typography variant="body2" color="text.secondary" textAlign="center">
+              {qrHint}
+            </Typography>
+            <Button variant="outlined" onClick={() => void copyText(qrLink)}>
+              Copy link
+            </Button>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setQrDialogOpen(false);
+              closeControlsFab();
+            }}
+          >
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Snackbar
+        open={Boolean(copiedMessage)}
+        autoHideDuration={3000}
+        onClose={() => setCopiedMessage(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert onClose={() => setCopiedMessage(null)} severity="success" variant="filled" sx={{ width: '100%' }}>
+          {copiedMessage}
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={Boolean(scannerError)}
+        autoHideDuration={4000}
+        onClose={() => setScannerError(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          onClose={() => setScannerError(null)}
+          severity="warning"
+          variant="filled"
+          sx={{ width: '100%' }}
+        >
+          {scannerError}
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={Boolean(errorText)}
+        autoHideDuration={4500}
+        onClose={() => setErrorText(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          onClose={() => setErrorText(null)}
+          severity="error"
+          variant="filled"
+          sx={{ width: '100%' }}
+        >
+          {errorText}
+        </Alert>
+      </Snackbar>
+      </Box>
+    </ThemeProvider>
   );
 };
 

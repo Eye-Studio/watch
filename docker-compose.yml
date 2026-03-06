@@ -7,6 +7,8 @@ services:
     environment:
       PORT: 3000
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      APP_LINK_BASE: http://localhost:${LOCAL_WEB_PORT:-3100}
+      LOCAL_WEB_PORT: ${LOCAL_WEB_PORT:-3100}
       REDIS_URL: redis://redis:6379
       ROOM_STATE_TTL_SEC: ${ROOM_STATE_TTL_SEC:-86400}
     depends_on:

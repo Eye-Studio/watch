@@ -29,6 +29,7 @@ interface RoomCreatePayload {
   userName?: string;
   sourceType: SourceType;
   mediaUrl?: string;
+  durationMs?: number;
 }
 
 interface RoomJoinByInvitePayload {
@@ -36,6 +37,14 @@ interface RoomJoinByInvitePayload {
   deviceType: DeviceType;
   userName?: string;
   inviteToken: string;
+}
+
+interface RoomLeavePayload {
+  roomId?: string;
+}
+
+interface RoomClosePayload {
+  roomId?: string;
 }
 
 interface WaiterRegisterPayload {
@@ -52,6 +61,7 @@ interface MediaLoadPayload {
   roomId: string;
   sourceType: SourceType;
   mediaUrl?: string;
+  durationMs?: number;
 }
 
 interface MediaPlayPayload {
@@ -75,6 +85,12 @@ interface MediaSyncPayload {
   paused: boolean;
 }
 
+interface MediaControlRequestPayload {
+  roomId: string;
+  action: 'play' | 'pause' | 'seek';
+  positionMs: number;
+}
+
 interface SocketSession {
   deviceId: string;
   deviceType: DeviceType;
@@ -96,7 +112,10 @@ export class SignalingGateway {
   private sessions = new Map<string, SocketSession>();
 
   private appLinkBase =
-    process.env.APP_LINK_BASE ?? 'https://watch.example.com';
+    process.env.APP_LINK_BASE ??
+    (process.env.PROJECT_WATCH_DOMAIN
+      ? `https://${process.env.PROJECT_WATCH_DOMAIN}`
+      : `http://localhost:${process.env.LOCAL_WEB_PORT ?? '3100'}`);
 
   private emitError(client: Socket, code: string, message: string) {
     client.emit('error', { code, message });
@@ -118,7 +137,11 @@ export class SignalingGateway {
     };
   }
 
-  private parseRoomSource(sourceType: SourceType, mediaUrl?: string) {
+  private parseRoomSource(
+    sourceType: SourceType,
+    mediaUrl?: string,
+    durationMs?: number,
+  ) {
     if (sourceType === 'url' && !mediaUrl) {
       return null;
     }
@@ -126,6 +149,7 @@ export class SignalingGateway {
     return {
       sourceType,
       mediaUrl,
+      durationMs,
     };
   }
 
@@ -133,19 +157,70 @@ export class SignalingGateway {
     const session = this.sessions.get(client.id);
     if (!session) return;
 
-    await this.cinemaRooms.upsertDevice(session.deviceId, {
-      deviceType: session.deviceType,
-      state: 'offline',
-      roomId: null,
-      socketId: '',
-    });
+    if (!session.roomId) {
+      await this.cinemaRooms.upsertDevice(session.deviceId, {
+        deviceType: session.deviceType,
+        state: 'offline',
+        roomId: null,
+        socketId: '',
+      });
+      this.sessions.delete(client.id);
+      return;
+    }
 
-    if (session.roomId) {
-      const room = await this.cinemaRooms.removeMemberBySocket(
+    const room = await this.cinemaRooms.getRoom(session.roomId);
+    if (!room) {
+      await this.cinemaRooms.upsertDevice(session.deviceId, {
+        deviceType: session.deviceType,
+        state: 'offline',
+        roomId: null,
+        socketId: '',
+      });
+      this.sessions.delete(client.id);
+      return;
+    }
+
+    const isWebrtcSource = room.source.sourceType !== 'url';
+    const isStreamAuthor = room.source.publisherSocketId === client.id;
+    const isAloneInRoom =
+      room.members.length === 1 && room.members[0]?.socketId === client.id;
+
+    if ((isWebrtcSource && isStreamAuthor) || isAloneInRoom) {
+      await this.cinemaRooms.closeRoom(session.roomId);
+
+      for (const member of room.members) {
+        if (member.socketId === client.id) continue;
+
+        const memberSocket = this.server.sockets.sockets.get(member.socketId);
+        if (memberSocket) {
+          await memberSocket.leave(session.roomId);
+          memberSocket.emit('room:closed', {
+            roomId: session.roomId,
+            byDeviceId: session.deviceId,
+          });
+        }
+
+        const prevSession = this.sessions.get(member.socketId);
+        if (prevSession) {
+          this.sessions.set(member.socketId, {
+            ...prevSession,
+            roomId: undefined,
+          });
+        }
+
+        await this.cinemaRooms.upsertDevice(member.deviceId, {
+          deviceType: member.deviceType,
+          state: 'idle',
+          roomId: null,
+          socketId: member.socketId,
+        });
+      }
+    } else {
+      const updatedRoom = await this.cinemaRooms.removeMemberBySocket(
         session.roomId,
         client.id,
       );
-      if (room) {
+      if (updatedRoom) {
         this.server.to(session.roomId).emit('room:user_left', {
           roomId: session.roomId,
           deviceId: session.deviceId,
@@ -154,6 +229,12 @@ export class SignalingGateway {
       }
     }
 
+    await this.cinemaRooms.upsertDevice(session.deviceId, {
+      deviceType: session.deviceType,
+      state: 'offline',
+      roomId: null,
+      socketId: '',
+    });
     this.sessions.delete(client.id);
   }
 
@@ -185,8 +266,9 @@ export class SignalingGateway {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: RoomCreatePayload,
   ) {
-    const { deviceId, deviceType, userName, sourceType, mediaUrl } = payload;
-    const source = this.parseRoomSource(sourceType, mediaUrl);
+    const { deviceId, deviceType, userName, sourceType, mediaUrl, durationMs } =
+      payload;
+    const source = this.parseRoomSource(sourceType, mediaUrl, durationMs);
     if (!source) {
       this.emitError(
         client,
@@ -199,6 +281,7 @@ export class SignalingGateway {
     const { room, inviteToken } = await this.cinemaRooms.createRoom({
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
+      durationMs: source.durationMs,
       publisherSocketId: client.id,
     });
 
@@ -289,6 +372,124 @@ export class SignalingGateway {
       deviceType,
       userName,
     });
+  }
+
+  @SubscribeMessage('room:leave')
+  async handleRoomLeave(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: RoomLeavePayload,
+  ) {
+    const session = this.sessions.get(client.id);
+    if (!session) {
+      this.emitError(client, 'DEVICE_NOT_REGISTERED', 'Register device first');
+      return;
+    }
+
+    const roomId = payload.roomId ?? session.roomId;
+    if (!roomId) {
+      this.emitError(client, 'ROOM_REQUIRED', 'roomId is required');
+      return;
+    }
+
+    const room = await this.cinemaRooms.removeMemberBySocket(roomId, client.id);
+    await client.leave(roomId);
+
+    this.sessions.set(client.id, {
+      ...session,
+      roomId: undefined,
+    });
+    await this.cinemaRooms.upsertDevice(session.deviceId, {
+      deviceType: session.deviceType,
+      state: 'idle',
+      roomId: null,
+      socketId: client.id,
+    });
+
+    client.emit('room:left', { roomId });
+    if (room) {
+      client.to(roomId).emit('room:user_left', {
+        roomId,
+        deviceId: session.deviceId,
+        socketId: client.id,
+      });
+    }
+  }
+
+  @SubscribeMessage('room:close')
+  async handleRoomClose(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: RoomClosePayload,
+  ) {
+    const session = this.sessions.get(client.id);
+    if (!session) {
+      this.emitError(client, 'DEVICE_NOT_REGISTERED', 'Register device first');
+      return;
+    }
+
+    const roomId = payload.roomId ?? session.roomId;
+    if (!roomId) {
+      this.emitError(client, 'ROOM_REQUIRED', 'roomId is required');
+      return;
+    }
+
+    const room = await this.cinemaRooms.getRoom(roomId);
+    if (!room) {
+      this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
+      return;
+    }
+
+    const isMember = room.members.some(
+      (member) => member.deviceId === session.deviceId,
+    );
+    if (!isMember) {
+      this.emitError(client, 'FORBIDDEN', 'Only room members can close room');
+      return;
+    }
+    if (
+      room.source.sourceType !== 'url' &&
+      room.source.publisherSocketId &&
+      room.source.publisherSocketId !== client.id
+    ) {
+      this.emitError(
+        client,
+        'FORBIDDEN',
+        'Only stream author can close room',
+      );
+      return;
+    }
+
+    await this.cinemaRooms.closeRoom(roomId);
+
+    client.emit('room:closed', {
+      roomId,
+      byDeviceId: session.deviceId,
+    });
+
+    for (const member of room.members) {
+      const memberSocket = this.server.sockets.sockets.get(member.socketId);
+      if (memberSocket) {
+        await memberSocket.leave(roomId);
+        memberSocket.emit('room:closed', {
+          roomId,
+          byDeviceId: session.deviceId,
+        });
+      }
+
+      const prevSession = this.sessions.get(member.socketId);
+      if (prevSession) {
+        this.sessions.set(member.socketId, {
+          ...prevSession,
+          roomId: undefined,
+        });
+      }
+
+      await this.cinemaRooms.upsertDevice(member.deviceId, {
+        deviceType: member.deviceType,
+        state: 'idle',
+        roomId: null,
+        socketId: member.socketId,
+      });
+    }
   }
 
   @SubscribeMessage('waiter:register')
@@ -425,7 +626,11 @@ export class SignalingGateway {
       return;
     }
 
-    const source = this.parseRoomSource(payload.sourceType, payload.mediaUrl);
+    const source = this.parseRoomSource(
+      payload.sourceType,
+      payload.mediaUrl,
+      payload.durationMs,
+    );
     if (!source) {
       this.emitError(
         client,
@@ -438,6 +643,7 @@ export class SignalingGateway {
     const room = await this.cinemaRooms.updateSource(payload.roomId, {
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
+      durationMs: source.durationMs,
       publisherSocketId: client.id,
     });
     if (!room) {
@@ -496,9 +702,33 @@ export class SignalingGateway {
       action === 'seek'
         ? (payload.toMs ?? room.playback.positionMs)
         : (payload.atMs ?? room.playback.positionMs);
+
+    if (room.source.sourceType === 'webrtc_file') {
+      const publisherSocketId = room.source.publisherSocketId;
+      if (!publisherSocketId) {
+        this.emitError(
+          client,
+          'PUBLISHER_NOT_FOUND',
+          'Room publisher is unavailable',
+        );
+        return;
+      }
+
+      this.server.to(publisherSocketId).emit('media:control_requested', {
+        roomId: payload.roomId,
+        action,
+        positionMs: nextPosition,
+        byDeviceId: session.deviceId,
+      });
+      return;
+    }
+
+    const now = Date.now();
     const updatedRoom = await this.cinemaRooms.updatePlayback(payload.roomId, {
       positionMs: nextPosition,
       paused: action === 'pause',
+      anchorStartedAtMs: action === 'pause' ? null : now,
+      anchorPositionMs: action === 'pause' ? null : nextPosition,
     });
     if (!updatedRoom) {
       this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
@@ -556,25 +786,47 @@ export class SignalingGateway {
     const session = this.sessions.get(client.id);
     if (!session) return;
 
-    const isMember = await this.cinemaRooms.isMember(
-      payload.roomId,
-      session.deviceId,
+    const room = await this.cinemaRooms.getRoom(payload.roomId);
+    if (!room) return;
+    const isMember = room.members.some(
+      (member) => member.deviceId === session.deviceId,
     );
     if (!isMember) return;
+    if (
+      room.source.sourceType === 'webrtc_file' &&
+      room.source.publisherSocketId &&
+      room.source.publisherSocketId !== client.id
+    ) {
+      return;
+    }
 
-    const room = await this.cinemaRooms.updatePlayback(payload.roomId, {
+    const updatedRoom = await this.cinemaRooms.updatePlayback(payload.roomId, {
       positionMs: payload.positionMs,
       paused: payload.paused,
+      anchorStartedAtMs: payload.paused ? null : Date.now(),
+      anchorPositionMs: payload.paused ? null : payload.positionMs,
     });
-    if (!room) return;
+    if (!updatedRoom) return;
 
     client.to(payload.roomId).emit('media:state_changed', {
       roomId: payload.roomId,
       action: 'sync',
-      source: room.source,
-      playback: room.playback,
-      capabilities: this.getPlaybackCapabilities(room.source.sourceType),
+      source: updatedRoom.source,
+      playback: updatedRoom.playback,
+      capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId: session.deviceId,
+    });
+  }
+
+  @SubscribeMessage('media:control_request')
+  async handleMediaControlRequest(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: MediaControlRequestPayload,
+  ) {
+    await this.handleTransportAction(client, payload.action, {
+      roomId: payload.roomId,
+      atMs: payload.positionMs,
+      toMs: payload.positionMs,
     });
   }
 
@@ -584,8 +836,8 @@ export class SignalingGateway {
     @MessageBody() payload: SignalPayload,
   ) {
     const { to, data } = payload;
-
-    // тупо пересылаем сообщение адресату
+    const type = (data as { type?: string })?.type ?? '?';
+    console.log(`[WebRTC] signal ${type} from=${client.id} to=${to}`);
     this.server.to(to).emit('signal', {
       from: client.id,
       data,
