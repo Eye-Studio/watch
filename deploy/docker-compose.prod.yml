@@ -18,7 +18,7 @@ services:
     depends_on:
       - server
     ports:
-      - "127.0.0.1:${PROJECT_WATCH_PORT:-3100}:80"
+      - "${PROJECT_WATCH_PORT:-3100}:80"
     restart: unless-stopped
 
   redis:
