@@ -1,4 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  AppBar,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Container,
+  Divider,
+  Paper,
+  Slider,
+  Stack,
+  TextField,
+  Toolbar,
+  Typography,
+} from '@mui/material';
 import { io, Socket } from 'socket.io-client';
 
 type DeviceType = 'phone' | 'tv';
@@ -113,9 +131,8 @@ const guessDeviceType = (): DeviceType => {
   return isMobile ? 'phone' : 'tv';
 };
 
-const RemoteVideo: React.FC<{ stream: MediaStream; label: string; muted: boolean; compact: boolean }> = ({
+const StreamVideo: React.FC<{ stream: MediaStream; muted: boolean; compact: boolean }> = ({
   stream,
-  label,
   muted,
   compact,
 }) => {
@@ -127,17 +144,16 @@ const RemoteVideo: React.FC<{ stream: MediaStream; label: string; muted: boolean
   }, [stream]);
 
   return (
-    <div style={{ border: '1px solid #ccc', borderRadius: 8, padding: 8 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: '#666' }}>{label}</div>
+    <Paper variant="outlined" sx={{ p: 1.5 }}>
       <video
         ref={ref}
         playsInline
         autoPlay
         controls
         muted={muted}
-        style={{ width: '100%', maxHeight: compact ? 180 : 240, background: '#000' }}
+        style={{ width: '100%', maxHeight: compact ? 220 : 380, borderRadius: 8, background: '#000' }}
       />
-    </div>
+    </Paper>
   );
 };
 
@@ -175,6 +191,7 @@ const App: React.FC = () => {
   const [joinTokenInput, setJoinTokenInput] = useState('');
   const [claimTokenInput, setClaimTokenInput] = useState('');
   const [localFileUrl, setLocalFileUrl] = useState<string | null>(null);
+  const [localPreviewStream, setLocalPreviewStream] = useState<MediaStream | null>(null);
   const [playbackPositionMs, setPlaybackPositionMs] = useState(0);
   const [isPlaybackPaused, setIsPlaybackPaused] = useState(true);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
@@ -184,8 +201,11 @@ const App: React.FC = () => {
   const [scannerLoading, setScannerLoading] = useState(false);
 
   const qrLink = roomInviteLink ?? waiterLink;
-  const qrImageSrc = qrLink ? `/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
+  const qrImageSrc = qrLink ? `/api/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
   const canTransport = sourceType !== null && sourceType !== 'webrtc_camera';
+  const firstRemoteEntry = Object.entries(remoteStreams)[0] ?? null;
+  const activeRemoteStream = firstRemoteEntry?.[1] ?? null;
+  const showPlayer = Boolean(roomId && sourceType);
 
   const applyPlaybackToUrlVideo = useCallback((positionMs: number, paused: boolean) => {
     const video = urlVideoRef.current;
@@ -205,6 +225,7 @@ const App: React.FC = () => {
   const stopLocalStream = useCallback(() => {
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
+    setLocalPreviewStream(null);
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = null;
       localVideoRef.current.removeAttribute('src');
@@ -346,6 +367,7 @@ const App: React.FC = () => {
       }
 
       localStreamRef.current = stream;
+      setLocalPreviewStream(stream);
       setSourceType(nextSourceType);
 
       if (localVideoRef.current) {
@@ -562,6 +584,14 @@ const App: React.FC = () => {
   }, [handleScannedText, scannerLoading, stopScanner]);
 
   useEffect(() => {
+    if (!roomId || sourceType !== 'url' || !sourceMediaUrl) return;
+    if (urlVideoRef.current && urlVideoRef.current.src !== sourceMediaUrl) {
+      urlVideoRef.current.src = sourceMediaUrl;
+    }
+    applyPlaybackToUrlVideo(playbackPositionMs, isPlaybackPaused);
+  }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, roomId, sourceMediaUrl, sourceType]);
+
+  useEffect(() => {
     const socket = io(import.meta.env.VITE_SOCKET_URL ?? window.location.origin, {
       transports: ['websocket'],
     });
@@ -605,6 +635,9 @@ const App: React.FC = () => {
     });
 
     socket.on('room:joined', async (payload: JoinedRoomPayload) => {
+      if (payload.room.source.sourceType === 'url') {
+        stopLocalStream();
+      }
       setRoomId(payload.room.roomId);
       setSourceType(payload.room.source.sourceType);
       setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
@@ -658,6 +691,9 @@ const App: React.FC = () => {
     });
 
     socket.on('media:state_changed', (payload: MediaStateChangedPayload) => {
+      if (payload.source.sourceType === 'url') {
+        stopLocalStream();
+      }
       setSourceType(payload.source.sourceType);
       setSourceMediaUrl(payload.source.mediaUrl ?? null);
       setPlaybackPositionMs(payload.playback.positionMs);
@@ -728,224 +764,304 @@ const App: React.FC = () => {
   }, [claimTokenInput, roomId]);
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: 16, fontFamily: 'sans-serif' }}>
-      <h1>Watch Room</h1>
-
-      <div style={{ marginBottom: 12, color: connected ? '#15803d' : '#b91c1c' }}>
-        {connected ? 'Connected' : 'Disconnected'} | device: {deviceType} | id: {deviceId}
-      </div>
-
-      <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
-        <label>
-          Name:{' '}
-          <input value={userName} onChange={(e) => setUserName(e.target.value)} />
-        </label>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" onClick={startCamera}>
-            Start camera stream
-          </button>
-          <label>
-            <span style={{ marginRight: 6 }}>Open video file:</span>
-            <input type="file" accept="video/*" onChange={onPickVideoFile} />
-          </label>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input
-            placeholder="Video URL (mp4/m3u/m3u8)"
-            value={urlToPlay}
-            onChange={(e) => setUrlToPlay(e.target.value)}
-            style={{ minWidth: 420 }}
+    <>
+      <AppBar position="sticky" color="transparent" elevation={0} sx={{ backdropFilter: 'blur(10px)' }}>
+        <Toolbar sx={{ maxWidth: 1180, width: '100%', mx: 'auto' }}>
+          <Typography variant="h6" fontWeight={700}>
+            Watch Room
+          </Typography>
+          <Box sx={{ flexGrow: 1 }} />
+          <Chip
+            size="small"
+            label={connected ? 'Connected' : 'Disconnected'}
+            color={connected ? 'success' : 'error'}
+            variant="outlined"
           />
-          <button type="button" onClick={handlePlayUrl}>
-            Play URL in room
-          </button>
-        </div>
+        </Toolbar>
+      </AppBar>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <input
-            placeholder="Invite token for room join"
-            value={joinTokenInput}
-            onChange={(e) => setJoinTokenInput(e.target.value)}
-          />
-          <button type="button" onClick={() => joinByInviteToken(joinTokenInput)}>
-            Join by token
-          </button>
-          {!roomId && isMobileClient && !scannerActive && (
-            <button type="button" onClick={() => void startScanner('join')}>
-              {scannerLoading ? 'Загружаем сканер...' : 'Присоединиться к комнате'}
-            </button>
+      <Container maxWidth="lg" sx={{ py: 3 }}>
+        <Stack spacing={2.5}>
+          <Card variant="outlined">
+            <CardContent>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                <Chip size="small" label={`device: ${deviceType}`} />
+                <Chip size="small" label={`id: ${deviceId}`} variant="outlined" />
+                {roomId && <Chip size="small" color="primary" label={`room: ${roomId}`} />}
+                {sourceType && <Chip size="small" color="secondary" label={`source: ${sourceType}`} />}
+              </Stack>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {status}
+              </Typography>
+              {errorText && (
+                <Alert severity="error" sx={{ mt: 1.5 }}>
+                  {errorText}
+                </Alert>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card variant="outlined">
+            <CardContent>
+              <Typography variant="h6" fontWeight={700} gutterBottom>
+                Sources
+              </Typography>
+              <Stack spacing={1.5}>
+                <TextField
+                  label="Display name"
+                  size="small"
+                  value={userName}
+                  onChange={(event) => setUserName(event.target.value)}
+                />
+
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Video URL (mp4/m3u/m3u8)"
+                    value={urlToPlay}
+                    onChange={(event) => setUrlToPlay(event.target.value)}
+                  />
+                  <Button variant="contained" onClick={handlePlayUrl}>
+                    Open URL
+                  </Button>
+                </Stack>
+
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+                  <Button variant="outlined" onClick={startCamera}>
+                    Start camera stream
+                  </Button>
+                  <Button variant="outlined" component="label">
+                    Open local file
+                    <input hidden type="file" accept="video/*" onChange={onPickVideoFile} />
+                  </Button>
+                </Stack>
+              </Stack>
+            </CardContent>
+          </Card>
+
+          <Card variant="outlined">
+            <CardContent>
+              <Typography variant="h6" fontWeight={700} gutterBottom>
+                Room controls
+              </Typography>
+              <Stack spacing={1.5}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Invite token"
+                    value={joinTokenInput}
+                    onChange={(event) => setJoinTokenInput(event.target.value)}
+                  />
+                  <Button variant="contained" onClick={() => joinByInviteToken(joinTokenInput)}>
+                    Join room
+                  </Button>
+                </Stack>
+
+                {roomId && (
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={1}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      label="Waiter token"
+                      value={claimTokenInput}
+                      onChange={(event) => setClaimTokenInput(event.target.value)}
+                    />
+                    <Button variant="outlined" onClick={claimWaiterByToken}>
+                      Claim waiter
+                    </Button>
+                  </Stack>
+                )}
+
+                {isMobileClient && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap">
+                    {!scannerActive && !roomId && (
+                      <Button variant="outlined" onClick={() => void startScanner('join')}>
+                        Join by QR
+                      </Button>
+                    )}
+                    {!scannerActive && roomId && (
+                      <Button variant="outlined" onClick={() => void startScanner('claim')}>
+                        Add devices (QR)
+                      </Button>
+                    )}
+                    {scannerActive && (
+                      <Button color="error" variant="outlined" onClick={stopScanner}>
+                        Stop scanner
+                      </Button>
+                    )}
+                    {scannerLoading && (
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <CircularProgress size={16} />
+                        <Typography variant="caption" color="text.secondary">
+                          Loading fallback scanner...
+                        </Typography>
+                      </Stack>
+                    )}
+                  </Stack>
+                )}
+
+                {scannerError && <Alert severity="warning">{scannerError}</Alert>}
+
+                {isMobileClient && scannerActive && (
+                  <Box
+                    component="video"
+                    ref={scannerVideoRef}
+                    playsInline
+                    muted
+                    autoPlay
+                    sx={{ width: '100%', maxWidth: 380, borderRadius: 2, bgcolor: '#000' }}
+                  />
+                )}
+              </Stack>
+            </CardContent>
+          </Card>
+
+          {qrImageSrc && (
+            <Card variant="outlined">
+              <CardContent>
+                <Typography variant="h6" fontWeight={700} gutterBottom>
+                  QR code
+                </Typography>
+                <Stack
+                  direction={{ xs: 'column', md: 'row' }}
+                  spacing={2}
+                  alignItems={{ xs: 'flex-start', md: 'center' }}
+                >
+                  <Box
+                    component="img"
+                    src={qrImageSrc}
+                    alt="QR code"
+                    sx={{ width: { xs: 280, md: 360 }, height: 'auto', borderRadius: 2 }}
+                  />
+                  <Stack spacing={1}>
+                    {qrLink && (
+                      <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>
+                        {qrLink}
+                      </Typography>
+                    )}
+                    <Button variant="outlined" onClick={() => void copyText(qrLink)}>
+                      Copy link
+                    </Button>
+                    {roomInviteLink && (
+                      <Typography variant="caption" color="text.secondary">
+                        Invite link for room participants
+                      </Typography>
+                    )}
+                    {!roomId && waiterLink && (
+                      <Typography variant="caption" color="text.secondary">
+                        Waiter link for adding this device to a room
+                      </Typography>
+                    )}
+                  </Stack>
+                </Stack>
+              </CardContent>
+            </Card>
           )}
-          {roomId && isMobileClient && !scannerActive && (
-            <button type="button" onClick={() => void startScanner('claim')}>
-              {scannerLoading ? 'Загружаем сканер...' : 'Добавить устройства'}
-            </button>
-          )}
-          {isMobileClient && scannerActive && (
-            <button type="button" onClick={stopScanner}>
-              Остановить сканер
-            </button>
-          )}
-        </div>
-        {scannerError && <div style={{ color: '#b91c1c' }}>{scannerError}</div>}
-        {isMobileClient && scannerLoading && (
-          <div style={{ color: '#666' }}>Подгружаем fallback-сканер...</div>
-        )}
-        {isMobileClient && scannerActive && (
-          <video
-            ref={scannerVideoRef}
-            playsInline
-            muted
-            autoPlay
-            style={{ width: '100%', maxWidth: 360, borderRadius: 8, background: '#000' }}
-          />
-        )}
 
-        {roomId && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input
-              placeholder="Waiter token to claim"
-              value={claimTokenInput}
-              onChange={(e) => setClaimTokenInput(e.target.value)}
-            />
-            <button type="button" onClick={claimWaiterByToken}>
-              Claim waiter into this room
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div style={{ marginBottom: 16 }}>
-        <div><strong>Status:</strong> {status}</div>
-        {roomId && <div><strong>Room:</strong> {roomId}</div>}
-        {sourceType && <div><strong>Source:</strong> {sourceType}</div>}
-        {roomInviteLink && (
-          <div>
-            <strong>Invite:</strong> <a href={roomInviteLink}>{roomInviteLink}</a>
-          </div>
-        )}
-        {!roomId && waiterLink && (
-          <div>
-            <strong>Waiter link:</strong> {waiterLink}
-          </div>
-        )}
-        {errorText && <div style={{ color: '#b91c1c' }}>{errorText}</div>}
-      </div>
-
-      {qrImageSrc && (
-        <div style={{ marginBottom: 16 }}>
-          <h3>QR code</h3>
-          <img src={qrImageSrc} alt="QR code" width={480} height={480} />
-          <div style={{ marginTop: 10 }}>
-            <div style={{ wordBreak: 'break-all' }}>{qrLink}</div>
-            <button type="button" onClick={() => void copyText(qrLink)}>
-              Copy link
-            </button>
-          </div>
-        </div>
-      )}
-
-      {roomId && sourceType && (
-        <div style={{ border: '1px solid #ddd', borderRadius: 8, padding: 12, marginBottom: 16 }}>
-          <h3>Room playback</h3>
-          <div style={{ marginBottom: 8 }}>
-            Source: <strong>{sourceType}</strong>
-          </div>
-
-          {sourceType === 'url' ? (
-            <video
-              ref={urlVideoRef}
-              src={sourceMediaUrl ?? undefined}
-              controls
-              muted={isMobileClient}
-              playsInline
-              style={{
-                width: '100%',
-                maxHeight: isMobileClient ? 180 : 320,
-                background: '#000',
-                marginBottom: 10,
-              }}
-            />
-          ) : (
-            <div style={{ color: '#666', marginBottom: 10 }}>
-              {sourceType === 'webrtc_camera'
-                ? 'Camera stream: pause/seek disabled.'
-                : 'WebRTC file stream: playback controls are enabled for sync.'}
-            </div>
+          {!showPlayer && (
+            <Card variant="outlined">
+              <CardContent>
+                <Typography color="text.secondary">
+                  No room source yet. Choose a source (URL/file/camera) or join a room.
+                </Typography>
+              </CardContent>
+            </Card>
           )}
 
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              disabled={!canTransport}
-              onClick={() => emitPlaybackAction('play', playbackPositionMs)}
-            >
-              Play
-            </button>
-            <button
-              type="button"
-              disabled={!canTransport}
-              onClick={() => emitPlaybackAction('pause', playbackPositionMs)}
-            >
-              Pause
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1000}
-              value={Math.max(0, Math.min(1000, Math.round(playbackPositionMs / 1000)))}
-              disabled={!canTransport}
-              onChange={(e) => {
-                const nextMs = Number(e.target.value) * 1000;
-                setPlaybackPositionMs(nextMs);
-                emitPlaybackAction('seek', nextMs);
-              }}
-            />
-            <span style={{ minWidth: 160 }}>
-              {Math.round(playbackPositionMs / 1000)}s | {isPlaybackPaused ? 'paused' : 'playing'}
-            </span>
-          </div>
-        </div>
-      )}
+          {showPlayer && (
+            <Card variant="outlined">
+              <CardContent>
+                <Typography variant="h6" fontWeight={700} gutterBottom>
+                  Player
+                </Typography>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-        <div style={{ border: '1px solid #ddd', borderRadius: 8, padding: 8 }}>
-          <h3>Local stream</h3>
+                {sourceType === 'url' && (
+                  <Box
+                    component="video"
+                    ref={urlVideoRef}
+                    src={sourceMediaUrl ?? undefined}
+                    controls
+                    muted={isMobileClient}
+                    playsInline
+                    sx={{
+                      width: '100%',
+                      maxHeight: isMobileClient ? 240 : 520,
+                      bgcolor: '#000',
+                      borderRadius: 2,
+                    }}
+                  />
+                )}
+
+                {sourceType !== 'url' && localPreviewStream && (
+                  <StreamVideo stream={localPreviewStream} muted={isMobileClient} compact={isMobileClient} />
+                )}
+
+                {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
+                  <StreamVideo stream={activeRemoteStream} muted={isMobileClient} compact={isMobileClient} />
+                )}
+
+                {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
+                  <Alert severity="info">Waiting for WebRTC stream...</Alert>
+                )}
+
+                <Divider sx={{ my: 2 }} />
+
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}>
+                  <Button
+                    variant="contained"
+                    disabled={!canTransport}
+                    onClick={() => emitPlaybackAction('play', playbackPositionMs)}
+                  >
+                    Play
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    disabled={!canTransport}
+                    onClick={() => emitPlaybackAction('pause', playbackPositionMs)}
+                  >
+                    Pause
+                  </Button>
+                  <Box sx={{ flexGrow: 1, px: 1 }}>
+                    <Slider
+                      min={0}
+                      max={10800}
+                      value={Math.max(0, Math.min(10800, Math.round(playbackPositionMs / 1000)))}
+                      disabled={!canTransport}
+                      onChange={(_event, value) => {
+                        const nextSec = typeof value === 'number' ? value : value[0];
+                        const nextMs = nextSec * 1000;
+                        setPlaybackPositionMs(nextMs);
+                        emitPlaybackAction('seek', nextMs);
+                      }}
+                    />
+                  </Box>
+                  <Typography variant="body2" sx={{ minWidth: 170 }}>
+                    {Math.round(playbackPositionMs / 1000)}s | {isPlaybackPaused ? 'paused' : 'playing'}
+                  </Typography>
+                </Stack>
+
+                {sourceType === 'webrtc_camera' && (
+                  <Alert sx={{ mt: 1.5 }} severity="info">
+                    Camera stream: pause and seek are disabled.
+                  </Alert>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           <video
             ref={localVideoRef}
             playsInline
-            controls
+            muted
             autoPlay
-            muted={isMobileClient}
-            style={{
-              width: '100%',
-              maxHeight: isMobileClient ? 170 : 280,
-              background: '#000',
-            }}
+            style={{ display: 'none' }}
             src={localFileUrl ?? undefined}
           />
-        </div>
-
-        <div>
-          <h3>Remote streams</h3>
-          <div style={{ display: 'grid', gap: 10 }}>
-            {Object.entries(remoteStreams).map(([peerSocketId, stream]) => (
-              <RemoteVideo
-                key={peerSocketId}
-                stream={stream}
-                label={`peer ${peerSocketId}`}
-                muted={isMobileClient}
-                compact={isMobileClient}
-              />
-            ))}
-            {Object.keys(remoteStreams).length === 0 && (
-              <div style={{ color: '#666' }}>No remote streams yet.</div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+        </Stack>
+      </Container>
+    </>
   );
 };
 
