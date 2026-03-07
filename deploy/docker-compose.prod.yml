@@ -11,6 +11,10 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    networks:
+      default:
+        aliases:
+          - server
     restart: unless-stopped
 
   frontend:
