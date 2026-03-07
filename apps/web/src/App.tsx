@@ -41,6 +41,8 @@ import VideocamIcon from '@mui/icons-material/Videocam';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import HighQualityIcon from '@mui/icons-material/HighQuality';
 import AudiotrackIcon from '@mui/icons-material/Audiotrack';
+import VolumeOffIcon from '@mui/icons-material/VolumeOff';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import { io, Socket } from 'socket.io-client';
 import { FitScreen } from '@mui/icons-material';
 import type Hls from 'hls.js';
@@ -158,18 +160,6 @@ interface FullscreenDocumentLike extends Document {
   webkitFullscreenElement?: Element | null;
 }
 
-interface BarcodeDetectionResult {
-  rawValue?: string;
-}
-
-interface BarcodeDetectorLike {
-  detect(input: HTMLVideoElement): Promise<BarcodeDetectionResult[]>;
-}
-
-interface BarcodeDetectorConstructor {
-  new (options?: { formats?: string[] }): BarcodeDetectorLike;
-}
-
 interface QualityOption {
   level: number;
   label: string;
@@ -182,13 +172,6 @@ interface AudioTrackOption {
 
 const webrtcLog = (...args: unknown[]) => {
   console.log('[WebRTC]', new Date().toISOString().slice(11, 23), ...args);
-};
-
-const getBarcodeDetectorCtor = (): BarcodeDetectorConstructor | null => {
-  const detector = (
-    globalThis as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }
-  ).BarcodeDetector;
-  return detector ?? null;
 };
 
 const getDeviceId = () => {
@@ -242,20 +225,29 @@ const formatQualityLabel = (height?: number, bitrate?: number, fallback = 'Level
   return parts.length ? parts.join(' · ') : fallback;
 };
 
-const FullscreenStreamVideo: React.FC<{ stream: MediaStream; muted: boolean }> = ({ stream, muted }) => {
-  const ref = useRef<HTMLVideoElement | null>(null);
+const FullscreenStreamVideo: React.FC<{
+  stream: MediaStream;
+  muted: boolean;
+  volume: number;
+  brightness: number;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  onClick?: () => void;
+}> = ({ stream, muted, volume, brightness, videoRef, onClick }) => {
+  const fallbackRef = useRef<HTMLVideoElement | null>(null);
+  const ref = videoRef ?? fallbackRef;
 
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
 
     video.muted = muted;
+    video.volume = Math.max(0, Math.min(1, volume));
     video.srcObject = stream;
     void video.play().catch(() => {
       video.muted = true;
       void video.play().catch(() => undefined);
     });
-  }, [stream, muted]);
+  }, [muted, ref, stream, volume]);
 
   return (
     <video
@@ -263,7 +255,15 @@ const FullscreenStreamVideo: React.FC<{ stream: MediaStream; muted: boolean }> =
       playsInline
       autoPlay
       muted={muted}
-      style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+      onClick={onClick}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'contain',
+        background: '#000',
+        filter: `brightness(${brightness})`,
+        cursor: 'pointer',
+      }}
     />
   );
 };
@@ -290,6 +290,7 @@ const App: React.FC = () => {
   const sourcePublisherSocketIdRef = useRef<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
+  const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
   const scannerStreamRef = useRef<MediaStream | null>(null);
@@ -363,6 +364,8 @@ const App: React.FC = () => {
   const [selectedQualityLevel, setSelectedQualityLevel] = useState(-1);
   const [audioTrackOptions, setAudioTrackOptions] = useState<AudioTrackOption[]>([]);
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
+  const [playbackVolume, setPlaybackVolume] = useState(1);
+  const [playerBrightness, setPlayerBrightness] = useState(1);
   const [qualityMenuAnchor, setQualityMenuAnchor] = useState<HTMLElement | null>(null);
   const [audioMenuAnchor, setAudioMenuAnchor] = useState<HTMLElement | null>(null);
   const playerShellRef = useRef<HTMLDivElement | null>(null);
@@ -378,6 +381,7 @@ const App: React.FC = () => {
   const isPlaybackPausedRef = useRef(true);
   const hlsRef = useRef<Hls | null>(null);
   const usingNativeAudioTracksRef = useRef(false);
+  const lastNonZeroVolumeRef = useRef(1);
   const closeControlsFab = useCallback(() => {
     setControlsFabOpen(false);
   }, []);
@@ -497,11 +501,48 @@ const App: React.FC = () => {
     1,
     Math.round((playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs) / 1000),
   );
+  const canSeekPlayback = canTransport;
+  const canTogglePlayback = canTransport;
   const headerStatus = roomId ? 'In room' : status;
   const qrTitle = !roomId ? 'Invite me' : 'We are here';
   const qrHint = roomId
     ? 'Scan this code to join my room.'
     : 'Scan this code from any room participant device to add this waiter.';
+  const isMuted = playbackVolume <= 0.001;
+
+  const getActivePlaybackElement = useCallback(() => {
+    if (sourceType === 'url') return urlVideoRef.current;
+    return streamVideoRef.current;
+  }, [sourceType]);
+
+  const applyPlaybackVolume = useCallback((nextVolume: number) => {
+    const normalizedVolume = Math.max(0, Math.min(1, nextVolume));
+    if (normalizedVolume > 0) {
+      lastNonZeroVolumeRef.current = normalizedVolume;
+    }
+    setPlaybackVolume(normalizedVolume);
+    const video = getActivePlaybackElement();
+    if (video) {
+      video.volume = normalizedVolume;
+      video.muted = isMobileClient ? true : normalizedVolume <= 0.001;
+    }
+  }, [getActivePlaybackElement, isMobileClient]);
+
+  const adjustPlaybackVolume = useCallback((delta: number) => {
+    applyPlaybackVolume(playbackVolume + delta);
+  }, [applyPlaybackVolume, playbackVolume]);
+
+  const togglePlaybackMute = useCallback(() => {
+    if (isMuted) {
+      applyPlaybackVolume(lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 1);
+      return;
+    }
+    applyPlaybackVolume(0);
+  }, [applyPlaybackVolume, isMuted]);
+
+  const adjustPlayerBrightness = useCallback((delta: number) => {
+    setPlayerBrightness((prev) => Math.max(0.4, Math.min(1.6, prev + delta)));
+  }, []);
 
   const renderPlaybackUi = useCallback((positionMs: number) => {
     const durationMs = playbackDurationMsRef.current > 0
@@ -541,6 +582,13 @@ const App: React.FC = () => {
     isPlaybackPausedRef.current = isPlaybackPaused;
     renderPlaybackUi(playbackPositionMsRef.current);
   }, [isPlaybackPaused, renderPlaybackUi]);
+
+  useEffect(() => {
+    const video = getActivePlaybackElement();
+    if (!video) return;
+    video.volume = Math.max(0, Math.min(1, playbackVolume));
+    video.muted = isMobileClient ? true : playbackVolume <= 0.001;
+  }, [getActivePlaybackElement, isMobileClient, playbackVolume]);
   const renderQrSideFab = (margin?: boolean) => {
     if (!showPlayer || !qrImageSrc) return null;
     return (
@@ -561,7 +609,6 @@ const App: React.FC = () => {
                 height: 220,
                 borderRadius: 1,
                 mixBlendMode: "screen",
-                bgcolor: '#000',
                 filter: 'invert(1) hue-rotate(180deg)',
               }}
             />
@@ -1304,6 +1351,83 @@ const App: React.FC = () => {
     ],
   );
 
+  const togglePlaybackFromSurface = useCallback(() => {
+    if (!canTogglePlayback) return;
+    emitPlaybackAction(
+      isPlaybackPausedRef.current ? 'play' : 'pause',
+      getLivePlaybackPositionMs(),
+    );
+  }, [canTogglePlayback, emitPlaybackAction, getLivePlaybackPositionMs]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tagName = target?.tagName?.toLowerCase();
+      const isEditable =
+        target?.isContentEditable ||
+        tagName === 'input' ||
+        tagName === 'textarea' ||
+        tagName === 'select' ||
+        target?.getAttribute('role') === 'textbox';
+      if (isEditable) return;
+
+      if (event.code === 'Space') {
+        if (!showPlayer) return;
+        event.preventDefault();
+        togglePlaybackFromSurface();
+        return;
+      }
+
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        adjustPlaybackVolume(0.05);
+        return;
+      }
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        adjustPlaybackVolume(-0.05);
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
+        if (!canSeekPlayback) return;
+        event.preventDefault();
+        emitPlaybackAction('seek', getLivePlaybackPositionMs() + 10000);
+        return;
+      }
+
+      if (event.key === 'ArrowLeft') {
+        if (!canSeekPlayback) return;
+        event.preventDefault();
+        emitPlaybackAction('seek', getLivePlaybackPositionMs() - 10000);
+        return;
+      }
+
+      if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') {
+        event.preventDefault();
+        adjustPlayerBrightness(-0.05);
+        return;
+      }
+
+      if (event.key === '=' || event.key === '+' || event.code === 'NumpadAdd') {
+        event.preventDefault();
+        adjustPlayerBrightness(0.05);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    adjustPlaybackVolume,
+    adjustPlayerBrightness,
+    canSeekPlayback,
+    emitPlaybackAction,
+    getLivePlaybackPositionMs,
+    showPlayer,
+    togglePlaybackFromSurface,
+  ]);
+
   const copyText = useCallback(async (text: string | null) => {
     if (!text) return;
     try {
@@ -1438,48 +1562,27 @@ const App: React.FC = () => {
     stopScanner();
     setScannerMode(mode);
     setScannerError(null);
+    setScannerLoading(true);
 
     const preview = scannerVideoRef.current;
     if (!preview) {
       setScannerError('Scanner preview element is not ready');
+      setScannerLoading(false);
       return;
     }
 
-    const BarcodeDetectorCtor = getBarcodeDetectorCtor();
-
-    if (BarcodeDetectorCtor) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
-        scannerStreamRef.current = stream;
-        setScannerActive(true);
-
-        preview.srcObject = stream;
-        void preview.play().catch(() => undefined);
-
-        const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
-        scannerTimerRef.current = window.setInterval(async () => {
-          if (preview.readyState < 2) return;
-
-          const codes = await detector.detect(preview);
-          if (!codes.length) return;
-
-          const first = codes[0]?.rawValue?.trim();
-          if (!first) return;
-          handleScannedText(first);
-        }, 350);
-        return;
-      } catch {
-        // Fallback to ZXing below.
-      }
-    }
-
     try {
-      setScannerLoading(true);
-      const { BrowserMultiFormatReader } = await import('@zxing/browser');
-      const reader = new BrowserMultiFormatReader();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      scannerStreamRef.current = stream;
+      preview.srcObject = stream;
+      await preview.play();
+      setScannerActive(true);
+
+      const { BrowserQRCodeReader } = await import('@zxing/browser');
+      const reader = new BrowserQRCodeReader();
       const controls = await reader.decodeFromVideoDevice(
         undefined,
         preview,
@@ -1489,7 +1592,6 @@ const App: React.FC = () => {
         },
       );
       scannerControlsRef.current = controls as { stop: () => void };
-      setScannerActive(true);
       setScannerLoading(false);
     } catch (error) {
       setScannerLoading(false);
@@ -2027,9 +2129,12 @@ const App: React.FC = () => {
                 component="video"
                 ref={urlVideoRef}
                 src={sourceMediaUrl ?? undefined}
-                muted={isMobileClient}
+                muted={isMobileClient || isMuted}
                 autoPlay
                 playsInline
+                onClick={() => {
+                  togglePlaybackFromSurface();
+                }}
                 onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   const nextMs = Number.isFinite(event.currentTarget.duration)
                     ? Math.max(0, event.currentTarget.duration * 1000)
@@ -2060,14 +2165,35 @@ const App: React.FC = () => {
                     : 0;
                   updatePlaybackDuration(nextDurationMs, true);
                 }}
-                sx={{ width: '100%', height: '100%', objectFit: 'contain', bgcolor: '#000' }}
+                sx={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'contain',
+                  bgcolor: '#000',
+                  filter: `brightness(${playerBrightness})`,
+                  cursor: canTogglePlayback ? 'pointer' : 'default',
+                }}
               />
             )}
             {sourceType !== 'url' && localPreviewStream && (
-              <FullscreenStreamVideo stream={localPreviewStream} muted={isMobileClient} />
+              <FullscreenStreamVideo
+                stream={localPreviewStream}
+                muted={isMobileClient || isMuted}
+                volume={playbackVolume}
+                brightness={playerBrightness}
+                videoRef={streamVideoRef}
+                onClick={togglePlaybackFromSurface}
+              />
             )}
             {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
-              <FullscreenStreamVideo stream={activeRemoteStream} muted={isMobileClient} />
+              <FullscreenStreamVideo
+                stream={activeRemoteStream}
+                muted={isMobileClient || isMuted}
+                volume={playbackVolume}
+                brightness={playerBrightness}
+                videoRef={streamVideoRef}
+                onClick={togglePlaybackFromSurface}
+              />
             )}
             {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
               <Stack
@@ -2179,6 +2305,51 @@ const App: React.FC = () => {
                 <Typography ref={playbackLabelRef} variant="body2" sx={{ minWidth: 128, textAlign: 'center' }}>
                   {playbackLabel}
                 </Typography>
+                <Box
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 1,
+                    '&:hover .volume-slider-wrap': {
+                      width: 112,
+                      opacity: 1,
+                      ml: 0.5,
+                    },
+                  }}
+                >
+                  <Fab
+                    size="small"
+                    color="primary"
+                    onClick={togglePlaybackMute}
+                  >
+                    {isMuted ? <VolumeOffIcon /> : <VolumeUpIcon />}
+                  </Fab>
+                  <Box
+                    className="volume-slider-wrap"
+                    sx={{
+                      width: 0,
+                      opacity: 0,
+                      overflow: 'hidden',
+                      transition: 'width 220ms ease, opacity 220ms ease, margin-left 220ms ease',
+                    }}
+                  >
+                    <Box
+                      component="input"
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(playbackVolume * 100)}
+                      onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                        applyPlaybackVolume(Number(event.currentTarget.value || '0') / 100);
+                      }}
+                      sx={{
+                        width: 112,
+                        accentColor: '#90caf9',
+                        cursor: 'pointer',
+                      }}
+                    />
+                  </Box>
+                </Box>
                 {hasQualitySelector && (
                   <Fab
                     size="small"
