@@ -208,7 +208,7 @@ jobs:
             echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ vars.GHCR_OWNER }}" --password-stdin
 
             docker compose -p cinema -f docker-compose.prod.yml --env-file .env pull
-            docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d --force-recreate nginx frontend backend
             docker compose -p cinema -f docker-compose.prod.yml --env-file .env ps
 
       - name: Notify Telegram (deployed)
