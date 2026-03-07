@@ -1928,7 +1928,7 @@ const App: React.FC = () => {
         sx={{
           py: 0,
           px: { xs: 2, md: 3 },
-          pt: showPlayer ? 0 : 11,
+          pt: showPlayer ? 0 : { xs: 0, md: 11 },
           minHeight: '100vh',
         }}
       >
@@ -1936,7 +1936,7 @@ const App: React.FC = () => {
           {!showPlayer && (
             <Box
               sx={{
-                minHeight: 'calc(100vh - 84px)',
+                minHeight: '100vh',
                 display: 'grid',
                 placeItems: 'center',
               }}
@@ -1970,14 +1970,20 @@ const App: React.FC = () => {
                     </Typography>
                   </Stack>
                 )}
-                {isMobileClient && scannerActive && (
+                {isMobileClient && (
                   <Box
                     component="video"
                     ref={scannerVideoRef}
                     playsInline
                     muted
                     autoPlay
-                    sx={{ width: '100%', maxWidth: 380, borderRadius: 2, bgcolor: '#000' }}
+                    sx={{
+                      display: scannerActive ? 'block' : 'none',
+                      width: '100%',
+                      maxWidth: 380,
+                      borderRadius: 2,
+                      bgcolor: '#000',
+                    }}
                   />
                 )}
                 <Button variant="outlined" onClick={() => void copyText(qrLink)}>
