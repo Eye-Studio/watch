@@ -43,6 +43,7 @@ import HighQualityIcon from '@mui/icons-material/HighQuality';
 import AudiotrackIcon from '@mui/icons-material/Audiotrack';
 import VolumeOffIcon from '@mui/icons-material/VolumeOff';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import ShareIcon from '@mui/icons-material/Share';
 import { io, Socket } from 'socket.io-client';
 import { FitScreen } from '@mui/icons-material';
 import type Hls from 'hls.js';
@@ -366,6 +367,7 @@ const App: React.FC = () => {
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
   const [playbackVolume, setPlaybackVolume] = useState(1);
   const [playerBrightness, setPlayerBrightness] = useState(1);
+  const [brightnessOsdText, setBrightnessOsdText] = useState<string | null>(null);
   const [qualityMenuAnchor, setQualityMenuAnchor] = useState<HTMLElement | null>(null);
   const [audioMenuAnchor, setAudioMenuAnchor] = useState<HTMLElement | null>(null);
   const playerShellRef = useRef<HTMLDivElement | null>(null);
@@ -379,6 +381,7 @@ const App: React.FC = () => {
   const playbackAnchorStartedAtMsRef = useRef<number | null>(null);
   const playbackAnchorPositionMsRef = useRef<number | null>(null);
   const isPlaybackPausedRef = useRef(true);
+  const brightnessOsdTimerRef = useRef<number | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const usingNativeAudioTracksRef = useRef(false);
   const lastNonZeroVolumeRef = useRef(1);
@@ -541,7 +544,18 @@ const App: React.FC = () => {
   }, [applyPlaybackVolume, isMuted]);
 
   const adjustPlayerBrightness = useCallback((delta: number) => {
-    setPlayerBrightness((prev) => Math.max(0.4, Math.min(1.6, prev + delta)));
+    setPlayerBrightness((prev) => {
+      const nextValue = Math.max(0.4, Math.min(1.6, prev + delta));
+      setBrightnessOsdText(`Brightness ${Math.round(nextValue * 100)}%`);
+      if (brightnessOsdTimerRef.current !== null) {
+        window.clearTimeout(brightnessOsdTimerRef.current);
+      }
+      brightnessOsdTimerRef.current = window.setTimeout(() => {
+        setBrightnessOsdText(null);
+        brightnessOsdTimerRef.current = null;
+      }, 1000);
+      return nextValue;
+    });
   }, []);
 
   const renderPlaybackUi = useCallback((positionMs: number) => {
@@ -589,6 +603,13 @@ const App: React.FC = () => {
     video.volume = Math.max(0, Math.min(1, playbackVolume));
     video.muted = isMobileClient ? true : playbackVolume <= 0.001;
   }, [getActivePlaybackElement, isMobileClient, playbackVolume]);
+
+  useEffect(() => () => {
+    if (brightnessOsdTimerRef.current !== null) {
+      window.clearTimeout(brightnessOsdTimerRef.current);
+      brightnessOsdTimerRef.current = null;
+    }
+  }, []);
   const renderQrSideFab = (margin?: boolean) => {
     if (!showPlayer || !qrImageSrc) return null;
     return (
@@ -709,6 +730,16 @@ const App: React.FC = () => {
             onClick={() => {
               closeControlsFab();
               openLocalFilePicker();
+            }}
+          />
+        )}
+        {roomId && (
+          <SpeedDialAction
+            icon={<ShareIcon />}
+            tooltipTitle="Share room"
+            onClick={() => {
+              closeControlsFab();
+              void shareRoomLink();
             }}
           />
         )}
@@ -1404,13 +1435,13 @@ const App: React.FC = () => {
         return;
       }
 
-      if (event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract') {
+      if (event.code === 'Minus' || event.code === 'NumpadSubtract') {
         event.preventDefault();
         adjustPlayerBrightness(-0.05);
         return;
       }
 
-      if (event.key === '=' || event.key === '+' || event.code === 'NumpadAdd') {
+      if (event.code === 'Equal' || event.code === 'NumpadAdd') {
         event.preventDefault();
         adjustPlayerBrightness(0.05);
       }
@@ -1437,6 +1468,31 @@ const App: React.FC = () => {
       setErrorText('Cannot copy link');
     }
   }, []);
+
+  const shareRoomLink = useCallback(async () => {
+    const shareUrl = roomInviteLink ?? inviteLinkFromUrl;
+    if (!shareUrl) return;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: 'Watch room',
+          text: 'Join my room',
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch (error) {
+      if (
+        error instanceof DOMException &&
+        (error.name === 'AbortError' || error.name === 'NotAllowedError')
+      ) {
+        return;
+      }
+    }
+
+    await copyText(shareUrl);
+  }, [copyText, inviteLinkFromUrl, roomInviteLink]);
 
   const handleExitRoom = useCallback(() => {
     if (!roomId) return;
@@ -1572,19 +1628,17 @@ const App: React.FC = () => {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      });
-      scannerStreamRef.current = stream;
-      preview.srcObject = stream;
-      await preview.play();
       setScannerActive(true);
 
       const { BrowserQRCodeReader } = await import('@zxing/browser');
       const reader = new BrowserQRCodeReader();
-      const controls = await reader.decodeFromVideoDevice(
-        undefined,
+      const controls = await reader.decodeFromConstraints(
+        {
+          video: {
+            facingMode: { ideal: 'environment' },
+          },
+          audio: false,
+        },
         preview,
         (result) => {
           if (!result) return;
@@ -1592,6 +1646,10 @@ const App: React.FC = () => {
         },
       );
       scannerControlsRef.current = controls as { stop: () => void };
+      const activeStream = preview.srcObject;
+      if (activeStream instanceof MediaStream) {
+        scannerStreamRef.current = activeStream;
+      }
       setScannerLoading(false);
     } catch (error) {
       setScannerLoading(false);
@@ -2203,6 +2261,31 @@ const App: React.FC = () => {
               >
                 <Alert severity="info">Waiting for WebRTC stream...</Alert>
               </Stack>
+            )}
+            {brightnessOsdText && (
+              <Paper
+                elevation={0}
+                sx={{
+                  position: 'fixed',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  px: 2,
+                  py: 1,
+                  borderRadius: 999,
+                  bgcolor: 'rgba(0, 0, 0, 0.62)',
+                  color: '#fff',
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  zIndex: 1308,
+                  pointerEvents: 'none',
+                }}
+              >
+                <Typography variant="body2" fontWeight={700}>
+                  {brightnessOsdText}
+                </Typography>
+              </Paper>
             )}
           </Box>
           {!isMobileClient && (
