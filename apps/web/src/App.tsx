@@ -19,7 +19,6 @@ import {
   SpeedDial,
   SpeedDialAction,
   SpeedDialIcon,
-  Slider,
   Snackbar,
   Stack,
   TextField,
@@ -368,6 +367,15 @@ const App: React.FC = () => {
   const [audioMenuAnchor, setAudioMenuAnchor] = useState<HTMLElement | null>(null);
   const playerShellRef = useRef<HTMLDivElement | null>(null);
   const bottomChromeHideTimerRef = useRef<number | null>(null);
+  const playbackUiRafRef = useRef<number | null>(null);
+  const playbackLabelRef = useRef<HTMLParagraphElement | null>(null);
+  const playbackSliderRef = useRef<HTMLInputElement | null>(null);
+  const isSliderDraggingRef = useRef(false);
+  const playbackPositionMsRef = useRef(0);
+  const playbackDurationMsRef = useRef(0);
+  const playbackAnchorStartedAtMsRef = useRef<number | null>(null);
+  const playbackAnchorPositionMsRef = useRef<number | null>(null);
+  const isPlaybackPausedRef = useRef(true);
   const hlsRef = useRef<Hls | null>(null);
   const usingNativeAudioTracksRef = useRef(false);
   const closeControlsFab = useCallback(() => {
@@ -448,6 +456,7 @@ const App: React.FC = () => {
     sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
   }, [sourcePublisherSocketId]);
 
+
   const inviteLinkFromUrl = useMemo(() => {
     const token = getInviteTokenFromUrl();
     if (!token) return null;
@@ -493,6 +502,45 @@ const App: React.FC = () => {
   const qrHint = roomId
     ? 'Scan this code to join my room.'
     : 'Scan this code from any room participant device to add this waiter.';
+
+  const renderPlaybackUi = useCallback((positionMs: number) => {
+    const durationMs = playbackDurationMsRef.current > 0
+      ? playbackDurationMsRef.current
+      : Math.max(0, positionMs);
+    const withHours = durationMs >= 3600000;
+    if (playbackLabelRef.current) {
+      playbackLabelRef.current.textContent = `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}`;
+    }
+    const slider = playbackSliderRef.current;
+    if (!slider || isSliderDraggingRef.current) return;
+    const maxSeconds = Math.max(1, Math.round(durationMs / 1000));
+    const valueSeconds = Math.max(0, Math.min(maxSeconds, Math.round(positionMs / 1000)));
+    slider.max = String(maxSeconds);
+    slider.value = String(valueSeconds);
+  }, []);
+
+  useEffect(() => {
+    playbackPositionMsRef.current = playbackPositionMs;
+    renderPlaybackUi(playbackPositionMs);
+  }, [playbackPositionMs, renderPlaybackUi]);
+
+  useEffect(() => {
+    playbackDurationMsRef.current = playbackDurationMs;
+    renderPlaybackUi(playbackPositionMsRef.current);
+  }, [playbackDurationMs, renderPlaybackUi]);
+
+  useEffect(() => {
+    playbackAnchorStartedAtMsRef.current = playbackAnchorStartedAtMs;
+  }, [playbackAnchorStartedAtMs]);
+
+  useEffect(() => {
+    playbackAnchorPositionMsRef.current = playbackAnchorPositionMs;
+  }, [playbackAnchorPositionMs]);
+
+  useEffect(() => {
+    isPlaybackPausedRef.current = isPlaybackPaused;
+    renderPlaybackUi(playbackPositionMsRef.current);
+  }, [isPlaybackPaused, renderPlaybackUi]);
   const renderQrSideFab = (margin?: boolean) => {
     if (!showPlayer || !qrImageSrc) return null;
     return (
@@ -724,7 +772,19 @@ const App: React.FC = () => {
     clearBottomChromeHideTimer();
   }, [clearBottomChromeHideTimer]);
 
+  useEffect(() => () => {
+    if (playbackUiRafRef.current !== null) {
+      window.cancelAnimationFrame(playbackUiRafRef.current);
+      playbackUiRafRef.current = null;
+    }
+  }, []);
+
   const resetRoomState = useCallback(() => {
+    if (playbackUiRafRef.current !== null) {
+      window.cancelAnimationFrame(playbackUiRafRef.current);
+      playbackUiRafRef.current = null;
+    }
+    isSliderDraggingRef.current = false;
     cleanupHlsPlayer();
     clearPlaybackVariantOptions();
     setRoomId(null);
@@ -758,6 +818,26 @@ const App: React.FC = () => {
     setStatus('Waiter mode');
   }, [deviceId, deviceType]);
 
+  const tryAutoplayUrlVideo = useCallback(async (video: HTMLVideoElement) => {
+    try {
+      await video.play();
+      return;
+    } catch {
+      // Retry muted for browsers that block autoplay with audio.
+    }
+    const wasMuted = video.muted;
+    video.muted = true;
+    try {
+      await video.play();
+    } catch {
+      // Ignore: user can still start playback manually via Play button.
+    } finally {
+      if (!wasMuted) {
+        video.muted = false;
+      }
+    }
+  }, []);
+
   const applyPlaybackToUrlVideo = useCallback((positionMs: number, paused: boolean) => {
     const video = urlVideoRef.current;
     if (!video) return;
@@ -769,9 +849,9 @@ const App: React.FC = () => {
     if (paused) {
       video.pause();
     } else {
-      void video.play().catch(() => undefined);
+      void tryAutoplayUrlVideo(video);
     }
-  }, []);
+  }, [tryAutoplayUrlVideo]);
 
   const applyPlaybackSnapshot = useCallback(
     (playback?: {
@@ -823,25 +903,19 @@ const App: React.FC = () => {
 
   const getLivePlaybackPositionMs = useCallback(() => {
     if (
-      !isPlaybackPaused &&
-      playbackAnchorStartedAtMs !== null &&
-      playbackAnchorPositionMs !== null
+      !isPlaybackPausedRef.current &&
+      playbackAnchorStartedAtMsRef.current !== null &&
+      playbackAnchorPositionMsRef.current !== null
     ) {
       const nextPosition =
-        playbackAnchorPositionMs + (Date.now() - playbackAnchorStartedAtMs);
-      if (playbackDurationMs > 0) {
-        return Math.max(0, Math.min(playbackDurationMs, nextPosition));
+        playbackAnchorPositionMsRef.current + (Date.now() - playbackAnchorStartedAtMsRef.current);
+      if (playbackDurationMsRef.current > 0) {
+        return Math.max(0, Math.min(playbackDurationMsRef.current, nextPosition));
       }
       return Math.max(0, nextPosition);
     }
-    return Math.max(0, playbackPositionMs);
-  }, [
-    isPlaybackPaused,
-    playbackAnchorPositionMs,
-    playbackAnchorStartedAtMs,
-    playbackDurationMs,
-    playbackPositionMs,
-  ]);
+    return Math.max(0, playbackPositionMsRef.current);
+  }, []);
 
   useEffect(() => {
     if (
@@ -853,23 +927,25 @@ const App: React.FC = () => {
     }
 
     const tick = () => {
-      const nextPosition =
-        playbackAnchorPositionMs + (Date.now() - playbackAnchorStartedAtMs);
-      const clamped =
-        playbackDurationMs > 0
-          ? Math.min(playbackDurationMs, nextPosition)
-          : nextPosition;
-      setPlaybackPositionMs(Math.max(0, clamped));
+      const nextPosition = getLivePlaybackPositionMs();
+      playbackPositionMsRef.current = nextPosition;
+      renderPlaybackUi(nextPosition);
+      playbackUiRafRef.current = window.requestAnimationFrame(tick);
     };
 
     tick();
-    const timerId = window.setInterval(tick, 250);
-    return () => window.clearInterval(timerId);
+    return () => {
+      if (playbackUiRafRef.current !== null) {
+        window.cancelAnimationFrame(playbackUiRafRef.current);
+        playbackUiRafRef.current = null;
+      }
+    };
   }, [
+    getLivePlaybackPositionMs,
     isPlaybackPaused,
     playbackAnchorPositionMs,
     playbackAnchorStartedAtMs,
-    playbackDurationMs,
+    renderPlaybackUi,
   ]);
 
   const applyLocalFileControl = useCallback(
@@ -1946,12 +2022,16 @@ const App: React.FC = () => {
                 ref={urlVideoRef}
                 src={sourceMediaUrl ?? undefined}
                 muted={isMobileClient}
+                autoPlay
                 playsInline
                 onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   const nextMs = Number.isFinite(event.currentTarget.duration)
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
+                  if (!isPlaybackPausedRef.current) {
+                    void tryAutoplayUrlVideo(event.currentTarget);
+                  }
                 }}
                 onDurationChange={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   const nextMs = Number.isFinite(event.currentTarget.duration)
@@ -1959,10 +2039,16 @@ const App: React.FC = () => {
                     : 0;
                   updatePlaybackDuration(nextMs, true);
                 }}
+                onCanPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  if (!isPlaybackPausedRef.current) {
+                    void tryAutoplayUrlVideo(event.currentTarget);
+                  }
+                }}
                 onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   const video = event.currentTarget;
                   const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
-                  setPlaybackPositionMs(nextPositionMs);
+                  playbackPositionMsRef.current = nextPositionMs;
+                  renderPlaybackUi(nextPositionMs);
                   const nextDurationMs = Number.isFinite(video.duration)
                     ? Math.max(0, Math.round(video.duration * 1000))
                     : 0;
@@ -2037,27 +2123,54 @@ const App: React.FC = () => {
                   onClick={() =>
                     emitPlaybackAction(
                       isPlaybackPaused ? 'play' : 'pause',
-                      playbackPositionMs,
+                      getLivePlaybackPositionMs(),
                     )
                   }
                 >
                   {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
                 </Fab>
                 <Box flex={1} gap={2} display="flex" alignItems="center" sx={{ flexGrow: 1 }}>
-                  <Slider
+                  <Box
+                    component="input"
+                    type="range"
+                    ref={playbackSliderRef}
                     min={0}
                     max={sliderMaxSeconds}
-                    value={Math.max(0, Math.min(sliderMaxSeconds, Math.round(playbackPositionMs / 1000)))}
+                    defaultValue={Math.max(0, Math.min(sliderMaxSeconds, Math.round(playbackPositionMs / 1000)))}
                     disabled={!canTransport}
-                    onChange={(_event, value) => {
-                      const nextSec = typeof value === 'number' ? value : value[0];
-                      const nextMs = nextSec * 1000;
+                    onPointerDown={() => {
+                      isSliderDraggingRef.current = true;
+                    }}
+                    onPointerUp={(event: React.PointerEvent<HTMLInputElement>) => {
+                      isSliderDraggingRef.current = false;
+                      const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
+                      playbackPositionMsRef.current = nextMs;
                       setPlaybackPositionMs(nextMs);
+                      renderPlaybackUi(nextMs);
                       emitPlaybackAction('seek', nextMs);
+                    }}
+                    onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+                      isSliderDraggingRef.current = true;
+                      const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
+                      renderPlaybackUi(nextMs);
+                    }}
+                    onBlur={(event: React.FocusEvent<HTMLInputElement>) => {
+                      if (!isSliderDraggingRef.current) return;
+                      isSliderDraggingRef.current = false;
+                      const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
+                      playbackPositionMsRef.current = nextMs;
+                      setPlaybackPositionMs(nextMs);
+                      renderPlaybackUi(nextMs);
+                      emitPlaybackAction('seek', nextMs);
+                    }}
+                    sx={{
+                      width: '100%',
+                      accentColor: '#1976d2',
+                      cursor: canTransport ? 'pointer' : 'not-allowed',
                     }}
                   />
                 </Box>
-                <Typography variant="body2" sx={{ minWidth: 128, textAlign: 'center' }}>
+                <Typography ref={playbackLabelRef} variant="body2" sx={{ minWidth: 128, textAlign: 'center' }}>
                   {playbackLabel}
                 </Typography>
                 {hasQualitySelector && (

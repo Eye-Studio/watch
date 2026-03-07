@@ -103,7 +103,8 @@ export class CinemaRoomService {
     const roomId = this.roomToken();
     const inviteToken = this.inviteToken();
 
-    const startsPlaying = params.sourceType === 'webrtc_file';
+    const startsPlaying =
+      params.sourceType === 'webrtc_file' || params.sourceType === 'url';
     const room: CinemaRoom = {
       roomId,
       createdAt: now,
@@ -215,7 +216,8 @@ export class CinemaRoomService {
     if (!room) return null;
 
     const now = Date.now();
-    const startsPlaying = source.sourceType === 'webrtc_file';
+    const startsPlaying =
+      source.sourceType === 'webrtc_file' || source.sourceType === 'url';
     room.source = {
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
