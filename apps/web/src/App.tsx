@@ -77,6 +77,7 @@ interface JoinedRoomPayload {
     };
     members: RoomMember[];
   };
+  inviteLink?: string;
 }
 
 interface RoomCreatedPayload {
@@ -677,9 +678,31 @@ const App: React.FC = () => {
       <Tooltip
         arrow
         placement="top-start"
+        componentsProps={{
+          tooltip: {
+            sx: {
+              bgcolor: '#ffffff',
+              color: '#111827',
+              boxShadow: '0 20px 48px rgba(0,0,0,0.28)',
+              borderRadius: 2,
+            },
+          },
+          arrow: {
+            sx: {
+              color: '#ffffff',
+            },
+          },
+        }}
         title={
-          <Stack spacing={1} sx={{ p: 0.5, maxWidth: 280 }}>
-            <Typography variant="caption" textAlign="center">
+          <Stack
+            spacing={1}
+            sx={{
+              p: 0,
+              maxWidth: 280,
+              color: '#111827',
+            }}
+          >
+            <Typography variant="caption" textAlign="center" color="inherit">
               {qrTitle}
             </Typography>
             <Box
@@ -690,11 +713,10 @@ const App: React.FC = () => {
                 width: 220,
                 height: 220,
                 borderRadius: 1,
-                mixBlendMode: "screen",
-                filter: 'invert(1) hue-rotate(180deg)',
+                bgcolor: '#fff',
               }}
             />
-            <Typography variant="caption" textAlign="center" sx={{ opacity: 0.9 }}>
+            <Typography variant="caption" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.78)' }}>
               {qrHint}
             </Typography>
           </Stack>
@@ -976,6 +998,51 @@ const App: React.FC = () => {
       if (!wasMuted) {
         video.muted = false;
       }
+    }
+  }, []);
+
+  const waitForVideoMetadata = useCallback((video: HTMLVideoElement) => {
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      const handleLoadedMetadata = () => {
+        cleanup();
+        resolve();
+      };
+      const handleError = () => {
+        cleanup();
+        reject(new Error('Video metadata failed to load'));
+      };
+      const cleanup = () => {
+        video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+        video.removeEventListener('error', handleError);
+      };
+
+      video.addEventListener('loadedmetadata', handleLoadedMetadata, { once: true });
+      video.addEventListener('error', handleError, { once: true });
+    });
+  }, []);
+
+  const tryAutoplayHiddenVideo = useCallback(async (video: HTMLVideoElement) => {
+    try {
+      await video.play();
+      return;
+    } catch {
+      // Retry muted/inline for mobile browsers.
+    }
+
+    const wasMuted = video.muted;
+    const previousPlaysInline = video.playsInline;
+    video.muted = true;
+    video.playsInline = true;
+
+    try {
+      await video.play();
+    } finally {
+      video.muted = wasMuted || true;
+      video.playsInline = previousPlaysInline || true;
     }
   }, []);
 
@@ -1441,7 +1508,9 @@ const App: React.FC = () => {
         video.srcObject = null;
         video.src = fileUrl;
         video.muted = true;
-        await video.play();
+        video.playsInline = true;
+        await waitForVideoMetadata(video);
+        await tryAutoplayHiddenVideo(video);
 
         const stream = await createFilePlaybackStream(video);
         if (!stream) {
@@ -1462,7 +1531,7 @@ const App: React.FC = () => {
         setErrorText(`Local file open failed: ${String(error)}`);
       }
     },
-    [createFilePlaybackStream, publishStream],
+    [createFilePlaybackStream, publishStream, tryAutoplayHiddenVideo, waitForVideoMetadata],
   );
 
   const handlePlayUrl = useCallback(() => {
@@ -2032,6 +2101,7 @@ const App: React.FC = () => {
         stopLocalStream();
       }
       setRoomId(payload.room.roomId);
+      setRoomInviteLink(payload.inviteLink ?? null);
       setSourceType(payload.room.source.sourceType);
       setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
       setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);
@@ -2043,6 +2113,9 @@ const App: React.FC = () => {
       applyPlaybackSnapshot(payload.room.playback);
       setWaiterLink(null);
       setStatus('Joined room');
+      if (payload.inviteLink) {
+        replaceBrowserUrlFromInviteLink(payload.inviteLink);
+      }
 
       if (payload.room.source.sourceType === 'url' && payload.room.source.mediaUrl) {
         setUrlToPlay(payload.room.source.mediaUrl);
@@ -2296,11 +2369,23 @@ const App: React.FC = () => {
                 placeItems: 'center',
               }}
             >
-              <Stack spacing={2} alignItems="center">
-                <Typography variant="h5" fontWeight={700} textAlign="center">
+              <Stack
+                spacing={2}
+                alignItems="center"
+                sx={{
+                  width: 'min(100%, 480px)',
+                  px: { xs: 2.5, md: 4 },
+                  py: { xs: 3, md: 4 },
+                  borderRadius: 4,
+                  bgcolor: '#ffffff',
+                  color: '#111827',
+                  boxShadow: '0 32px 80px rgba(0,0,0,0.45)',
+                }}
+              >
+                <Typography variant="h5" fontWeight={700} textAlign="center" color="inherit">
                   {qrTitle}
                 </Typography>
-                <Typography variant="body2" color="text.secondary" textAlign="center">
+                <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
                   {qrHint}
                 </Typography>
                 {qrImageSrc && (
@@ -2310,14 +2395,18 @@ const App: React.FC = () => {
                     alt="QR code"
                     sx={{
                       width: { xs: 260, md: 360 },
-                      mixBlendMode: "screen",
                       height: 'auto',
                       borderRadius: 2,
-                      filter: 'invert(1) hue-rotate(180deg)',
+                      bgcolor: '#fff',
+                      p: 1,
                     }}
                   />
                 )}
-                <Button variant="outlined" onClick={() => void copyText(qrLink)}>
+                <Button
+                  variant="outlined"
+                  onClick={() => void copyText(qrLink)}
+                  sx={{ color: '#111827', borderColor: 'rgba(17, 24, 39, 0.2)' }}
+                >
                   Copy link
                 </Button>
               </Stack>
@@ -2329,6 +2418,7 @@ const App: React.FC = () => {
             playsInline
             muted
             autoPlay
+            preload="auto"
             onLoadedMetadata={(event) => {
               const nextMs = Number.isFinite(event.currentTarget.duration)
                 ? Math.max(0, event.currentTarget.duration * 1000)
@@ -2341,7 +2431,15 @@ const App: React.FC = () => {
                 : 0;
               updatePlaybackDuration(nextMs, true);
             }}
-            style={{ display: 'none' }}
+            style={{
+              position: 'fixed',
+              width: 1,
+              height: 1,
+              right: 0,
+              bottom: 0,
+              opacity: 0,
+              pointerEvents: 'none',
+            }}
           />
         </Stack>
       </Container>
@@ -2801,8 +2899,15 @@ const App: React.FC = () => {
         }}
         fullWidth
         maxWidth="sm"
+        PaperProps={{
+          sx: {
+            bgcolor: '#ffffff',
+            color: '#111827',
+            borderRadius: 4,
+          },
+        }}
       >
-        <DialogTitle sx={{ textAlign: 'center' }}>{qrTitle}</DialogTitle>
+        <DialogTitle sx={{ textAlign: 'center', color: 'inherit' }}>{qrTitle}</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5} alignItems="center">
             {qrImageSrc && (
@@ -2813,16 +2918,20 @@ const App: React.FC = () => {
                 sx={{
                   width: { xs: 280, md: 420 },
                   height: 'auto',
-                  mixBlendMode: "screen",
                   borderRadius: 2,
-                  filter: 'invert(1) hue-rotate(180deg)',
+                  bgcolor: '#fff',
+                  p: 1,
                 }}
               />
             )}
-            <Typography variant="body2" color="text.secondary" textAlign="center">
+            <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
               {qrHint}
             </Typography>
-            <Button variant="outlined" onClick={() => void copyText(qrLink)}>
+            <Button
+              variant="outlined"
+              onClick={() => void copyText(qrLink)}
+              sx={{ color: '#111827', borderColor: 'rgba(17, 24, 39, 0.2)' }}
+            >
               Copy link
             </Button>
           </Stack>
@@ -2833,6 +2942,7 @@ const App: React.FC = () => {
               setQrDialogOpen(false);
               closeControlsFab();
             }}
+            sx={{ color: '#111827' }}
           >
             Close
           </Button>
