@@ -2119,7 +2119,6 @@ const App: React.FC = () => {
         sx={{
           py: 0,
           px: { xs: 2, md: 3 },
-          pt: showPlayer ? 0 : { xs: 0, md: 11 },
           minHeight: '100vh',
         }}
       >
