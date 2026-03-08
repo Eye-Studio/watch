@@ -143,6 +143,10 @@ interface StreamableVideoElement extends HTMLVideoElement {
   mozCaptureStream?: () => MediaStream;
 }
 
+interface WebkitAudioWindow extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
 interface NativeAudioTrackLike {
   id?: string;
   label?: string;
@@ -292,6 +296,12 @@ const App: React.FC = () => {
   const sourceTypeRef = useRef<SourceType | null>(null);
   const sourcePublisherSocketIdRef = useRef<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localFileCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const localFileCanvasStreamRef = useRef<MediaStream | null>(null);
+  const localFileAudioContextRef = useRef<AudioContext | null>(null);
+  const localFileAudioSourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const localFileAudioDestinationNodeRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const localFileDrawRafRef = useRef<number | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -362,6 +372,8 @@ const App: React.FC = () => {
   const [scannerMode, setScannerMode] = useState<'join' | 'claim'>('join');
   const [scannerLoading, setScannerLoading] = useState(false);
   const [scannerDialogOpen, setScannerDialogOpen] = useState(false);
+  const [scannerStatusText, setScannerStatusText] = useState('Idle');
+  const [scannerLastDecodedText, setScannerLastDecodedText] = useState<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
   const [joinDialogOpen, setJoinDialogOpen] = useState(false);
   const [urlDialogOpen, setUrlDialogOpen] = useState(false);
@@ -1132,6 +1144,21 @@ const App: React.FC = () => {
   );
 
   const stopLocalStream = useCallback(() => {
+    if (localFileDrawRafRef.current !== null) {
+      window.cancelAnimationFrame(localFileDrawRafRef.current);
+      localFileDrawRafRef.current = null;
+    }
+    localFileCanvasStreamRef.current?.getTracks().forEach((track) => track.stop());
+    localFileCanvasStreamRef.current = null;
+    localFileAudioSourceNodeRef.current?.disconnect();
+    localFileAudioDestinationNodeRef.current?.disconnect();
+    localFileAudioSourceNodeRef.current = null;
+    localFileAudioDestinationNodeRef.current = null;
+    if (localFileAudioContextRef.current) {
+      void localFileAudioContextRef.current.close().catch(() => undefined);
+      localFileAudioContextRef.current = null;
+    }
+    localFileCanvasRef.current = null;
     if (localFileUrlRef.current) {
       URL.revokeObjectURL(localFileUrlRef.current);
       localFileUrlRef.current = null;
@@ -1144,6 +1171,69 @@ const App: React.FC = () => {
       localVideoRef.current.removeAttribute('src');
       localVideoRef.current.load();
     }
+  }, []);
+
+  const createFilePlaybackStream = useCallback(async (video: StreamableVideoElement) => {
+    const nativeStream = video.captureStream?.() ?? video.mozCaptureStream?.();
+    if (nativeStream) {
+      return nativeStream;
+    }
+
+    const canvas = document.createElement('canvas');
+    const width = Math.max(1, video.videoWidth || 1280);
+    const height = Math.max(1, video.videoHeight || 720);
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext('2d');
+    const canvasStream =
+      typeof canvas.captureStream === 'function' ? canvas.captureStream(30) : null;
+    if (!context || !canvasStream) {
+      return null;
+    }
+
+    const drawFrame = () => {
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.ended) {
+        const nextWidth = Math.max(1, video.videoWidth || canvas.width);
+        const nextHeight = Math.max(1, video.videoHeight || canvas.height);
+        if (canvas.width !== nextWidth) {
+          canvas.width = nextWidth;
+        }
+        if (canvas.height !== nextHeight) {
+          canvas.height = nextHeight;
+        }
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      }
+      localFileDrawRafRef.current = window.requestAnimationFrame(drawFrame);
+    };
+
+    drawFrame();
+    localFileCanvasRef.current = canvas;
+    localFileCanvasStreamRef.current = canvasStream;
+
+    const composedStream = new MediaStream();
+    canvasStream.getVideoTracks().forEach((track) => composedStream.addTrack(track));
+
+    const AudioContextCtor = window.AudioContext ?? (window as WebkitAudioWindow).webkitAudioContext;
+    if (AudioContextCtor) {
+      try {
+        const audioContext = new AudioContextCtor();
+        const sourceNode = audioContext.createMediaElementSource(video);
+        const destinationNode = audioContext.createMediaStreamDestination();
+        sourceNode.connect(destinationNode);
+        destinationNode.stream.getAudioTracks().forEach((track) => composedStream.addTrack(track));
+        if (audioContext.state === 'suspended') {
+          await audioContext.resume().catch(() => undefined);
+        }
+        localFileAudioContextRef.current = audioContext;
+        localFileAudioSourceNodeRef.current = sourceNode;
+        localFileAudioDestinationNodeRef.current = destinationNode;
+      } catch (error) {
+        console.warn('Local file audio capture fallback failed', error);
+      }
+    }
+
+    return composedStream;
   }, []);
 
   const cleanupPeer = useCallback((peerSocketId: string) => {
@@ -1353,9 +1443,9 @@ const App: React.FC = () => {
         video.muted = true;
         await video.play();
 
-        const stream = video.captureStream?.() ?? video.mozCaptureStream?.();
+        const stream = await createFilePlaybackStream(video);
         if (!stream) {
-          setErrorText('captureStream() is not supported by this browser');
+          setErrorText('Local video streaming is not supported by this browser');
           return;
         }
 
@@ -1372,7 +1462,7 @@ const App: React.FC = () => {
         setErrorText(`Local file open failed: ${String(error)}`);
       }
     },
-    [publishStream],
+    [createFilePlaybackStream, publishStream],
   );
 
   const handlePlayUrl = useCallback(() => {
@@ -1631,11 +1721,14 @@ const App: React.FC = () => {
   const openScannerDialog = useCallback((mode: 'join' | 'claim') => {
     setScannerError(null);
     setScannerMode(mode);
+    setScannerStatusText(mode === 'claim' ? 'Preparing waiter scanner...' : 'Preparing invite scanner...');
+    setScannerLastDecodedText(null);
     setScannerDialogOpen(true);
   }, []);
 
   const stopScanner = useCallback(() => {
     setScannerLoading(false);
+    setScannerStatusText('Scanner stopped');
     const scanner = scannerInstanceRef.current;
     scannerInstanceRef.current = null;
     if (scanner) {
@@ -1702,16 +1795,20 @@ const App: React.FC = () => {
     setScannerMode(mode);
     setScannerError(null);
     setScannerLoading(true);
+    setScannerStatusText('Opening camera...');
+    setScannerLastDecodedText(null);
 
     const region = scannerRegionRef.current;
     if (!region) {
       setScannerError('Scanner region element is not ready');
       setScannerLoading(false);
+      setScannerStatusText('Scanner region is not ready');
       return;
     }
 
     try {
       setScannerActive(true);
+      setScannerStatusText('Loading scanner engine...');
       region.innerHTML = '';
       const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
       const scanner = new Html5Qrcode(SCANNER_REGION_ID, {
@@ -1738,6 +1835,8 @@ const App: React.FC = () => {
           disableFlip: false,
         },
         (decodedText: string) => {
+          setScannerLastDecodedText(decodedText);
+          setScannerStatusText('QR detected. Parsing...');
           handleScannedText(decodedText);
         },
         () => {
@@ -1745,8 +1844,10 @@ const App: React.FC = () => {
         },
       );
       setScannerLoading(false);
+      setScannerStatusText('Camera opened. Looking for QR...');
     } catch (error) {
       setScannerLoading(false);
+      setScannerStatusText('Scanner failed to start');
       setScannerError(`Scanner start failed: ${String(error)}`);
       stopScanner();
     }
@@ -2789,6 +2890,37 @@ const App: React.FC = () => {
                 </Typography>
               </Stack>
             )}
+            <Stack
+              spacing={1}
+              sx={{
+                width: '100%',
+                maxWidth: 420,
+                px: 0.5,
+              }}
+            >
+              <Typography variant="overline" color="text.secondary">
+                Scanner status
+              </Typography>
+              <Typography variant="body2">
+                {scannerStatusText}
+              </Typography>
+              <Typography variant="overline" color="text.secondary">
+                Last decoded text
+              </Typography>
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 1.25,
+                  bgcolor: 'rgba(255,255,255,0.04)',
+                  borderColor: 'rgba(255,255,255,0.12)',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
+                  {scannerLastDecodedText ?? 'Nothing decoded yet.'}
+                </Typography>
+              </Paper>
+            </Stack>
           </Stack>
         </DialogContent>
         <DialogActions>
