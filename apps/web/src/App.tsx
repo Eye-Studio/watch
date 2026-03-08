@@ -48,6 +48,8 @@ import { io, Socket } from 'socket.io-client';
 import { FitScreen } from '@mui/icons-material';
 import type Hls from 'hls.js';
 
+const SCANNER_REGION_ID = 'mobile-qr-scanner-region';
+
 type DeviceType = 'phone' | 'tv';
 type SourceType = 'url' | 'webrtc_file' | 'webrtc_camera';
 
@@ -293,11 +295,16 @@ const App: React.FC = () => {
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scannerRegionRef = useRef<HTMLDivElement | null>(null);
   const scannerInstanceRef = useRef<{
-    start: () => Promise<void>;
-    stop: () => void;
-    destroy: () => void;
+    start: (
+      cameraIdOrConfig: string | MediaTrackConstraints,
+      configuration: unknown,
+      qrCodeSuccessCallback: (decodedText: string) => void,
+      qrCodeErrorCallback?: (errorMessage: string) => void,
+    ) => Promise<null>;
+    stop: () => Promise<void>;
+    clear: () => void;
   } | null>(null);
 
   const deviceId = useMemo(() => getDeviceId(), []);
@@ -375,6 +382,7 @@ const App: React.FC = () => {
   const [audioMenuAnchor, setAudioMenuAnchor] = useState<HTMLElement | null>(null);
   const playerShellRef = useRef<HTMLDivElement | null>(null);
   const bottomChromeHideTimerRef = useRef<number | null>(null);
+  const mobileChromeHideTimerRef = useRef<number | null>(null);
   const playbackUiRafRef = useRef<number | null>(null);
   const playbackLabelRef = useRef<HTMLParagraphElement | null>(null);
   const playbackSliderRef = useRef<HTMLInputElement | null>(null);
@@ -484,6 +492,12 @@ const App: React.FC = () => {
       bottomChromeHideTimerRef.current = null;
     }
   }, []);
+  const clearMobileChromeHideTimer = useCallback(() => {
+    if (mobileChromeHideTimerRef.current !== null) {
+      window.clearTimeout(mobileChromeHideTimerRef.current);
+      mobileChromeHideTimerRef.current = null;
+    }
+  }, []);
   const showBottomChrome = useCallback(() => {
     if (!showPlayer || isMobileClient) return;
     clearBottomChromeHideTimer();
@@ -497,6 +511,18 @@ const App: React.FC = () => {
       bottomChromeHideTimerRef.current = null;
     }, 140);
   }, [clearBottomChromeHideTimer, isMobileClient, showPlayer]);
+  const showMobileBottomChrome = useCallback(() => {
+    clearMobileChromeHideTimer();
+    setBottomChromeVisible(true);
+  }, [clearMobileChromeHideTimer]);
+  const scheduleMobileBottomChromeHide = useCallback(() => {
+    if (!showPlayer || !isMobileClient || isPlaybackPausedRef.current) return;
+    clearMobileChromeHideTimer();
+    mobileChromeHideTimerRef.current = window.setTimeout(() => {
+      setBottomChromeVisible(false);
+      mobileChromeHideTimerRef.current = null;
+    }, 5000);
+  }, [clearMobileChromeHideTimer, isMobileClient, showPlayer]);
   const showSideFabs = !showPlayer || isMobileClient || bottomChromeVisible;
   const effectiveDurationMs = playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs;
   const useHoursClock = effectiveDurationMs >= 3600000;
@@ -607,11 +633,31 @@ const App: React.FC = () => {
     video.muted = isMobileClient ? true : playbackVolume <= 0.001;
   }, [getActivePlaybackElement, isMobileClient, playbackVolume]);
 
+  useEffect(() => {
+    if (!showPlayer || !isMobileClient) {
+      clearMobileChromeHideTimer();
+      return;
+    }
+    if (!bottomChromeVisible || isPlaybackPaused) {
+      clearMobileChromeHideTimer();
+      return;
+    }
+    scheduleMobileBottomChromeHide();
+  }, [
+    bottomChromeVisible,
+    clearMobileChromeHideTimer,
+    isMobileClient,
+    isPlaybackPaused,
+    scheduleMobileBottomChromeHide,
+    showPlayer,
+  ]);
+
   useEffect(() => () => {
     if (brightnessOsdTimerRef.current !== null) {
       window.clearTimeout(brightnessOsdTimerRef.current);
       brightnessOsdTimerRef.current = null;
     }
+    clearMobileChromeHideTimer();
   }, []);
   const renderQrSideFab = (margin?: boolean) => {
     if (!showPlayer || !qrImageSrc) return null;
@@ -645,6 +691,7 @@ const App: React.FC = () => {
         <Fab
           color="primary"
           onClick={() => setQrDialogOpen(true)}
+          onPointerDown={(event) => event.stopPropagation()}
           onMouseEnter={showBottomChrome}
           onMouseLeave={hideBottomChrome}
           sx={{
@@ -671,6 +718,7 @@ const App: React.FC = () => {
         transform: showSideFabs ? 'translateX(0)' : 'translateX(155%)',
         transition: 'transform 220ms ease',
       }}
+      onPointerDown={(event) => event.stopPropagation()}
       onMouseEnter={showBottomChrome}
       onMouseLeave={hideBottomChrome}
     >
@@ -1393,6 +1441,29 @@ const App: React.FC = () => {
     );
   }, [canTogglePlayback, emitPlaybackAction, getLivePlaybackPositionMs]);
 
+  const handlePlayerSurfaceTap = useCallback(() => {
+    if (!isMobileClient) {
+      togglePlaybackFromSurface();
+      return;
+    }
+
+    if (!bottomChromeVisible) {
+      showMobileBottomChrome();
+      if (!isPlaybackPausedRef.current) {
+        scheduleMobileBottomChromeHide();
+      }
+      return;
+    }
+
+    togglePlaybackFromSurface();
+  }, [
+    bottomChromeVisible,
+    isMobileClient,
+    scheduleMobileBottomChromeHide,
+    showMobileBottomChrome,
+    togglePlaybackFromSurface,
+  ]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -1565,12 +1636,20 @@ const App: React.FC = () => {
 
   const stopScanner = useCallback(() => {
     setScannerLoading(false);
-    scannerInstanceRef.current?.stop();
-    scannerInstanceRef.current?.destroy();
+    const scanner = scannerInstanceRef.current;
     scannerInstanceRef.current = null;
+    if (scanner) {
+      void scanner.stop().catch(() => undefined).finally(() => {
+        try {
+          scanner.clear();
+        } catch {
+          // Ignore scanner clear errors during teardown.
+        }
+      });
+    }
 
-    if (scannerVideoRef.current) {
-      scannerVideoRef.current.srcObject = null;
+    if (scannerRegionRef.current) {
+      scannerRegionRef.current.innerHTML = '';
     }
 
     setScannerActive(false);
@@ -1624,37 +1703,47 @@ const App: React.FC = () => {
     setScannerError(null);
     setScannerLoading(true);
 
-    const preview = scannerVideoRef.current;
-    if (!preview) {
-      setScannerError('Scanner preview element is not ready');
+    const region = scannerRegionRef.current;
+    if (!region) {
+      setScannerError('Scanner region element is not ready');
       setScannerLoading(false);
       return;
     }
 
     try {
       setScannerActive(true);
-      const { default: QrScanner } = await import('qr-scanner');
-      const scanner = new QrScanner(
-        preview,
-        (result: { data?: string } | string) => {
-          const text = typeof result === 'string' ? result : (result.data ?? '');
-          if (!text) return;
-          handleScannedText(text);
-        },
+      region.innerHTML = '';
+      const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+      const scanner = new Html5Qrcode(SCANNER_REGION_ID, {
+        verbose: false,
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        useBarCodeDetectorIfSupported: true,
+      });
+      scannerInstanceRef.current = scanner as {
+        start: (
+          cameraIdOrConfig: string | MediaTrackConstraints,
+          configuration: unknown,
+          qrCodeSuccessCallback: (decodedText: string) => void,
+          qrCodeErrorCallback?: (errorMessage: string) => void,
+        ) => Promise<null>;
+        stop: () => Promise<void>;
+        clear: () => void;
+      };
+      await scanner.start(
+        { facingMode: 'environment' },
         {
-          preferredCamera: 'environment',
-          highlightScanRegion: false,
-          highlightCodeOutline: false,
-          returnDetailedScanResult: true,
-          maxScansPerSecond: 10,
+          fps: 10,
+          qrbox: { width: 240, height: 240 },
+          aspectRatio: 1,
+          disableFlip: false,
+        },
+        (decodedText: string) => {
+          handleScannedText(decodedText);
+        },
+        () => {
+          // Ignore scan misses; they are expected while polling frames.
         },
       );
-      scannerInstanceRef.current = scanner as {
-        start: () => Promise<void>;
-        stop: () => void;
-        destroy: () => void;
-      };
-      await scanner.start();
       setScannerLoading(false);
     } catch (error) {
       setScannerLoading(false);
@@ -2060,6 +2149,7 @@ const App: React.FC = () => {
         color="transparent"
         elevation={0}
         sx={{
+          display: isMobileClient ? 'none' : 'flex',
           bgcolor: 'rgba(0, 0, 0, 0.45)',
           backdropFilter: 'blur(16px)',
           WebkitBackdropFilter: 'blur(16px)',
@@ -2171,7 +2261,7 @@ const App: React.FC = () => {
                 autoPlay
                 playsInline
                 onClick={() => {
-                  togglePlaybackFromSurface();
+                  handlePlayerSurfaceTap();
                 }}
                 onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   const nextMs = Number.isFinite(event.currentTarget.duration)
@@ -2220,7 +2310,7 @@ const App: React.FC = () => {
                 volume={playbackVolume}
                 brightness={playerBrightness}
                 videoRef={streamVideoRef}
-                onClick={togglePlaybackFromSurface}
+                onClick={handlePlayerSurfaceTap}
               />
             )}
             {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
@@ -2230,7 +2320,7 @@ const App: React.FC = () => {
                 volume={playbackVolume}
                 brightness={playerBrightness}
                 videoRef={streamVideoRef}
-                onClick={togglePlaybackFromSurface}
+                onClick={handlePlayerSurfaceTap}
               />
             )}
             {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
@@ -2289,9 +2379,10 @@ const App: React.FC = () => {
               right: 90,
               bottom: 16,
               zIndex: 1305,
-              transform: !isMobileClient && !bottomChromeVisible ? 'translateY(130%)' : 'translateY(4px)',
+              transform: bottomChromeVisible ? 'translateY(4px)' : 'translateY(130%)',
               transition: 'transform 220ms ease',
             }}
+            onPointerDown={(event) => event.stopPropagation()}
             onMouseEnter={showBottomChrome}
             onMouseLeave={hideBottomChrome}
           >
@@ -2300,6 +2391,8 @@ const App: React.FC = () => {
             
             <Paper
               elevation={0}
+              onClick={(event) => event.stopPropagation()}
+              onPointerDown={(event) => event.stopPropagation()}
               sx={{
                 px: 1.5,
                 py: 1.2,
@@ -2665,18 +2758,27 @@ const App: React.FC = () => {
         <DialogContent>
           <Stack spacing={2} sx={{ pt: 1 }} alignItems="center">
             <Box
-              component="video"
-              ref={scannerVideoRef}
-              playsInline
-              muted
-              autoPlay
+              id={SCANNER_REGION_ID}
+              ref={scannerRegionRef}
               sx={{
                 width: '100%',
                 maxWidth: 420,
-                minHeight: 240,
+                minHeight: 320,
                 borderRadius: 2,
+                overflow: 'hidden',
                 bgcolor: '#000',
-                objectFit: 'cover',
+                '& video': {
+                  width: '100% !important',
+                  height: 'auto !important',
+                  display: 'block',
+                  borderRadius: 2,
+                },
+                '& canvas': {
+                  display: 'none !important',
+                },
+                '& img': {
+                  display: 'none !important',
+                },
               }}
             />
             {scannerLoading && (
