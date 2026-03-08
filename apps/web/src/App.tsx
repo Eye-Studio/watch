@@ -352,6 +352,10 @@ const App: React.FC = () => {
   const [scannerError, setScannerError] = useState<string | null>(null);
   const [scannerMode, setScannerMode] = useState<'join' | 'claim'>('join');
   const [scannerLoading, setScannerLoading] = useState(false);
+  const [scannerDialogOpen, setScannerDialogOpen] = useState(false);
+  const [pendingScannerMode, setPendingScannerMode] = useState<'join' | 'claim' | null>(null);
+  const [scannerLastText, setScannerLastText] = useState<string | null>(null);
+  const [scannerLastStatus, setScannerLastStatus] = useState<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
   const [joinDialogOpen, setJoinDialogOpen] = useState(false);
   const [urlDialogOpen, setUrlDialogOpen] = useState(false);
@@ -759,7 +763,7 @@ const App: React.FC = () => {
             tooltipTitle="Join by QR"
             onClick={() => {
               closeControlsFab();
-              void startScanner('join');
+              openScannerDialog('join');
             }}
           />
         )}
@@ -769,7 +773,7 @@ const App: React.FC = () => {
             tooltipTitle="Add by QR"
             onClick={() => {
               closeControlsFab();
-              void startScanner('claim');
+              openScannerDialog('claim');
             }}
           />
         )}
@@ -1554,6 +1558,15 @@ const App: React.FC = () => {
     fileInputRef.current?.click();
   }, []);
 
+  const openScannerDialog = useCallback((mode: 'join' | 'claim') => {
+    setScannerError(null);
+    setScannerLastText(null);
+    setScannerLastStatus(null);
+    setScannerMode(mode);
+    setPendingScannerMode(mode);
+    setScannerDialogOpen(true);
+  }, []);
+
   const stopScanner = useCallback(() => {
     setScannerLoading(false);
 
@@ -1572,6 +1585,7 @@ const App: React.FC = () => {
       scannerVideoRef.current.srcObject = null;
     }
 
+    setPendingScannerMode(null);
     setScannerActive(false);
   }, []);
 
@@ -1579,6 +1593,8 @@ const App: React.FC = () => {
     (raw: string) => {
       const text = raw.trim();
       if (!text) return;
+      setScannerLastText(text);
+      setScannerLastStatus('QR detected. Parsing payload...');
 
       let token = '';
       let waiterToken = '';
@@ -1592,8 +1608,10 @@ const App: React.FC = () => {
 
       if (token) {
         setJoinTokenInput(token);
+        setScannerLastStatus('Invite token found. Joining room...');
         joinByInviteToken(token);
         stopScanner();
+        setScannerDialogOpen(false);
         return;
       }
 
@@ -1605,9 +1623,14 @@ const App: React.FC = () => {
             roomId,
           });
           setStatus('Claiming waiter from scanned QR...');
+          setScannerLastStatus('Waiter token found. Claiming waiter...');
         }
         stopScanner();
+        setScannerDialogOpen(false);
+        return;
       }
+
+      setScannerLastStatus('QR read, but no invite token or waiter token was found.');
     },
     [joinByInviteToken, roomId, scannerMode, stopScanner],
   );
@@ -1629,6 +1652,7 @@ const App: React.FC = () => {
 
     try {
       setScannerActive(true);
+      setScannerLastStatus('Camera opened. Looking for QR...');
 
       const { BrowserQRCodeReader } = await import('@zxing/browser');
       const reader = new BrowserQRCodeReader();
@@ -1654,9 +1678,16 @@ const App: React.FC = () => {
     } catch (error) {
       setScannerLoading(false);
       setScannerError(`Scanner start failed: ${String(error)}`);
+      setScannerLastStatus(`Scanner start failed: ${String(error)}`);
       stopScanner();
     }
   }, [handleScannedText, scannerLoading, stopScanner]);
+
+  useEffect(() => {
+    if (!scannerDialogOpen || !pendingScannerMode) return;
+    if (!scannerVideoRef.current) return;
+    void startScanner(pendingScannerMode);
+  }, [pendingScannerMode, scannerDialogOpen, startScanner]);
 
   useEffect(() => {
     const video = urlVideoRef.current;
@@ -2119,30 +2150,6 @@ const App: React.FC = () => {
                       height: 'auto',
                       borderRadius: 2,
                       filter: 'invert(1) hue-rotate(180deg)',
-                    }}
-                  />
-                )}
-                {isMobileClient && scannerLoading && (
-                  <Stack direction="row" spacing={1} alignItems="center">
-                    <CircularProgress size={16} />
-                    <Typography variant="caption" color="text.secondary">
-                      Loading fallback scanner...
-                    </Typography>
-                  </Stack>
-                )}
-                {isMobileClient && (
-                  <Box
-                    component="video"
-                    ref={scannerVideoRef}
-                    playsInline
-                    muted
-                    autoPlay
-                    sx={{
-                      display: scannerActive ? 'block' : 'none',
-                      width: '100%',
-                      maxWidth: 380,
-                      borderRadius: 2,
-                      bgcolor: '#000',
                     }}
                   />
                 )}
@@ -2657,6 +2664,83 @@ const App: React.FC = () => {
           <Button
             onClick={() => {
               setQrDialogOpen(false);
+              closeControlsFab();
+            }}
+          >
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={scannerDialogOpen}
+        onClose={() => {
+          stopScanner();
+          setScannerDialogOpen(false);
+          closeControlsFab();
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>
+          {scannerMode === 'claim' ? 'Scan waiter QR' : 'Scan invite QR'}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ pt: 1 }} alignItems="center">
+            <Box
+              component="video"
+              ref={scannerVideoRef}
+              playsInline
+              muted
+              autoPlay
+              sx={{
+                width: '100%',
+                maxWidth: 420,
+                minHeight: 240,
+                borderRadius: 2,
+                bgcolor: '#000',
+                objectFit: 'cover',
+              }}
+            />
+            {scannerLoading && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <CircularProgress size={16} />
+                <Typography variant="caption" color="text.secondary">
+                  Starting scanner...
+                </Typography>
+              </Stack>
+            )}
+            <Stack spacing={0.75} sx={{ width: '100%' }}>
+              <Typography variant="caption" color="text.secondary">
+                Scanner status
+              </Typography>
+              <Typography variant="body2">
+                {scannerLastStatus ?? 'Waiting for QR...'}
+              </Typography>
+            </Stack>
+            <Stack spacing={0.75} sx={{ width: '100%' }}>
+              <Typography variant="caption" color="text.secondary">
+                Last QR text
+              </Typography>
+              <Typography
+                variant="body2"
+                sx={{
+                  wordBreak: 'break-word',
+                  fontFamily: 'monospace',
+                  p: 1,
+                  borderRadius: 1.5,
+                  bgcolor: 'rgba(255,255,255,0.06)',
+                }}
+              >
+                {scannerLastText ?? 'Nothing decoded yet.'}
+              </Typography>
+            </Stack>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              stopScanner();
+              setScannerDialogOpen(false);
               closeControlsFab();
             }}
           >
