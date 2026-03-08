@@ -161,18 +161,6 @@ interface FullscreenDocumentLike extends Document {
   webkitFullscreenElement?: Element | null;
 }
 
-interface BarcodeDetectionResult {
-  rawValue?: string;
-}
-
-interface BarcodeDetectorLike {
-  detect(input: HTMLVideoElement): Promise<BarcodeDetectionResult[]>;
-}
-
-interface BarcodeDetectorConstructor {
-  new (options?: { formats?: string[] }): BarcodeDetectorLike;
-}
-
 interface QualityOption {
   level: number;
   label: string;
@@ -185,13 +173,6 @@ interface AudioTrackOption {
 
 const webrtcLog = (...args: unknown[]) => {
   console.log('[WebRTC]', new Date().toISOString().slice(11, 23), ...args);
-};
-
-const getBarcodeDetectorCtor = (): BarcodeDetectorConstructor | null => {
-  const detector = (
-    globalThis as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }
-  ).BarcodeDetector;
-  return detector ?? null;
 };
 
 const getDeviceId = () => {
@@ -313,9 +294,11 @@ const App: React.FC = () => {
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
-  const scannerStreamRef = useRef<MediaStream | null>(null);
-  const scannerTimerRef = useRef<number | null>(null);
-  const scannerControlsRef = useRef<{ stop: () => void } | null>(null);
+  const scannerInstanceRef = useRef<{
+    start: () => Promise<void>;
+    stop: () => void;
+    destroy: () => void;
+  } | null>(null);
 
   const deviceId = useMemo(() => getDeviceId(), []);
   const deviceType = useMemo(() => guessDeviceType(), []);
@@ -1582,17 +1565,9 @@ const App: React.FC = () => {
 
   const stopScanner = useCallback(() => {
     setScannerLoading(false);
-
-    if (scannerTimerRef.current !== null) {
-      window.clearInterval(scannerTimerRef.current);
-      scannerTimerRef.current = null;
-    }
-
-    scannerControlsRef.current?.stop();
-    scannerControlsRef.current = null;
-
-    scannerStreamRef.current?.getTracks().forEach((track) => track.stop());
-    scannerStreamRef.current = null;
+    scannerInstanceRef.current?.stop();
+    scannerInstanceRef.current?.destroy();
+    scannerInstanceRef.current = null;
 
     if (scannerVideoRef.current) {
       scannerVideoRef.current.srcObject = null;
@@ -1658,46 +1633,28 @@ const App: React.FC = () => {
 
     try {
       setScannerActive(true);
-
-      const { BrowserQRCodeReader } = await import('@zxing/browser');
-      const reader = new BrowserQRCodeReader(undefined, {
-        delayBetweenScanAttempts: 120,
-        delayBetweenScanSuccess: 500,
-      });
-      const controls = await reader.decodeFromConstraints(
-        {
-          video: {
-            facingMode: { ideal: 'environment' },
-          },
-          audio: false,
-        },
+      const { default: QrScanner } = await import('qr-scanner');
+      const scanner = new QrScanner(
         preview,
-        (result) => {
-          if (!result) return;
-          handleScannedText(result.getText());
+        (result: { data?: string } | string) => {
+          const text = typeof result === 'string' ? result : (result.data ?? '');
+          if (!text) return;
+          handleScannedText(text);
+        },
+        {
+          preferredCamera: 'environment',
+          highlightScanRegion: false,
+          highlightCodeOutline: false,
+          returnDetailedScanResult: true,
+          maxScansPerSecond: 10,
         },
       );
-      scannerControlsRef.current = controls as { stop: () => void };
-      const activeStream = preview.srcObject;
-      if (activeStream instanceof MediaStream) {
-        scannerStreamRef.current = activeStream;
-      }
-
-      const BarcodeDetectorCtor = getBarcodeDetectorCtor();
-      if (BarcodeDetectorCtor) {
-        const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
-        scannerTimerRef.current = window.setInterval(async () => {
-          if (!scannerVideoRef.current || scannerVideoRef.current.readyState < 2) return;
-          try {
-            const codes = await detector.detect(scannerVideoRef.current);
-            const first = codes[0]?.rawValue?.trim();
-            if (!first) return;
-            handleScannedText(first);
-          } catch {
-            // Ignore polling detector errors and keep ZXing alive.
-          }
-        }, 250);
-      }
+      scannerInstanceRef.current = scanner as {
+        start: () => Promise<void>;
+        stop: () => void;
+        destroy: () => void;
+      };
+      await scanner.start();
       setScannerLoading(false);
     } catch (error) {
       setScannerLoading(false);
