@@ -1025,6 +1025,32 @@ const App: React.FC = () => {
     });
   }, []);
 
+  const waitForVideoCurrentData = useCallback((video: HTMLVideoElement) => {
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      const handleReady = () => {
+        cleanup();
+        resolve();
+      };
+      const handleError = () => {
+        cleanup();
+        reject(new Error('Video frame failed to load'));
+      };
+      const cleanup = () => {
+        video.removeEventListener('loadeddata', handleReady);
+        video.removeEventListener('canplay', handleReady);
+        video.removeEventListener('error', handleError);
+      };
+
+      video.addEventListener('loadeddata', handleReady, { once: true });
+      video.addEventListener('canplay', handleReady, { once: true });
+      video.addEventListener('error', handleError, { once: true });
+    });
+  }, []);
+
   const tryAutoplayHiddenVideo = useCallback(async (video: HTMLVideoElement) => {
     try {
       await video.play();
@@ -1508,12 +1534,20 @@ const App: React.FC = () => {
         video.srcObject = null;
         video.src = fileUrl;
         video.muted = true;
+        video.defaultMuted = true;
         video.playsInline = true;
+        video.load();
+
+        const initialPlayAttempt = video.play().catch(() => undefined);
         await waitForVideoMetadata(video);
-        await tryAutoplayHiddenVideo(video);
+        await initialPlayAttempt;
+        if (video.paused) {
+          await tryAutoplayHiddenVideo(video);
+        }
+        await waitForVideoCurrentData(video);
 
         const stream = await createFilePlaybackStream(video);
-        if (!stream) {
+        if (!stream || stream.getVideoTracks().length === 0) {
           setErrorText('Local video streaming is not supported by this browser');
           return;
         }
@@ -1531,7 +1565,13 @@ const App: React.FC = () => {
         setErrorText(`Local file open failed: ${String(error)}`);
       }
     },
-    [createFilePlaybackStream, publishStream, tryAutoplayHiddenVideo, waitForVideoMetadata],
+    [
+      createFilePlaybackStream,
+      publishStream,
+      tryAutoplayHiddenVideo,
+      waitForVideoCurrentData,
+      waitForVideoMetadata,
+    ],
   );
 
   const handlePlayUrl = useCallback(() => {
