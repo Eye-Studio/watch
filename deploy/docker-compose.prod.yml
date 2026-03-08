@@ -8,6 +8,7 @@ services:
       APP_LINK_BASE: https://${PROJECT_WATCH_DOMAIN}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       ROOM_STATE_TTL_SEC: ${ROOM_STATE_TTL_SEC:-86400}
+      ROTATE_ROOM_INVITE_ON_JOIN: ${ROTATE_ROOM_INVITE_ON_JOIN:-true}
     depends_on:
       redis:
         condition: service_healthy

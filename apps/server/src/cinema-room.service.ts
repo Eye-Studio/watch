@@ -31,6 +31,7 @@ export interface RoomMember {
 
 export interface CinemaRoom {
   roomId: string;
+  inviteToken?: string;
   createdAt: number;
   updatedAt: number;
   source: RoomSourceState;
@@ -107,6 +108,7 @@ export class CinemaRoomService {
       params.sourceType === 'webrtc_file' || params.sourceType === 'url';
     const room: CinemaRoom = {
       roomId,
+      inviteToken,
       createdAt: now,
       updatedAt: now,
       source: {
@@ -149,6 +151,27 @@ export class CinemaRoomService {
 
   async issueInvite(roomId: string) {
     const inviteToken = this.inviteToken();
+    await this.redisService
+      .getClient()
+      .set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });
+    return inviteToken;
+  }
+
+  async getOrCreateRoomInviteToken(roomId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+
+    if (room.inviteToken) {
+      await this.redisService
+        .getClient()
+        .set(this.inviteKey(room.inviteToken), roomId, { EX: this.inviteTtlSec });
+      return room.inviteToken;
+    }
+
+    const inviteToken = this.inviteToken();
+    room.inviteToken = inviteToken;
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
     await this.redisService
       .getClient()
       .set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });

@@ -684,7 +684,7 @@ const App: React.FC = () => {
               bgcolor: '#ffffff',
               color: '#111827',
               boxShadow: '0 20px 48px rgba(0,0,0,0.28)',
-              borderRadius: 2,
+              borderRadius: 1,
             },
           },
           arrow: {
@@ -697,7 +697,7 @@ const App: React.FC = () => {
           <Stack
             spacing={1}
             sx={{
-              p: 0,
+              p: 0.25,
               maxWidth: 280,
               color: '#111827',
             }}
@@ -712,7 +712,7 @@ const App: React.FC = () => {
               sx={{
                 width: 220,
                 height: 220,
-                borderRadius: 1,
+                borderRadius: 0.5,
                 bgcolor: '#fff',
               }}
             />
@@ -2373,10 +2373,12 @@ const App: React.FC = () => {
                 spacing={2}
                 alignItems="center"
                 sx={{
-                  width: 'min(100%, 480px)',
-                  px: { xs: 2.5, md: 4 },
-                  py: { xs: 3, md: 4 },
-                  borderRadius: 4,
+                  width: 'fit-content',
+                  maxWidth: 'min(100%, 420px)',
+                  mx: 'auto',
+                  px: { xs: 1.5, md: 2 },
+                  py: { xs: 1.5, md: 2 },
+                  borderRadius: 1,
                   bgcolor: '#ffffff',
                   color: '#111827',
                   boxShadow: '0 32px 80px rgba(0,0,0,0.45)',
@@ -2396,9 +2398,9 @@ const App: React.FC = () => {
                     sx={{
                       width: { xs: 260, md: 360 },
                       height: 'auto',
-                      borderRadius: 2,
+                      borderRadius: 0.5,
                       bgcolor: '#fff',
-                      p: 1,
+                      p: 0.5,
                     }}
                   />
                 )}
@@ -2903,13 +2905,13 @@ const App: React.FC = () => {
           sx: {
             bgcolor: '#ffffff',
             color: '#111827',
-            borderRadius: 4,
+            borderRadius: 1,
           },
         }}
       >
         <DialogTitle sx={{ textAlign: 'center', color: 'inherit' }}>{qrTitle}</DialogTitle>
         <DialogContent>
-          <Stack spacing={1.5} alignItems="center">
+          <Stack spacing={1} alignItems="center">
             {qrImageSrc && (
               <Box
                 component="img"
@@ -2918,9 +2920,9 @@ const App: React.FC = () => {
                 sx={{
                   width: { xs: 280, md: 420 },
                   height: 'auto',
-                  borderRadius: 2,
+                  borderRadius: 0.5,
                   bgcolor: '#fff',
-                  p: 1,
+                  p: 0.5,
                 }}
               />
             )}

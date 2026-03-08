@@ -42,6 +42,7 @@ Then deploys to your server via SSH using `deploy/docker-compose.prod.yml`.
 - `PROJECT_WATCH_DOMAIN` (e.g. `watch.example.com`)
 - `PROJECT_WATCH_PORT` (e.g. `3100`)
 - `ROOM_STATE_TTL_SEC` (optional, default handled by app)
+- `ROTATE_ROOM_INVITE_ON_JOIN` (optional, default `true`; set `false` to keep one stable room invite)
 
 ### Required GitHub repository secrets
 

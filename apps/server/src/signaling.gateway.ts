@@ -116,6 +116,8 @@ export class SignalingGateway {
     (process.env.PROJECT_WATCH_DOMAIN
       ? `https://${process.env.PROJECT_WATCH_DOMAIN}`
       : `http://localhost:${process.env.LOCAL_WEB_PORT ?? '3100'}`);
+  private rotateRoomInviteOnJoin =
+    (process.env.ROTATE_ROOM_INVITE_ON_JOIN ?? 'true').toLowerCase() !== 'false';
 
   private emitError(client: Socket, code: string, message: string) {
     client.emit('error', { code, message });
@@ -154,7 +156,12 @@ export class SignalingGateway {
   }
 
   private async createInvitePayload(roomId: string) {
-    const inviteToken = await this.cinemaRooms.issueInvite(roomId);
+    const inviteToken = this.rotateRoomInviteOnJoin
+      ? await this.cinemaRooms.issueInvite(roomId)
+      : await this.cinemaRooms.getOrCreateRoomInviteToken(roomId);
+    if (!inviteToken) {
+      throw new Error(`Failed to resolve invite token for room ${roomId}`);
+    }
     return {
       inviteToken,
       inviteLink: `${this.appLinkBase}/join?token=${inviteToken}`,
