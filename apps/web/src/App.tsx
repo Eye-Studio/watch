@@ -981,6 +981,17 @@ const App: React.FC = () => {
     setStatus('Waiter mode');
   }, [deviceId, deviceType]);
 
+  const logLocalFileDebug = useCallback((step: string, details?: Record<string, unknown>) => {
+    const payload = {
+      step,
+      ua: navigator.userAgent,
+      sourceType: sourceTypeRef.current,
+      roomId: roomIdRef.current,
+      ...details,
+    };
+    console.info('[local-file-debug]', payload);
+  }, []);
+
   const tryAutoplayUrlVideo = useCallback(async (video: HTMLVideoElement) => {
     try {
       await video.play();
@@ -1267,8 +1278,19 @@ const App: React.FC = () => {
   }, []);
 
   const createFilePlaybackStream = useCallback(async (video: StreamableVideoElement) => {
+    logLocalFileDebug('stream:create:start', {
+      readyState: video.readyState,
+      currentTime: video.currentTime,
+      paused: video.paused,
+      videoWidth: video.videoWidth,
+      videoHeight: video.videoHeight,
+    });
     const nativeStream = video.captureStream?.() ?? video.mozCaptureStream?.();
     if (nativeStream) {
+      logLocalFileDebug('stream:create:native', {
+        videoTracks: nativeStream.getVideoTracks().length,
+        audioTracks: nativeStream.getAudioTracks().length,
+      });
       return nativeStream;
     }
 
@@ -1282,6 +1304,10 @@ const App: React.FC = () => {
     const canvasStream =
       typeof canvas.captureStream === 'function' ? canvas.captureStream(30) : null;
     if (!context || !canvasStream) {
+      logLocalFileDebug('stream:create:canvas-unavailable', {
+        hasContext: Boolean(context),
+        hasCanvasCaptureStream: typeof canvas.captureStream === 'function',
+      });
       return null;
     }
 
@@ -1306,6 +1332,9 @@ const App: React.FC = () => {
 
     const composedStream = new MediaStream();
     canvasStream.getVideoTracks().forEach((track) => composedStream.addTrack(track));
+    logLocalFileDebug('stream:create:canvas-video', {
+      canvasVideoTracks: canvasStream.getVideoTracks().length,
+    });
 
     const AudioContextCtor = window.AudioContext ?? (window as WebkitAudioWindow).webkitAudioContext;
     if (AudioContextCtor) {
@@ -1321,13 +1350,24 @@ const App: React.FC = () => {
         localFileAudioContextRef.current = audioContext;
         localFileAudioSourceNodeRef.current = sourceNode;
         localFileAudioDestinationNodeRef.current = destinationNode;
+        logLocalFileDebug('stream:create:audio-fallback', {
+          audioState: audioContext.state,
+          audioTracks: destinationNode.stream.getAudioTracks().length,
+        });
       } catch (error) {
         console.warn('Local file audio capture fallback failed', error);
+        logLocalFileDebug('stream:create:audio-fallback-failed', {
+          error: String(error),
+        });
       }
     }
 
+    logLocalFileDebug('stream:create:done', {
+      videoTracks: composedStream.getVideoTracks().length,
+      audioTracks: composedStream.getAudioTracks().length,
+    });
     return composedStream;
-  }, []);
+  }, [logLocalFileDebug]);
 
   const cleanupPeer = useCallback((peerSocketId: string) => {
     const pc = peersRef.current.get(peerSocketId);
@@ -1514,6 +1554,11 @@ const App: React.FC = () => {
     async (event: React.ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
       if (!file) return;
+      logLocalFileDebug('file:pick', {
+        fileName: file.name,
+        fileType: file.type,
+        fileSize: file.size,
+      });
 
       if (localFileUrlRef.current) {
         URL.revokeObjectURL(localFileUrlRef.current);
@@ -1526,6 +1571,7 @@ const App: React.FC = () => {
 
       const video = localVideoRef.current as StreamableVideoElement | null;
       if (!video) {
+        logLocalFileDebug('file:video-missing');
         setErrorText('Local video element is not ready');
         return;
       }
@@ -1537,17 +1583,63 @@ const App: React.FC = () => {
         video.defaultMuted = true;
         video.playsInline = true;
         video.load();
+        logLocalFileDebug('file:video-assigned', {
+          readyState: video.readyState,
+          networkState: video.networkState,
+        });
 
-        const initialPlayAttempt = video.play().catch(() => undefined);
+        const initialPlayAttempt = video.play().then(
+          () => {
+            logLocalFileDebug('file:initial-play:resolved', {
+              currentTime: video.currentTime,
+              paused: video.paused,
+              readyState: video.readyState,
+            });
+          },
+          (error) => {
+            logLocalFileDebug('file:initial-play:rejected', {
+              error: String(error),
+              paused: video.paused,
+              readyState: video.readyState,
+            });
+          },
+        );
         await waitForVideoMetadata(video);
+        logLocalFileDebug('file:metadata-ready', {
+          duration: video.duration,
+          readyState: video.readyState,
+          videoWidth: video.videoWidth,
+          videoHeight: video.videoHeight,
+        });
         await initialPlayAttempt;
         if (video.paused) {
+          logLocalFileDebug('file:autoplay-hidden:start', {
+            paused: video.paused,
+            readyState: video.readyState,
+          });
           await tryAutoplayHiddenVideo(video);
+          logLocalFileDebug('file:autoplay-hidden:done', {
+            paused: video.paused,
+            currentTime: video.currentTime,
+            readyState: video.readyState,
+          });
         }
         await waitForVideoCurrentData(video);
+        logLocalFileDebug('file:current-data-ready', {
+          currentTime: video.currentTime,
+          paused: video.paused,
+          readyState: video.readyState,
+          videoWidth: video.videoWidth,
+          videoHeight: video.videoHeight,
+        });
 
         const stream = await createFilePlaybackStream(video);
         if (!stream || stream.getVideoTracks().length === 0) {
+          logLocalFileDebug('file:stream-missing-video', {
+            hasStream: Boolean(stream),
+            videoTracks: stream?.getVideoTracks().length ?? 0,
+            audioTracks: stream?.getAudioTracks().length ?? 0,
+          });
           setErrorText('Local video streaming is not supported by this browser');
           return;
         }
@@ -1555,6 +1647,11 @@ const App: React.FC = () => {
         const durationMs = Number.isFinite(video.duration)
           ? Math.max(0, Math.round(video.duration * 1000))
           : 0;
+        logLocalFileDebug('file:publish', {
+          durationMs,
+          streamVideoTracks: stream.getVideoTracks().length,
+          streamAudioTracks: stream.getAudioTracks().length,
+        });
         publishStream(
           stream,
           'webrtc_file',
@@ -1562,11 +1659,19 @@ const App: React.FC = () => {
           durationMs,
         );
       } catch (error) {
+        logLocalFileDebug('file:failed', {
+          error: String(error),
+          readyState: video.readyState,
+          networkState: video.networkState,
+          paused: video.paused,
+          currentTime: video.currentTime,
+        });
         setErrorText(`Local file open failed: ${String(error)}`);
       }
     },
     [
       createFilePlaybackStream,
+      logLocalFileDebug,
       publishStream,
       tryAutoplayHiddenVideo,
       waitForVideoCurrentData,
