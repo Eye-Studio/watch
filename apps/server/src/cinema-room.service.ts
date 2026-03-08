@@ -147,6 +147,14 @@ export class CinemaRoomService {
     return this.redisService.getClient().get(this.inviteKey(inviteToken));
   }
 
+  async issueInvite(roomId: string) {
+    const inviteToken = this.inviteToken();
+    await this.redisService
+      .getClient()
+      .set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });
+    return inviteToken;
+  }
+
   async addMember(roomId: string, member: Omit<RoomMember, 'joinedAt'>) {
     const room = await this.getRoom(roomId);
     if (!room) return null;

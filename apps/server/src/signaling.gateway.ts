@@ -153,6 +153,14 @@ export class SignalingGateway {
     };
   }
 
+  private async createInvitePayload(roomId: string) {
+    const inviteToken = await this.cinemaRooms.issueInvite(roomId);
+    return {
+      inviteToken,
+      inviteLink: `${this.appLinkBase}/join?token=${inviteToken}`,
+    };
+  }
+
   async handleDisconnect(client: Socket) {
     const session = this.sessions.get(client.id);
     if (!session) return;
@@ -320,6 +328,7 @@ export class SignalingGateway {
 
     client.emit('room:joined', {
       room: updatedRoom,
+      ...(await this.createInvitePayload(room.roomId)),
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
   }
@@ -362,6 +371,7 @@ export class SignalingGateway {
     await client.join(roomId);
     client.emit('room:joined', {
       room: updatedRoom,
+      ...(await this.createInvitePayload(roomId)),
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
 
@@ -594,6 +604,7 @@ export class SignalingGateway {
       });
       waiterSocket.emit('room:joined', {
         room,
+        ...(await this.createInvitePayload(roomId)),
         capabilities: this.getPlaybackCapabilities(room.source.sourceType),
       });
     }
