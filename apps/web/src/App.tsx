@@ -161,6 +161,18 @@ interface FullscreenDocumentLike extends Document {
   webkitFullscreenElement?: Element | null;
 }
 
+interface BarcodeDetectionResult {
+  rawValue?: string;
+}
+
+interface BarcodeDetectorLike {
+  detect(input: HTMLVideoElement): Promise<BarcodeDetectionResult[]>;
+}
+
+interface BarcodeDetectorConstructor {
+  new (options?: { formats?: string[] }): BarcodeDetectorLike;
+}
+
 interface QualityOption {
   level: number;
   label: string;
@@ -173,6 +185,13 @@ interface AudioTrackOption {
 
 const webrtcLog = (...args: unknown[]) => {
   console.log('[WebRTC]', new Date().toISOString().slice(11, 23), ...args);
+};
+
+const getBarcodeDetectorCtor = (): BarcodeDetectorConstructor | null => {
+  const detector = (
+    globalThis as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }
+  ).BarcodeDetector;
+  return detector ?? null;
 };
 
 const getDeviceId = () => {
@@ -353,9 +372,6 @@ const App: React.FC = () => {
   const [scannerMode, setScannerMode] = useState<'join' | 'claim'>('join');
   const [scannerLoading, setScannerLoading] = useState(false);
   const [scannerDialogOpen, setScannerDialogOpen] = useState(false);
-  const [pendingScannerMode, setPendingScannerMode] = useState<'join' | 'claim' | null>(null);
-  const [scannerLastText, setScannerLastText] = useState<string | null>(null);
-  const [scannerLastStatus, setScannerLastStatus] = useState<string | null>(null);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
   const [joinDialogOpen, setJoinDialogOpen] = useState(false);
   const [urlDialogOpen, setUrlDialogOpen] = useState(false);
@@ -1560,10 +1576,7 @@ const App: React.FC = () => {
 
   const openScannerDialog = useCallback((mode: 'join' | 'claim') => {
     setScannerError(null);
-    setScannerLastText(null);
-    setScannerLastStatus(null);
     setScannerMode(mode);
-    setPendingScannerMode(mode);
     setScannerDialogOpen(true);
   }, []);
 
@@ -1585,7 +1598,6 @@ const App: React.FC = () => {
       scannerVideoRef.current.srcObject = null;
     }
 
-    setPendingScannerMode(null);
     setScannerActive(false);
   }, []);
 
@@ -1593,8 +1605,6 @@ const App: React.FC = () => {
     (raw: string) => {
       const text = raw.trim();
       if (!text) return;
-      setScannerLastText(text);
-      setScannerLastStatus('QR detected. Parsing payload...');
 
       let token = '';
       let waiterToken = '';
@@ -1608,7 +1618,6 @@ const App: React.FC = () => {
 
       if (token) {
         setJoinTokenInput(token);
-        setScannerLastStatus('Invite token found. Joining room...');
         joinByInviteToken(token);
         stopScanner();
         setScannerDialogOpen(false);
@@ -1623,14 +1632,11 @@ const App: React.FC = () => {
             roomId,
           });
           setStatus('Claiming waiter from scanned QR...');
-          setScannerLastStatus('Waiter token found. Claiming waiter...');
         }
         stopScanner();
         setScannerDialogOpen(false);
         return;
       }
-
-      setScannerLastStatus('QR read, but no invite token or waiter token was found.');
     },
     [joinByInviteToken, roomId, scannerMode, stopScanner],
   );
@@ -1652,10 +1658,12 @@ const App: React.FC = () => {
 
     try {
       setScannerActive(true);
-      setScannerLastStatus('Camera opened. Looking for QR...');
 
       const { BrowserQRCodeReader } = await import('@zxing/browser');
-      const reader = new BrowserQRCodeReader();
+      const reader = new BrowserQRCodeReader(undefined, {
+        delayBetweenScanAttempts: 120,
+        delayBetweenScanSuccess: 500,
+      });
       const controls = await reader.decodeFromConstraints(
         {
           video: {
@@ -1674,20 +1682,29 @@ const App: React.FC = () => {
       if (activeStream instanceof MediaStream) {
         scannerStreamRef.current = activeStream;
       }
+
+      const BarcodeDetectorCtor = getBarcodeDetectorCtor();
+      if (BarcodeDetectorCtor) {
+        const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
+        scannerTimerRef.current = window.setInterval(async () => {
+          if (!scannerVideoRef.current || scannerVideoRef.current.readyState < 2) return;
+          try {
+            const codes = await detector.detect(scannerVideoRef.current);
+            const first = codes[0]?.rawValue?.trim();
+            if (!first) return;
+            handleScannedText(first);
+          } catch {
+            // Ignore polling detector errors and keep ZXing alive.
+          }
+        }, 250);
+      }
       setScannerLoading(false);
     } catch (error) {
       setScannerLoading(false);
       setScannerError(`Scanner start failed: ${String(error)}`);
-      setScannerLastStatus(`Scanner start failed: ${String(error)}`);
       stopScanner();
     }
   }, [handleScannedText, scannerLoading, stopScanner]);
-
-  useEffect(() => {
-    if (!scannerDialogOpen || !pendingScannerMode) return;
-    if (!scannerVideoRef.current) return;
-    void startScanner(pendingScannerMode);
-  }, [pendingScannerMode, scannerDialogOpen, startScanner]);
 
   useEffect(() => {
     const video = urlVideoRef.current;
@@ -2677,6 +2694,11 @@ const App: React.FC = () => {
           setScannerDialogOpen(false);
           closeControlsFab();
         }}
+        TransitionProps={{
+          onEntered: () => {
+            void startScanner(scannerMode);
+          },
+        }}
         fullWidth
         maxWidth="sm"
       >
@@ -2708,31 +2730,6 @@ const App: React.FC = () => {
                 </Typography>
               </Stack>
             )}
-            <Stack spacing={0.75} sx={{ width: '100%' }}>
-              <Typography variant="caption" color="text.secondary">
-                Scanner status
-              </Typography>
-              <Typography variant="body2">
-                {scannerLastStatus ?? 'Waiting for QR...'}
-              </Typography>
-            </Stack>
-            <Stack spacing={0.75} sx={{ width: '100%' }}>
-              <Typography variant="caption" color="text.secondary">
-                Last QR text
-              </Typography>
-              <Typography
-                variant="body2"
-                sx={{
-                  wordBreak: 'break-word',
-                  fontFamily: 'monospace',
-                  p: 1,
-                  borderRadius: 1.5,
-                  bgcolor: 'rgba(255,255,255,0.06)',
-                }}
-              >
-                {scannerLastText ?? 'Nothing decoded yet.'}
-              </Typography>
-            </Stack>
           </Stack>
         </DialogContent>
         <DialogActions>
