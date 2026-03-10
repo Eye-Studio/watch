@@ -197,6 +197,11 @@ const guessDeviceType = (): DeviceType => {
   return isMobile ? 'phone' : 'tv';
 };
 
+const isSafariBrowser = () => {
+  const ua = navigator.userAgent;
+  return /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|EdgiOS|FxiOS|OPiOS|Android/i.test(ua);
+};
+
 const formatPlaybackClock = (ms: number, withHours: boolean) => {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
   const hours = Math.floor(totalSeconds / 3600);
@@ -315,6 +320,7 @@ const App: React.FC = () => {
 
   const deviceId = useMemo(() => getDeviceId(), []);
   const deviceType = useMemo(() => guessDeviceType(), []);
+  const isSafariClient = useMemo(() => isSafariBrowser(), []);
   const isMobileClient = deviceType === 'phone';
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
 
@@ -384,6 +390,7 @@ const App: React.FC = () => {
   const [audioTrackOptions, setAudioTrackOptions] = useState<AudioTrackOption[]>([]);
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
   const [playbackVolume, setPlaybackVolume] = useState(1);
+  const [safariUrlAutoplayMuted, setSafariUrlAutoplayMuted] = useState(false);
   const [playerBrightness, setPlayerBrightness] = useState(1);
   const [brightnessOsdText, setBrightnessOsdText] = useState<string | null>(null);
   const [qualityMenuAnchor, setQualityMenuAnchor] = useState<HTMLElement | null>(null);
@@ -404,6 +411,16 @@ const App: React.FC = () => {
   const hlsRef = useRef<Hls | null>(null);
   const usingNativeAudioTracksRef = useRef(false);
   const lastNonZeroVolumeRef = useRef(1);
+  const safariUrlAutoplayMutedRef = useRef(false);
+  const safariUrlSoundUnlockedRef = useRef(false);
+  const pendingLocalFileStartupSyncRef = useRef(false);
+  const pendingUrlStartupSyncRef = useRef(false);
+  const urlLoaderOverlayRef = useRef<HTMLDivElement | null>(null);
+  const urlLoaderLabelRef = useRef<HTMLParagraphElement | null>(null);
+  const urlLoaderVisibleRef = useRef(false);
+  const urlLoaderShowTimerRef = useRef<number | null>(null);
+  const urlLastProgressAtMsRef = useRef(0);
+  const urlHasOpenedRef = useRef(false);
   const closeControlsFab = useCallback(() => {
     setControlsFabOpen(false);
   }, []);
@@ -482,7 +499,6 @@ const App: React.FC = () => {
     sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
   }, [sourcePublisherSocketId]);
 
-
   const inviteLinkFromUrl = useMemo(() => {
     const token = getInviteTokenFromUrl();
     if (!token) return null;
@@ -493,7 +509,83 @@ const App: React.FC = () => {
   const canTransport = sourceType !== null && sourceType !== 'webrtc_camera';
   const firstRemoteEntry = Object.entries(remoteStreams)[0] ?? null;
   const activeRemoteStream = firstRemoteEntry?.[1] ?? null;
-  const showPlayer = Boolean(roomId && sourceType);
+  const showPlayer = Boolean(
+    (roomId && sourceType) ||
+    (sourceType === 'url' && sourceMediaUrl),
+  );
+  const setUrlLoaderVisibility = useCallback((visible: boolean, label = 'Preparing video...', delayMs = 0) => {
+    if (urlLoaderShowTimerRef.current !== null) {
+      window.clearTimeout(urlLoaderShowTimerRef.current);
+      urlLoaderShowTimerRef.current = null;
+    }
+
+    const apply = () => {
+      if (urlLoaderLabelRef.current) {
+        urlLoaderLabelRef.current.textContent = label;
+      }
+      if (urlLoaderOverlayRef.current) {
+        urlLoaderOverlayRef.current.style.opacity = visible ? '1' : '0';
+        urlLoaderOverlayRef.current.style.pointerEvents = visible ? 'auto' : 'none';
+      }
+      urlLoaderVisibleRef.current = visible;
+    };
+
+    if (!visible) {
+      apply();
+      return;
+    }
+
+    if (delayMs > 0) {
+      urlLoaderShowTimerRef.current = window.setTimeout(() => {
+        urlLoaderShowTimerRef.current = null;
+        apply();
+      }, delayMs);
+      return;
+    }
+
+    apply();
+  }, []);
+  const hideUrlLoaderIfPlaybackAlive = useCallback(() => {
+    urlLastProgressAtMsRef.current = Date.now();
+    urlHasOpenedRef.current = true;
+    setUrlLoaderVisibility(false);
+  }, [setUrlLoaderVisibility]);
+  const maybeShowUrlBufferingLoader = useCallback((label = 'Buffering video...') => {
+    const video = urlVideoRef.current;
+    if (!video || sourceTypeRef.current !== 'url') return;
+    if (isPlaybackPausedRef.current || video.paused || video.ended) return;
+    if (Date.now() - urlLastProgressAtMsRef.current < 700) return;
+    setUrlLoaderVisibility(true, label, 180);
+  }, [setUrlLoaderVisibility]);
+  useEffect(() => {
+    if (sourceType === 'url' && sourceMediaUrl) {
+      urlHasOpenedRef.current = false;
+      urlLastProgressAtMsRef.current = 0;
+      if (!isPlaybackPausedRef.current) {
+        setUrlLoaderVisibility(true, 'Preparing video...');
+      } else {
+        setUrlLoaderVisibility(false);
+      }
+      return;
+    }
+
+    urlHasOpenedRef.current = false;
+    urlLastProgressAtMsRef.current = 0;
+    setUrlLoaderVisibility(false);
+  }, [setUrlLoaderVisibility, sourceMediaUrl, sourceType]);
+  useEffect(() => {
+    if (sourceType !== 'url') {
+      setUrlLoaderVisibility(false);
+      return;
+    }
+    if (isPlaybackPaused) {
+      setUrlLoaderVisibility(false);
+      return;
+    }
+    if (!urlHasOpenedRef.current) {
+      setUrlLoaderVisibility(true, 'Preparing video...');
+    }
+  }, [isPlaybackPaused, setUrlLoaderVisibility, sourceType]);
   const clearBottomChromeHideTimer = useCallback(() => {
     if (bottomChromeHideTimerRef.current !== null) {
       window.clearTimeout(bottomChromeHideTimerRef.current);
@@ -559,6 +651,10 @@ const App: React.FC = () => {
     const normalizedVolume = Math.max(0, Math.min(1, nextVolume));
     if (normalizedVolume > 0) {
       lastNonZeroVolumeRef.current = normalizedVolume;
+    }
+    if (safariUrlAutoplayMutedRef.current) {
+      safariUrlAutoplayMutedRef.current = false;
+      setSafariUrlAutoplayMuted(false);
     }
     setPlaybackVolume(normalizedVolume);
     const video = getActivePlaybackElement();
@@ -638,7 +734,7 @@ const App: React.FC = () => {
     const video = getActivePlaybackElement();
     if (!video) return;
     video.volume = Math.max(0, Math.min(1, playbackVolume));
-    video.muted = isMobileClient ? true : playbackVolume <= 0.001;
+    video.muted = safariUrlAutoplayMutedRef.current || isMobileClient || playbackVolume <= 0.001;
   }, [getActivePlaybackElement, isMobileClient, playbackVolume]);
 
   useEffect(() => {
@@ -664,6 +760,10 @@ const App: React.FC = () => {
     if (brightnessOsdTimerRef.current !== null) {
       window.clearTimeout(brightnessOsdTimerRef.current);
       brightnessOsdTimerRef.current = null;
+    }
+    if (urlLoaderShowTimerRef.current !== null) {
+      window.clearTimeout(urlLoaderShowTimerRef.current);
+      urlLoaderShowTimerRef.current = null;
     }
     clearMobileChromeHideTimer();
   }, []);
@@ -942,6 +1042,10 @@ const App: React.FC = () => {
       window.cancelAnimationFrame(playbackUiRafRef.current);
       playbackUiRafRef.current = null;
     }
+    if (urlLoaderShowTimerRef.current !== null) {
+      window.clearTimeout(urlLoaderShowTimerRef.current);
+      urlLoaderShowTimerRef.current = null;
+    }
     isSliderDraggingRef.current = false;
     cleanupHlsPlayer();
     clearPlaybackVariantOptions();
@@ -955,6 +1059,13 @@ const App: React.FC = () => {
     setPlaybackAnchorPositionMs(null);
     setPlaybackPositionMs(0);
     setIsPlaybackPaused(true);
+    safariUrlAutoplayMutedRef.current = false;
+    pendingLocalFileStartupSyncRef.current = false;
+    pendingUrlStartupSyncRef.current = false;
+    urlHasOpenedRef.current = false;
+    urlLastProgressAtMsRef.current = 0;
+    setSafariUrlAutoplayMuted(false);
+    setUrlLoaderVisibility(false);
     setClaimTokenInput('');
     setRemoteStreams({});
 
@@ -988,6 +1099,27 @@ const App: React.FC = () => {
   }, []);
 
   const tryAutoplayUrlVideo = useCallback(async (video: HTMLVideoElement) => {
+    if (isSafariClient) {
+      if (safariUrlSoundUnlockedRef.current) {
+        try {
+          await video.play();
+        } catch {
+          // Ignore: user can still start playback manually.
+        }
+        return;
+      }
+      safariUrlAutoplayMutedRef.current = true;
+      setSafariUrlAutoplayMuted(true);
+      video.defaultMuted = true;
+      video.muted = true;
+      video.setAttribute('muted', '');
+      try {
+        await video.play();
+      } catch {
+        // Ignore: user can still start playback manually.
+      }
+      return;
+    }
     try {
       await video.play();
       return;
@@ -1005,7 +1137,7 @@ const App: React.FC = () => {
         video.muted = false;
       }
     }
-  }, []);
+  }, [isSafariClient]);
 
   const waitForVideoMetadata = useCallback((video: HTMLVideoElement) => {
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
@@ -1542,10 +1674,20 @@ const App: React.FC = () => {
       setSourceType(nextSourceType);
       setPlaybackAnchorStartedAtMs(Date.now());
       setPlaybackAnchorPositionMs(0);
+      pendingLocalFileStartupSyncRef.current = nextSourceType === 'webrtc_file';
 
       updateRoomSource(nextSourceType, mediaUrl, durationMs);
+      if (nextSourceType === 'webrtc_file' && roomId) {
+        window.setTimeout(() => {
+          const video = localVideoRef.current;
+          if (!video || !roomIdRef.current || sourceTypeRef.current !== 'webrtc_file') return;
+          const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+          emitSyncState(video.paused, nextPositionMs);
+          pendingLocalFileStartupSyncRef.current = false;
+        }, 0);
+      }
     },
-    [updateRoomSource],
+    [emitSyncState, roomId, updateRoomSource],
   );
 
   const startCamera = useCallback(async () => {
@@ -1690,8 +1832,18 @@ const App: React.FC = () => {
     const nextUrl = urlToPlay.trim();
     if (!nextUrl) return;
     stopLocalStream();
+    const now = Date.now();
+    playbackPositionMsRef.current = 0;
+    playbackAnchorStartedAtMsRef.current = now;
+    playbackAnchorPositionMsRef.current = 0;
+    isPlaybackPausedRef.current = false;
     setSourceMediaUrl(nextUrl);
     setSourceType('url');
+    setIsPlaybackPaused(false);
+    setPlaybackAnchorStartedAtMs(now);
+    setPlaybackAnchorPositionMs(0);
+    setPlaybackPositionMs(0);
+    pendingUrlStartupSyncRef.current = true;
     updateRoomSource('url', nextUrl);
   }, [stopLocalStream, updateRoomSource, urlToPlay]);
 
@@ -1753,6 +1905,17 @@ const App: React.FC = () => {
   }, [canTogglePlayback, emitPlaybackAction, getLivePlaybackPositionMs]);
 
   const handlePlayerSurfaceTap = useCallback(() => {
+    if (safariUrlAutoplayMutedRef.current && urlVideoRef.current) {
+      safariUrlAutoplayMutedRef.current = false;
+      safariUrlSoundUnlockedRef.current = true;
+      setSafariUrlAutoplayMuted(false);
+      urlVideoRef.current.defaultMuted = false;
+      urlVideoRef.current.removeAttribute('muted');
+      urlVideoRef.current.muted = isMobileClient ? true : isMuted;
+      urlVideoRef.current.volume = Math.max(0, Math.min(1, playbackVolume));
+      return;
+    }
+
     if (!isMobileClient) {
       togglePlaybackFromSurface();
       return;
@@ -1769,7 +1932,9 @@ const App: React.FC = () => {
     togglePlaybackFromSurface();
   }, [
     bottomChromeVisible,
+    isMuted,
     isMobileClient,
+    playbackVolume,
     scheduleMobileBottomChromeHide,
     showMobileBottomChrome,
     togglePlaybackFromSurface,
@@ -2076,7 +2241,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     const video = urlVideoRef.current;
-    if (!video || !roomId || sourceType !== 'url' || !sourceMediaUrl) {
+    if (!video || sourceType !== 'url' || !sourceMediaUrl) {
       cleanupHlsPlayer();
       clearPlaybackVariantOptions();
       return;
@@ -2086,6 +2251,20 @@ const App: React.FC = () => {
     let nativeReady = false;
     let hlsFallbackTriggered = false;
     let nativeFallbackTimer: number | null = null;
+    let nativeActivityAtMs = Date.now();
+
+    const hasNativeResponse = () => {
+      if (video.readyState >= HTMLMediaElement.HAVE_METADATA) return true;
+      if (Number.isFinite(video.duration) && video.duration > 0) return true;
+      if (video.buffered.length > 0) {
+        try {
+          if (video.buffered.end(video.buffered.length - 1) > 0) return true;
+        } catch {
+          return true;
+        }
+      }
+      return false;
+    };
 
     const applyNativeAudioTracks = () => {
       const maybeTracks = (video as AudioTrackHostVideoElement).audioTracks;
@@ -2176,11 +2355,19 @@ const App: React.FC = () => {
 
     const markNativeReady = () => {
       nativeReady = true;
+      nativeActivityAtMs = Date.now();
       if (nativeFallbackTimer !== null) {
         window.clearTimeout(nativeFallbackTimer);
         nativeFallbackTimer = null;
       }
       applyNativeAudioTracks();
+    };
+
+    const markNativeActivity = () => {
+      nativeActivityAtMs = Date.now();
+      if (hasNativeResponse()) {
+        markNativeReady();
+      }
     };
 
     const handleNativeLoadedMetadata = () => {
@@ -2191,7 +2378,19 @@ const App: React.FC = () => {
       markNativeReady();
     };
 
+    const handleNativeLoadedData = () => {
+      markNativeActivity();
+    };
+
+    const handleNativeProgress = () => {
+      markNativeActivity();
+    };
+
     const handleNativeError = () => {
+      if (hasNativeResponse()) {
+        markNativeActivity();
+        return;
+      }
       void loadWithHlsFallback('native-error');
     };
 
@@ -2202,13 +2401,25 @@ const App: React.FC = () => {
     video.load();
     video.src = sourceMediaUrl;
     video.addEventListener('loadedmetadata', handleNativeLoadedMetadata);
+    video.addEventListener('loadeddata', handleNativeLoadedData);
     video.addEventListener('canplay', handleNativeCanPlay);
+    video.addEventListener('progress', handleNativeProgress);
     video.addEventListener('error', handleNativeError);
-    nativeFallbackTimer = window.setTimeout(() => {
-      if (!nativeReady) {
+    const scheduleNativeFallbackCheck = () => {
+      nativeFallbackTimer = window.setTimeout(() => {
+        if (cancelled || nativeReady || hlsFallbackTriggered) return;
+        if (hasNativeResponse()) {
+          markNativeReady();
+          return;
+        }
+        if (Date.now() - nativeActivityAtMs < 1200) {
+          scheduleNativeFallbackCheck();
+          return;
+        }
         void loadWithHlsFallback('native-timeout');
-      }
-    }, 1500);
+      }, 1500);
+    };
+    scheduleNativeFallbackCheck();
 
     return () => {
       cancelled = true;
@@ -2216,7 +2427,9 @@ const App: React.FC = () => {
         window.clearTimeout(nativeFallbackTimer);
       }
       video.removeEventListener('loadedmetadata', handleNativeLoadedMetadata);
+      video.removeEventListener('loadeddata', handleNativeLoadedData);
       video.removeEventListener('canplay', handleNativeCanPlay);
+      video.removeEventListener('progress', handleNativeProgress);
       video.removeEventListener('error', handleNativeError);
       cleanupHlsPlayer();
       clearPlaybackVariantOptions();
@@ -2227,6 +2440,49 @@ const App: React.FC = () => {
     if (!roomId || sourceType !== 'url' || !sourceMediaUrl) return;
     applyPlaybackToUrlVideo(playbackPositionMs, isPlaybackPaused);
   }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, roomId, sourceMediaUrl, sourceType]);
+
+  useEffect(() => {
+    if (!pendingLocalFileStartupSyncRef.current) return;
+    if (!roomId || sourceType !== 'webrtc_file') return;
+    const video = localVideoRef.current;
+    if (!video) return;
+
+    const emitInitialSync = () => {
+      const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+      emitSyncState(video.paused, nextPositionMs);
+      pendingLocalFileStartupSyncRef.current = false;
+    };
+
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      emitInitialSync();
+      return;
+    }
+
+    const handleReady = () => {
+      video.removeEventListener('loadeddata', handleReady);
+      video.removeEventListener('canplay', handleReady);
+      emitInitialSync();
+    };
+
+    video.addEventListener('loadeddata', handleReady);
+    video.addEventListener('canplay', handleReady);
+    return () => {
+      video.removeEventListener('loadeddata', handleReady);
+      video.removeEventListener('canplay', handleReady);
+    };
+  }, [emitSyncState, roomId, sourceType]);
+
+  useEffect(() => {
+    if (!pendingUrlStartupSyncRef.current) return;
+    if (!roomId || sourceType !== 'url' || !sourceMediaUrl || isPlaybackPaused) return;
+
+    const emitInitialSync = () => {
+      emitSyncState(false, Math.max(0, playbackPositionMsRef.current));
+      pendingUrlStartupSyncRef.current = false;
+    };
+
+    window.setTimeout(emitInitialSync, 0);
+  }, [emitSyncState, isPlaybackPaused, roomId, sourceMediaUrl, sourceType]);
 
   useEffect(() => {
     if (joinDialogOpen || urlDialogOpen || claimDialogOpen || qrDialogOpen) {
@@ -2645,7 +2901,7 @@ const App: React.FC = () => {
                 component="video"
                 ref={urlVideoRef}
                 src={sourceMediaUrl ?? undefined}
-                muted={isMobileClient || isMuted}
+                muted={safariUrlAutoplayMuted || isMobileClient || isMuted}
                 autoPlay
                 playsInline
                 onClick={() => {
@@ -2666,10 +2922,23 @@ const App: React.FC = () => {
                     : 0;
                   updatePlaybackDuration(nextMs, true);
                 }}
+                onLoadedData={() => {
+                  hideUrlLoaderIfPlaybackAlive();
+                }}
                 onCanPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  hideUrlLoaderIfPlaybackAlive();
                   if (!isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
                   }
+                }}
+                onPlaying={() => {
+                  hideUrlLoaderIfPlaybackAlive();
+                }}
+                onWaiting={() => {
+                  maybeShowUrlBufferingLoader();
+                }}
+                onStalled={() => {
+                  maybeShowUrlBufferingLoader();
                 }}
                 onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   const video = event.currentTarget;
@@ -2680,6 +2949,7 @@ const App: React.FC = () => {
                     ? Math.max(0, Math.round(video.duration * 1000))
                     : 0;
                   updatePlaybackDuration(nextDurationMs, true);
+                  hideUrlLoaderIfPlaybackAlive();
                 }}
                 sx={{
                   width: '100%',
@@ -2690,6 +2960,63 @@ const App: React.FC = () => {
                   cursor: canTogglePlayback ? 'pointer' : 'default',
                 }}
               />
+            )}
+            {sourceType === 'url' && (
+              <Box
+                ref={urlLoaderOverlayRef}
+                sx={{
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  bgcolor: 'rgba(0, 0, 0, 0.42)',
+                  opacity: 0,
+                  pointerEvents: 'none',
+                  transition: 'opacity 160ms ease',
+                  zIndex: 2,
+                }}
+              >
+                <Paper
+                  elevation={4}
+                  sx={{
+                    px: 2.5,
+                    py: 1.5,
+                    minWidth: 220,
+                    bgcolor: 'rgba(17, 24, 39, 0.92)',
+                    color: '#fff',
+                    textAlign: 'center',
+                  }}
+                >
+                  <Stack spacing={1} alignItems="center">
+                    <CircularProgress size={26} thickness={4.4} sx={{ color: '#fff' }} />
+                    <Typography ref={urlLoaderLabelRef} variant="body2">
+                      Preparing video...
+                    </Typography>
+                  </Stack>
+                </Paper>
+              </Box>
+            )}
+            {sourceType === 'url' && safariUrlAutoplayMuted && !safariUrlSoundUnlockedRef.current && (
+              <Paper
+                elevation={3}
+                sx={{
+                  position: 'absolute',
+                  left: '50%',
+                  bottom: 24,
+                  transform: 'translateX(-50%)',
+                  px: 2,
+                  py: 1,
+                  bgcolor: 'rgba(17, 24, 39, 0.82)',
+                  color: '#fff',
+                  pointerEvents: 'none',
+                  zIndex: 3,
+                }}
+              >
+                <Typography variant="body2">
+                  Safari started muted. Tap video to enable sound.
+                </Typography>
+              </Paper>
             )}
             {sourceType !== 'url' && localPreviewStream && (
               <FullscreenStreamVideo
