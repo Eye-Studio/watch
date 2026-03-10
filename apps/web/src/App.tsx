@@ -217,11 +217,6 @@ const normalizeDurationMs = (durationMs?: number | null) => {
   return Math.round(durationMs);
 };
 
-const isLikelyHlsUrl = (url: string) => {
-  const clean = url.split('?')[0]?.toLowerCase() ?? '';
-  return clean.endsWith('.m3u8') || clean.endsWith('.m3u');
-};
-
 const formatQualityLabel = (height?: number, bitrate?: number, fallback = 'Level') => {
   const parts: string[] = [];
   if (typeof height === 'number' && Number.isFinite(height) && height > 0) {
@@ -1339,13 +1334,25 @@ const App: React.FC = () => {
     const AudioContextCtor = window.AudioContext ?? (window as WebkitAudioWindow).webkitAudioContext;
     if (AudioContextCtor) {
       try {
+        logLocalFileDebug('stream:create:audio-fallback:start', {
+          audioContextSupported: true,
+        });
         const audioContext = new AudioContextCtor();
         const sourceNode = audioContext.createMediaElementSource(video);
         const destinationNode = audioContext.createMediaStreamDestination();
         sourceNode.connect(destinationNode);
         destinationNode.stream.getAudioTracks().forEach((track) => composedStream.addTrack(track));
         if (audioContext.state === 'suspended') {
-          await audioContext.resume().catch(() => undefined);
+          logLocalFileDebug('stream:create:audio-fallback:resume:start', {
+            audioState: audioContext.state,
+          });
+          await Promise.race([
+            audioContext.resume().catch(() => undefined),
+            new Promise((resolve) => window.setTimeout(resolve, 300)),
+          ]);
+          logLocalFileDebug('stream:create:audio-fallback:resume:end', {
+            audioState: audioContext.state,
+          });
         }
         localFileAudioContextRef.current = audioContext;
         localFileAudioSourceNodeRef.current = sourceNode;
@@ -2076,24 +2083,39 @@ const App: React.FC = () => {
     }
 
     let cancelled = false;
-    const setup = async () => {
+    let nativeReady = false;
+    let hlsFallbackTriggered = false;
+    let nativeFallbackTimer: number | null = null;
+
+    const applyNativeAudioTracks = () => {
+      const maybeTracks = (video as AudioTrackHostVideoElement).audioTracks;
+      if (!maybeTracks || maybeTracks.length <= 1) return;
+      usingNativeAudioTracksRef.current = true;
+      const nextAudioOptions: AudioTrackOption[] = [];
+      let selectedIndex = 0;
+      for (let index = 0; index < maybeTracks.length; index += 1) {
+        const track = maybeTracks[index];
+        if (!track) continue;
+        nextAudioOptions.push({
+          index,
+          label: track.label || track.language || `Track ${index + 1}`,
+        });
+        if (track.enabled) selectedIndex = index;
+      }
+      setAudioTrackOptions(nextAudioOptions);
+      setSelectedAudioTrackIndex(selectedIndex);
+    };
+
+    const loadWithHlsFallback = async (reason: string) => {
+      if (cancelled || hlsFallbackTriggered) return;
+      hlsFallbackTriggered = true;
       cleanupHlsPlayer();
       clearPlaybackVariantOptions();
-
-      const isHlsSource = isLikelyHlsUrl(sourceMediaUrl);
-      if (!isHlsSource) {
-        if (video.src !== sourceMediaUrl) {
-          video.src = sourceMediaUrl;
-        }
-        return;
-      }
+      usingNativeAudioTracksRef.current = false;
 
       const HlsModule = await import('hls.js').catch(() => null);
       const HlsCtor = HlsModule?.default;
       if (cancelled || !HlsCtor) {
-        if (video.src !== sourceMediaUrl) {
-          video.src = sourceMediaUrl;
-        }
         return;
       }
 
@@ -2143,39 +2165,59 @@ const App: React.FC = () => {
         return;
       }
 
-      if (video.canPlayType('application/vnd.apple.mpegurl') || video.canPlayType('application/x-mpegURL')) {
-        if (video.src !== sourceMediaUrl) {
-          video.src = sourceMediaUrl;
-        }
-        const maybeTracks = (video as AudioTrackHostVideoElement).audioTracks;
-        if (maybeTracks && maybeTracks.length > 1) {
-          usingNativeAudioTracksRef.current = true;
-          const nextAudioOptions: AudioTrackOption[] = [];
-          let selectedIndex = 0;
-          for (let index = 0; index < maybeTracks.length; index += 1) {
-            const track = maybeTracks[index];
-            if (!track) continue;
-            nextAudioOptions.push({
-              index,
-              label: track.label || track.language || `Track ${index + 1}`,
-            });
-            if (track.enabled) selectedIndex = index;
-          }
-          setAudioTrackOptions(nextAudioOptions);
-          setSelectedAudioTrackIndex(selectedIndex);
-        }
-        return;
-      }
+      const supportsNativeHls =
+        video.canPlayType('application/vnd.apple.mpegurl') ||
+        video.canPlayType('application/x-mpegURL');
 
-      if (video.src !== sourceMediaUrl) {
-        video.src = sourceMediaUrl;
+      if (!supportsNativeHls) {
+        setErrorText(`Unable to play this URL (${reason})`);
       }
     };
 
-    void setup();
+    const markNativeReady = () => {
+      nativeReady = true;
+      if (nativeFallbackTimer !== null) {
+        window.clearTimeout(nativeFallbackTimer);
+        nativeFallbackTimer = null;
+      }
+      applyNativeAudioTracks();
+    };
+
+    const handleNativeLoadedMetadata = () => {
+      markNativeReady();
+    };
+
+    const handleNativeCanPlay = () => {
+      markNativeReady();
+    };
+
+    const handleNativeError = () => {
+      void loadWithHlsFallback('native-error');
+    };
+
+    cleanupHlsPlayer();
+    clearPlaybackVariantOptions();
+    usingNativeAudioTracksRef.current = false;
+    video.removeAttribute('src');
+    video.load();
+    video.src = sourceMediaUrl;
+    video.addEventListener('loadedmetadata', handleNativeLoadedMetadata);
+    video.addEventListener('canplay', handleNativeCanPlay);
+    video.addEventListener('error', handleNativeError);
+    nativeFallbackTimer = window.setTimeout(() => {
+      if (!nativeReady) {
+        void loadWithHlsFallback('native-timeout');
+      }
+    }, 1500);
 
     return () => {
       cancelled = true;
+      if (nativeFallbackTimer !== null) {
+        window.clearTimeout(nativeFallbackTimer);
+      }
+      video.removeEventListener('loadedmetadata', handleNativeLoadedMetadata);
+      video.removeEventListener('canplay', handleNativeCanPlay);
+      video.removeEventListener('error', handleNativeError);
       cleanupHlsPlayer();
       clearPlaybackVariantOptions();
     };
