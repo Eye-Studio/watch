@@ -692,9 +692,9 @@ const App: React.FC = () => {
     const video = getActivePlaybackElement();
     if (video) {
       video.volume = normalizedVolume;
-      video.muted = isMobileClient ? true : normalizedVolume <= 0.001;
+      video.muted = normalizedVolume <= 0.001;
     }
-  }, [getActivePlaybackElement, isMobileClient]);
+  }, [getActivePlaybackElement]);
 
   const adjustPlaybackVolume = useCallback((delta: number) => {
     applyPlaybackVolume(playbackVolume + delta);
@@ -766,8 +766,8 @@ const App: React.FC = () => {
     const video = getActivePlaybackElement();
     if (!video) return;
     video.volume = Math.max(0, Math.min(1, playbackVolume));
-    video.muted = safariUrlAutoplayMutedRef.current || isMobileClient || playbackVolume <= 0.001;
-  }, [getActivePlaybackElement, isMobileClient, playbackVolume]);
+    video.muted = safariUrlAutoplayMutedRef.current || playbackVolume <= 0.001;
+  }, [getActivePlaybackElement, playbackVolume]);
 
   useEffect(() => {
     if (!showPlayer || !isMobileClient) {
@@ -2043,7 +2043,7 @@ const App: React.FC = () => {
       setSafariUrlAutoplayMuted(false);
       urlVideoRef.current.defaultMuted = false;
       urlVideoRef.current.removeAttribute('muted');
-      urlVideoRef.current.muted = isMobileClient ? true : isMuted;
+      urlVideoRef.current.muted = isMuted;
       urlVideoRef.current.volume = Math.max(0, Math.min(1, playbackVolume));
       return;
     }
@@ -3126,7 +3126,7 @@ const App: React.FC = () => {
               <Box
                 component="video"
                 ref={urlVideoRef}
-                muted={safariUrlAutoplayMuted || isMobileClient || isMuted}
+                muted={safariUrlAutoplayMuted || isMuted}
                 playsInline
                 autoPlay={urlAutoplayOnMount}
                 preload="auto"
@@ -3273,7 +3273,7 @@ const App: React.FC = () => {
             {sourceType !== 'url' && localPreviewStream && (
               <FullscreenStreamVideo
                 stream={localPreviewStream}
-                muted={isMobileClient || isMuted}
+                muted={isMuted}
                 volume={playbackVolume}
                 brightness={playerBrightness}
                 videoRef={streamVideoRef}
@@ -3283,7 +3283,7 @@ const App: React.FC = () => {
             {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
               <FullscreenStreamVideo
                 stream={activeRemoteStream}
-                muted={isMobileClient || isMuted}
+                muted={isMuted}
                 volume={playbackVolume}
                 brightness={playerBrightness}
                 videoRef={streamVideoRef}
