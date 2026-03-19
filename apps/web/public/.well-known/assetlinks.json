@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "ru.net.watch.tv",
+      "sha256_cert_fingerprints": [
+        "0B:2F:92:C6:04:B8:A1:24:19:0D:90:99:EE:48:B4:BE:8A:B0:AC:6E:63:8E:1E:FF:20:2B:88:66:CD:EA:20:A7"
+      ]
+    }
+  }
+]
