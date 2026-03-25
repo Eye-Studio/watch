@@ -4,6 +4,8 @@ services:
       context: ./apps/server
       dockerfile: Dockerfile
     container_name: cinema_server
+    ports:
+      - "${LOCAL_SERVER_PORT:-3000}:3000"
     environment:
       PORT: 3000
       CORS_ORIGIN: ${CORS_ORIGIN:-*}

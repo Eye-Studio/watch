@@ -1,0 +1,386 @@
+import { useEffect } from 'react';
+import { io, Socket } from 'socket.io-client';
+import type {
+  JoinedRoomPayload,
+  MediaControlRequestedPayload,
+  MediaStateChangedPayload,
+  RoomCreatedPayload,
+  RoomUserJoinedPayload,
+  RoomUserLeftPayload,
+  SignalPayload,
+  SourceType,
+  WaiterRegisteredPayload,
+} from '../types/watch';
+
+interface UseSocketLifecycleOptions {
+  enabled: boolean;
+  socketRef: React.RefObject<Socket | null> | { current: Socket | null };
+  peersRef: React.RefObject<Map<string, RTCPeerConnection>> | { current: Map<string, RTCPeerConnection> };
+  localStreamRef: React.RefObject<MediaStream | null> | { current: MediaStream | null };
+  sourceTypeRef: React.RefObject<SourceType | null> | { current: SourceType | null };
+  sourceMediaUrlRef: React.RefObject<string | null> | { current: string | null };
+  sourcePublisherSocketIdRef: React.RefObject<string | null> | { current: string | null };
+  roomIdRef: React.RefObject<string | null> | { current: string | null };
+  isPlaybackPausedRef: React.RefObject<boolean> | { current: boolean };
+  pendingUrlAutoplayRef: React.RefObject<boolean> | { current: boolean };
+  localVideoRef: React.RefObject<HTMLVideoElement | null>;
+  deviceId: string;
+  deviceType: string;
+  initialUserName: string;
+  userName: string;
+  createOfferToPeer: (socketId: string) => Promise<void>;
+  createPeerConnection: (socketId: string) => RTCPeerConnection;
+  emitSignal: (to: string, data: SignalPayload['data']) => void;
+  cleanupPeer: (socketId: string) => void;
+  stopLocalStream: () => void;
+  stopScanner: () => void;
+  resetRoomState: () => void;
+  replaceBrowserUrl: (nextPath: string) => void;
+  replaceBrowserUrlFromInviteLink: (inviteLink: string) => void;
+  getInviteTokenFromUrl: () => string;
+  joinByInviteToken: (token: string) => void;
+  registerWaiterIfNeeded: () => void;
+  enterWaiterMode: () => void;
+  applyPlaybackSnapshot: (playback?: {
+    positionMs?: number;
+    paused?: boolean;
+    anchorStartedAtMs?: number | null;
+    anchorPositionMs?: number | null;
+  }) => void;
+  applyPlaybackToUrlVideo: (positionMs: number, paused: boolean) => void;
+  updatePlaybackDuration: (durationMs?: number | null, preserveOnZero?: boolean) => void;
+  setStatus: (value: string) => void;
+  setErrorText: (value: string | null) => void;
+  setWaiterLink: (value: string | null) => void;
+  setRoomId: (value: string | null) => void;
+  setRoomInviteLink: (value: string | null) => void;
+  setRoomPersistent: (value: boolean) => void;
+  setSourceType: (value: SourceType | null) => void;
+  setSourceMediaUrl: (value: string | null) => void;
+  setSourcePublisherSocketId: (value: string | null) => void;
+  setPlaybackDurationMs: (value: number) => void;
+  setUrlAutoplayOnMount: (value: boolean) => void;
+  webrtcLog: (...args: unknown[]) => void;
+}
+
+export const useSocketLifecycle = ({
+  enabled,
+  socketRef,
+  peersRef,
+  localStreamRef,
+  sourceTypeRef,
+  sourceMediaUrlRef,
+  sourcePublisherSocketIdRef,
+  roomIdRef,
+  isPlaybackPausedRef,
+  pendingUrlAutoplayRef,
+  localVideoRef,
+  deviceId,
+  deviceType,
+  initialUserName,
+  userName,
+  createOfferToPeer,
+  createPeerConnection,
+  emitSignal,
+  cleanupPeer,
+  stopLocalStream,
+  stopScanner,
+  resetRoomState,
+  replaceBrowserUrl,
+  replaceBrowserUrlFromInviteLink,
+  getInviteTokenFromUrl,
+  joinByInviteToken,
+  registerWaiterIfNeeded,
+  enterWaiterMode,
+  applyPlaybackSnapshot,
+  applyPlaybackToUrlVideo,
+  updatePlaybackDuration,
+  setStatus,
+  setErrorText,
+  setWaiterLink,
+  setRoomId,
+  setRoomInviteLink,
+  setRoomPersistent,
+  setSourceType,
+  setSourceMediaUrl,
+  setSourcePublisherSocketId,
+  setPlaybackDurationMs,
+  setUrlAutoplayOnMount,
+  webrtcLog,
+}: UseSocketLifecycleOptions) => {
+  useEffect(() => {
+    if (!enabled) {
+      return () => undefined;
+    }
+    const socket = io(import.meta.env.VITE_SOCKET_URL ?? window.location.origin, {
+      transports: ['websocket'],
+    });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setStatus('Connected');
+      setErrorText(null);
+
+      socket.emit('device:register', {
+        deviceId,
+        deviceType,
+        userName: userName.trim() || initialUserName,
+      });
+    });
+
+    socket.on('disconnect', () => {
+      setStatus('Disconnected');
+      replaceBrowserUrl('/join');
+    });
+
+    socket.on('device:registered', () => {
+      const inviteToken = getInviteTokenFromUrl();
+      if (inviteToken) {
+        joinByInviteToken(inviteToken);
+      } else {
+        registerWaiterIfNeeded();
+      }
+    });
+
+    socket.on('waiter:registered', (payload?: WaiterRegisteredPayload) => {
+      if (!payload?.claimLink) return;
+      setWaiterLink(payload.claimLink);
+      setStatus('Waiter link is ready');
+    });
+
+    socket.on('room:created', (payload?: RoomCreatedPayload) => {
+      if (!payload?.roomId || !payload.inviteLink) return;
+      setRoomId(payload.roomId);
+      setRoomInviteLink(payload.inviteLink);
+      setRoomPersistent(false);
+      setWaiterLink(null);
+      setStatus('Room created');
+      replaceBrowserUrlFromInviteLink(payload.inviteLink);
+    });
+
+    socket.on('room:joined', async (payload?: JoinedRoomPayload) => {
+      if (!payload?.room?.roomId || !payload.room.source || !Array.isArray(payload.room.members)) return;
+      if (payload.room.source.sourceType === 'url') {
+        stopLocalStream();
+      }
+      const preserveLocalUrlStartupAutoplay =
+        pendingUrlAutoplayRef.current &&
+        sourceTypeRef.current === 'url' &&
+        sourceMediaUrlRef.current != null &&
+        sourceMediaUrlRef.current === payload.room.source.mediaUrl &&
+        isPlaybackPausedRef.current === false;
+      pendingUrlAutoplayRef.current =
+        preserveLocalUrlStartupAutoplay || Boolean(
+          payload.room.source.sourceType === 'url' &&
+          payload.room.source.mediaUrl &&
+          payload.room.playback &&
+          payload.room.playback.paused === false,
+        );
+      if (!preserveLocalUrlStartupAutoplay) {
+        setUrlAutoplayOnMount(false);
+      }
+      setRoomId(payload.room.roomId);
+      setRoomInviteLink(payload.inviteLink ?? null);
+      setRoomPersistent(Boolean(payload.room.persistent));
+      setSourceType(payload.room.source.sourceType);
+      setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
+      setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);
+      if (payload.room.source.sourceType === 'webrtc_camera') {
+        setPlaybackDurationMs(0);
+      } else {
+        updatePlaybackDuration(payload.room.source.durationMs, true);
+      }
+      applyPlaybackSnapshot(payload.room.playback);
+      setWaiterLink(null);
+      setStatus('Joined room');
+      if (payload.inviteLink) {
+        replaceBrowserUrlFromInviteLink(payload.inviteLink);
+      }
+      const peers = payload.room.members.filter((member) => member.socketId !== socket.id);
+      webrtcLog('room:joined: peers=', peers.length, 'localStream=', !!localStreamRef.current, 'peers=', peers.map((p) => p.socketId));
+      if (localStreamRef.current) {
+        for (const peer of peers) {
+          await createOfferToPeer(peer.socketId);
+        }
+      } else {
+        webrtcLog('room:joined: no localStream, waiting for room:user_joined or media from publisher');
+      }
+    });
+
+    socket.on('room:left', () => {
+      stopLocalStream();
+      resetRoomState();
+      replaceBrowserUrl('/join');
+      enterWaiterMode();
+      setStatus('Left room');
+    });
+
+    socket.on('room:closed', () => {
+      stopLocalStream();
+      resetRoomState();
+      replaceBrowserUrl('/join');
+      enterWaiterMode();
+      setStatus('Room closed');
+    });
+
+    socket.on('room:user_joined', async (payload?: RoomUserJoinedPayload) => {
+      if (!payload?.deviceId || !payload.socketId) return;
+      if (payload.socketId === socket.id) return;
+      webrtcLog('room:user_joined:', payload.socketId, 'localStream=', !!localStreamRef.current);
+      if (!localStreamRef.current) return;
+      await createOfferToPeer(payload.socketId);
+    });
+
+    socket.on('room:user_left', (payload?: RoomUserLeftPayload) => {
+      if (!payload?.socketId) return;
+      cleanupPeer(payload.socketId);
+    });
+
+    socket.on(
+      'media:control_requested',
+      async (payload?: MediaControlRequestedPayload) => {
+        if (!payload?.roomId) return;
+        if (payload.roomId !== roomIdRef.current) return;
+        if (sourceTypeRef.current !== 'webrtc_file') return;
+        const currentSocketId = socket.id;
+        const publisherSocketId = sourcePublisherSocketIdRef.current;
+        if (!publisherSocketId || publisherSocketId !== currentSocketId) {
+          return;
+        }
+        const video = localVideoRef.current;
+        if (!video) return;
+        if (payload.action === 'seek') {
+          const nextSec = Math.max(0, payload.positionMs / 1000);
+          try {
+            video.currentTime = nextSec;
+          } catch {
+            // Ignore seek errors while metadata is not ready.
+          }
+        }
+
+        if (payload.action === 'pause') {
+          video.pause();
+        } else if (payload.action === 'play') {
+          await video.play().catch(() => undefined);
+        }
+
+        const activeRoomId = roomIdRef.current;
+        if (!activeRoomId) return;
+        const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+        socket.emit('sync:state', {
+          roomId: activeRoomId,
+          paused: video.paused,
+          positionMs: nextPositionMs,
+        });
+      },
+    );
+
+    socket.on('signal', async (payload?: SignalPayload) => {
+      if (!payload?.from || !payload.data) return;
+      const { from, data } = payload;
+      webrtcLog('signal received:', data.type, 'from', from);
+
+      const pc = createPeerConnection(from);
+
+      if (data.type === 'offer' && data.sdp) {
+        webrtcLog('signal: setting remote desc (offer) from', from);
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        webrtcLog('signal: answer sent to', from);
+        emitSignal(from, { type: 'answer', sdp: answer });
+        return;
+      }
+
+      if (data.type === 'answer' && data.sdp) {
+        webrtcLog('signal: setting remote desc (answer) from', from);
+        await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        return;
+      }
+
+      if (data.type === 'candidate' && data.candidate) {
+        webrtcLog('signal: adding ICE candidate from', from);
+        await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+      }
+    });
+
+    socket.on('media:state_changed', (payload?: MediaStateChangedPayload) => {
+      if (!payload?.source || !payload.playback) return;
+      if (payload.source.sourceType === 'url') {
+        stopLocalStream();
+      }
+      const preserveLocalUrlStartupAutoplay =
+        pendingUrlAutoplayRef.current &&
+        sourceTypeRef.current === 'url' &&
+        sourceMediaUrlRef.current != null &&
+        sourceMediaUrlRef.current === payload.source.mediaUrl &&
+        isPlaybackPausedRef.current === false;
+      pendingUrlAutoplayRef.current =
+        preserveLocalUrlStartupAutoplay || Boolean(
+          payload.source.sourceType === 'url' &&
+          payload.source.mediaUrl &&
+          payload.playback.paused === false,
+        );
+      if (!preserveLocalUrlStartupAutoplay) {
+        setUrlAutoplayOnMount(false);
+      }
+      setSourceType(payload.source.sourceType);
+      setSourceMediaUrl(payload.source.mediaUrl ?? null);
+      setSourcePublisherSocketId(payload.source.publisherSocketId ?? null);
+      if (payload.source.sourceType === 'webrtc_camera') {
+        setPlaybackDurationMs(0);
+      } else {
+        updatePlaybackDuration(payload.source.durationMs, true);
+      }
+      applyPlaybackSnapshot(payload.playback);
+
+      if (payload.source.sourceType === 'url' && payload.source.mediaUrl) {
+        applyPlaybackToUrlVideo(payload.playback.positionMs, payload.playback.paused);
+      }
+
+      if (payload.source.sourceType === 'webrtc_file' && localVideoRef.current) {
+        const currentSocketId = socket.id;
+        if (!payload.source.publisherSocketId || payload.source.publisherSocketId !== currentSocketId) {
+          return;
+        }
+        try {
+          localVideoRef.current.currentTime = Math.max(0, payload.playback.positionMs / 1000);
+        } catch {
+          // Ignore seek errors.
+        }
+        if (payload.playback.paused) {
+          localVideoRef.current.pause();
+        } else {
+          void localVideoRef.current.play().catch(() => undefined);
+        }
+      }
+    });
+
+    socket.on('error', (payload: { code?: string; message?: string }) => {
+      const message = payload?.message ?? 'Unknown error';
+      const code = payload?.code ?? 'ERROR';
+      if (code === 'ROOM_NOT_FOUND' || code === 'INVITE_EXPIRED') {
+        stopLocalStream();
+        resetRoomState();
+        replaceBrowserUrl('/join');
+        enterWaiterMode();
+        setStatus('Room not found');
+      }
+      setErrorText(`${code}: ${message}`);
+    });
+
+    const peers = peersRef.current;
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+      peers.forEach((pc) => pc.close());
+      peers.clear();
+      stopLocalStream();
+      stopScanner();
+    };
+  // Keep socket lifecycle stable for the entire component lifetime.
+  // Recreating this effect on state updates can stop active local streams.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+};

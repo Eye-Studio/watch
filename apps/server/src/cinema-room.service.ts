@@ -4,7 +4,7 @@ import { RedisService } from './redis.service';
 
 export type DeviceType = 'phone' | 'tv';
 export type DeviceState = 'idle' | 'waiter' | 'in_room' | 'offline';
-export type SourceType = 'url' | 'webrtc_file' | 'webrtc_camera';
+export type SourceType = 'none' | 'url' | 'webrtc_file' | 'webrtc_camera';
 
 export interface RoomPlaybackState {
   positionMs: number;
@@ -32,6 +32,8 @@ export interface RoomMember {
 export interface CinemaRoom {
   roomId: string;
   inviteToken?: string;
+  persistent?: boolean;
+  deleteCode?: string | null;
   createdAt: number;
   updatedAt: number;
   source: RoomSourceState;
@@ -99,6 +101,8 @@ export class CinemaRoomService {
     mediaUrl?: string;
     durationMs?: number;
     publisherSocketId?: string;
+    persistent?: boolean;
+    deleteCode?: string | null;
   }) {
     const now = Date.now();
     const roomId = this.roomToken();
@@ -109,6 +113,8 @@ export class CinemaRoomService {
     const room: CinemaRoom = {
       roomId,
       inviteToken,
+      persistent: Boolean(params.persistent),
+      deleteCode: params.deleteCode?.trim() || null,
       createdAt: now,
       updatedAt: now,
       source: {
@@ -137,6 +143,33 @@ export class CinemaRoomService {
   async getRoom(roomId: string) {
     const raw = await this.redisService.getClient().get(this.roomKey(roomId));
     return this.parseJson<CinemaRoom>(raw);
+  }
+
+  async listRooms() {
+    const client = this.redisService.getClient();
+    const rooms: CinemaRoom[] = [];
+    let cursor = '0';
+
+    do {
+      const result = await client.scan(cursor, {
+        MATCH: this.roomKey('*'),
+        COUNT: 200,
+      });
+      cursor = result.cursor;
+
+      if (result.keys.length) {
+        const rawRooms = await client.mGet(result.keys);
+        for (const raw of rawRooms) {
+          const room = this.parseJson<CinemaRoom>(raw);
+          if (room) {
+            rooms.push(room);
+          }
+        }
+      }
+    } while (cursor !== '0');
+
+    rooms.sort((left, right) => right.updatedAt - left.updatedAt);
+    return rooms;
   }
 
   async saveRoom(room: CinemaRoom) {
@@ -224,7 +257,12 @@ export class CinemaRoomService {
   async closeRoom(roomId: string) {
     const room = await this.getRoom(roomId);
     if (!room) return null;
-    await this.redisService.getClient().del(this.roomKey(roomId));
+    const client = this.redisService.getClient();
+    const keysToDelete = [this.roomKey(roomId)];
+    if (room.inviteToken) {
+      keysToDelete.push(this.inviteKey(room.inviteToken));
+    }
+    await client.del(keysToDelete);
     return room;
   }
 

@@ -1,0 +1,112 @@
+export type DeviceType = 'phone' | 'tv';
+export type SourceType = 'none' | 'url' | 'webrtc_file' | 'webrtc_camera';
+
+export interface RoomMember {
+  deviceId: string;
+  socketId: string;
+  deviceType: DeviceType;
+  userName?: string;
+}
+
+export interface JoinedRoomPayload {
+  room: {
+    roomId: string;
+    persistent?: boolean;
+    source: {
+      sourceType: SourceType;
+      mediaUrl?: string;
+      durationMs?: number;
+      publisherSocketId?: string;
+    };
+    playback?: {
+      positionMs: number;
+      paused: boolean;
+      anchorStartedAtMs?: number | null;
+      anchorPositionMs?: number | null;
+    };
+    members: RoomMember[];
+  };
+  inviteLink?: string;
+}
+
+export interface RoomCreatedPayload {
+  roomId: string;
+  inviteToken: string;
+  inviteLink: string;
+}
+
+export interface WaiterRegisteredPayload {
+  waiterToken: string;
+  claimLink: string;
+}
+
+export interface RoomUserJoinedPayload {
+  roomId: string;
+  deviceId: string;
+  socketId: string;
+  deviceType: DeviceType;
+  userName?: string;
+}
+
+export interface RoomUserLeftPayload {
+  roomId: string;
+  deviceId: string;
+  socketId: string;
+}
+
+export interface SignalData {
+  type: 'offer' | 'answer' | 'candidate';
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+export interface SignalPayload {
+  from: string;
+  data: SignalData;
+}
+
+export interface MediaStateChangedPayload {
+  roomId: string;
+  action?: 'play' | 'pause' | 'seek' | 'sync';
+  source: {
+    sourceType: SourceType;
+    mediaUrl?: string;
+    durationMs?: number;
+    publisherSocketId?: string;
+  };
+  playback: {
+    positionMs: number;
+    paused: boolean;
+    anchorStartedAtMs?: number | null;
+    anchorPositionMs?: number | null;
+  };
+}
+
+export interface MediaControlRequestedPayload {
+  roomId: string;
+  action: 'play' | 'pause' | 'seek';
+  positionMs: number;
+}
+
+export interface AdminRoomRecord {
+  roomId: string;
+  inviteLink: string | null;
+  persistent: boolean;
+  sourceType: SourceType;
+  mediaUrl: string | null;
+  onlineMembers: number;
+  storedMembers: number;
+  playbackPaused: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface QualityOption {
+  level: number;
+  label: string;
+}
+
+export interface AudioTrackOption {
+  index: number;
+  label: string;
+}

@@ -1,0 +1,484 @@
+import {
+  AppBar,
+  Box,
+  IconButton,
+  Stack,
+  SpeedDial,
+  SpeedDialAction,
+  SpeedDialIcon,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import PauseIcon from '@mui/icons-material/Pause';
+import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
+import HighQualityIcon from '@mui/icons-material/HighQuality';
+import AudiotrackIcon from '@mui/icons-material/Audiotrack';
+import VolumeOffIcon from '@mui/icons-material/VolumeOff';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import QrCode2Icon from '@mui/icons-material/QrCode2';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
+import { FitScreen } from '@mui/icons-material';
+
+interface SpeedDialActionItem {
+  key: string;
+  icon: React.ReactNode;
+  title: string;
+}
+
+interface PlayerBottomChromeProps {
+  visible: boolean;
+  controlsFabOpen: boolean;
+  desktopHoverEnabled?: boolean;
+  qrTitle: string;
+  qrImageSrc: string | null;
+  qrHint: string;
+  canTransport: boolean;
+  isPlaybackPaused: boolean;
+  sliderMaxSeconds: number;
+  playbackPositionMs: number;
+  playbackLabel: string;
+  isMuted: boolean;
+  playbackVolume: number;
+  hasQualitySelector: boolean;
+  hasAudioSelector: boolean;
+  isPlayerFullscreen: boolean;
+  playbackLabelRef: React.RefObject<HTMLParagraphElement | null>;
+  playbackSliderRef: React.RefObject<HTMLInputElement | null>;
+  onQrClick: () => void;
+  onControlsFabOpenChange: (open: boolean) => void;
+  speedDialActions: SpeedDialActionItem[];
+  onSpeedDialAction: (key: string) => void;
+  onTransportToggle: () => void;
+  onSeekPointerDown: () => void;
+  onSeekPointerUp: (event: React.PointerEvent<HTMLInputElement>) => void;
+  onSeekChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onSeekBlur: (event: React.FocusEvent<HTMLInputElement>) => void;
+  onMuteToggle: () => void;
+  onVolumeChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onQualityMenuOpen: (event: React.MouseEvent<HTMLElement>) => void;
+  onAudioMenuOpen: (event: React.MouseEvent<HTMLElement>) => void;
+  onFullscreenToggle: () => void;
+}
+
+export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
+  visible,
+  controlsFabOpen,
+  desktopHoverEnabled,
+  qrTitle,
+  qrImageSrc,
+  qrHint,
+  canTransport,
+  isPlaybackPaused,
+  sliderMaxSeconds,
+  playbackPositionMs,
+  playbackLabel,
+  isMuted,
+  playbackVolume,
+  hasQualitySelector,
+  hasAudioSelector,
+  isPlayerFullscreen,
+  playbackLabelRef,
+  playbackSliderRef,
+  onQrClick,
+  onControlsFabOpenChange,
+  speedDialActions,
+  onSpeedDialAction,
+  onTransportToggle,
+  onSeekPointerDown,
+  onSeekPointerUp,
+  onSeekChange,
+  onSeekBlur,
+  onMuteToggle,
+  onVolumeChange,
+  onQualityMenuOpen,
+  onAudioMenuOpen,
+  onFullscreenToggle,
+}) => (
+  <Box
+    sx={{
+      position: 'fixed',
+      left: { xs: 12, sm: 20, md: 28 },
+      right: { xs: 12, sm: 20, md: 28 },
+      bottom: 16,
+      zIndex: 1305,
+      transform: visible ? 'translateY(4px)' : 'translateY(130%)',
+      transition: 'transform 220ms ease',
+      ...(desktopHoverEnabled
+        ? {
+            '.desktop-hover-shell:hover &': {
+              transform: 'translateY(4px)',
+            },
+          }
+        : null),
+    }}
+    onPointerDown={(event) => event.stopPropagation()}
+  >
+    <AppBar
+      position="static"
+      elevation={0}
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      sx={{
+        px: 1.5,
+        py: 1.2,
+        borderRadius: 999,
+        bgcolor: 'rgba(18, 22, 30, 0.52)',
+        backdropFilter: 'blur(16px)',
+        WebkitBackdropFilter: 'blur(16px)',
+        border: '1px solid rgba(255, 255, 255, 0.08)',
+        backgroundImage: 'none',
+        overflow: 'visible',
+      }}
+    >
+      <Stack direction="row" gap={2} alignItems="center">
+        {(() => {
+          const iconButtonSx = {
+            width: 40,
+            height: 40,
+            color: 'rgba(255,255,255,0.5)',
+            bgcolor: 'transparent',
+            border: 0,
+            transition: 'opacity 180ms ease, color 180ms ease',
+            '& .MuiSvgIcon-root': {
+              transition: 'filter 180ms ease',
+            },
+            '&:hover': {
+              bgcolor: 'transparent',
+              color: '#fff',
+              '& .MuiSvgIcon-root': {
+                filter: 'drop-shadow(0 0 6px rgba(255, 255, 255, 0.5))',
+              },
+            },
+          } as const;
+
+          return (
+            <>
+          {qrImageSrc ? (
+            <Tooltip
+              arrow
+              placement="top"
+              componentsProps={{
+                tooltip: {
+                  sx: {
+                    bgcolor: '#ffffff',
+                    color: '#111827',
+                    boxShadow: '0 20px 48px rgba(0,0,0,0.28)',
+                    borderRadius: 1,
+                  },
+                },
+                arrow: {
+                  sx: {
+                    color: '#ffffff',
+                  },
+                },
+              }}
+              title={(
+                <Stack
+                  spacing={1}
+                  sx={{
+                    p: 0.25,
+                    maxWidth: 280,
+                    color: '#111827',
+                  }}
+                >
+                  <Typography variant="caption" textAlign="center" color="inherit">
+                    {qrTitle}
+                  </Typography>
+                  <Box
+                    component="img"
+                    src={qrImageSrc}
+                    alt="QR preview"
+                    sx={{
+                      width: 220,
+                      height: 220,
+                      borderRadius: 0.5,
+                      bgcolor: '#fff',
+                    }}
+                  />
+                  <Typography variant="caption" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.78)' }}>
+                    {qrHint}
+                  </Typography>
+                </Stack>
+              )}
+            >
+              <IconButton size="small" onClick={onQrClick} sx={iconButtonSx}>
+                <QrCode2Icon />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+          <IconButton
+            size="small"
+            disabled={!canTransport}
+            onClick={onTransportToggle}
+            sx={iconButtonSx}
+          >
+            {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
+          </IconButton>
+          <Box flex={1} gap={1.5} display="flex" alignItems="center" sx={{ flexGrow: 1 }}>
+            <Box
+              component="input"
+              type="range"
+              ref={playbackSliderRef}
+              min={0}
+              max={sliderMaxSeconds}
+              defaultValue={Math.max(0, Math.min(sliderMaxSeconds, Math.round(playbackPositionMs / 1000)))}
+              disabled={!canTransport}
+              onPointerDown={onSeekPointerDown}
+              onPointerUp={onSeekPointerUp}
+              onChange={onSeekChange}
+              onBlur={onSeekBlur}
+              sx={{
+                width: '100%',
+                height: 32,
+                appearance: 'none',
+                WebkitAppearance: 'none',
+                background: 'transparent',
+                cursor: canTransport ? 'pointer' : 'not-allowed',
+                opacity: 0.5,
+                transition: 'opacity 180ms ease',
+                '&:hover': {
+                  opacity: 1,
+                },
+                '&::-webkit-slider-runnable-track': {
+                  height: '1px',
+                  borderRadius: 999,
+                  background: `linear-gradient(to right,
+                    rgba(255,255,255,1) 0%,
+                    rgba(255,255,255,1) var(--seek-fill, 0%),
+                    rgba(255,255,255,0.2) var(--seek-fill, 0%),
+                    rgba(255,255,255,0.2) 100%)`,
+                },
+                '&::-moz-range-track': {
+                  height: '1px',
+                  borderRadius: 999,
+                  background: 'rgba(255,255,255,0.2)',
+                },
+                '&::-moz-range-progress': {
+                  height: '1px',
+                  borderRadius: 999,
+                  background: 'rgba(255,255,255,1)',
+                },
+                '&::-webkit-slider-thumb': {
+                  WebkitAppearance: 'none',
+                  appearance: 'none',
+                  width: 14,
+                  height: 14,
+                  borderRadius: '50%',
+                  background: '#fff',
+                  border: 0,
+                  boxShadow: '0 0 0 6px transparent',
+                  marginTop: '-6.5px',
+                },
+                '&::-moz-range-thumb': {
+                  width: 14,
+                  height: 14,
+                  borderRadius: '50%',
+                  background: '#fff',
+                  border: 0,
+                },
+              }}
+              style={{
+                ['--seek-fill' as string]: `${sliderMaxSeconds > 0
+                  ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100))
+                  : 0}%`,
+              }}
+            />
+          </Box>
+          <Typography
+            ref={playbackLabelRef}
+            variant="body2"
+            sx={{
+              minWidth: 128,
+              textAlign: 'center',
+              color: 'rgba(255,255,255,0.5)',
+              transition: 'opacity 180ms ease, color 180ms ease',
+              '.desktop-hover-shell:hover &': {
+                color: '#fff',
+              },
+            }}
+          >
+            {playbackLabel}
+          </Typography>
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              '&:hover .volume-slider-wrap': {
+                display: 'flex',
+                width: 116,
+                opacity: 1,
+                ml: 0.5,
+              },
+            }}
+          >
+            <Box
+              className="volume-slider-wrap"
+              sx={{
+                width: 0,
+                opacity: 0.5,
+                overflow: 'hidden',
+                transition: 'width 220ms ease, opacity 220ms ease, margin-left 220ms ease',
+              }}
+            >
+              <Box
+                component="input"
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(playbackVolume * 100)}
+                onChange={onVolumeChange}
+                sx={{
+                  width: 112,
+                  height: 28,
+                  appearance: 'none',
+                  WebkitAppearance: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  '&::-webkit-slider-runnable-track': {
+                    height: '1px',
+                    borderRadius: 999,
+                    background: `linear-gradient(to right,
+                      rgba(255,255,255,1) 0%,
+                      rgba(255,255,255,1) ${Math.round(playbackVolume * 100)}%,
+                      rgba(255,255,255,0.2) ${Math.round(playbackVolume * 100)}%,
+                      rgba(255,255,255,0.2) 100%)`,
+                  },
+                  '&::-moz-range-track': {
+                    height: '1px',
+                    borderRadius: 999,
+                    background: 'rgba(255,255,255,0.2)',
+                  },
+                  '&::-moz-range-progress': {
+                    height: '1px',
+                    borderRadius: 999,
+                    background: 'rgba(255,255,255,1)',
+                  },
+                  '&::-webkit-slider-thumb': {
+                    WebkitAppearance: 'none',
+                    appearance: 'none',
+                    width: 12,
+                    height: 12,
+                    borderRadius: '50%',
+                    background: '#fff',
+                    border: 0,
+                    marginTop: '-5.5px',
+                  },
+                  '&::-moz-range-thumb': {
+                    width: 12,
+                    height: 12,
+                    borderRadius: '50%',
+                    background: '#fff',
+                    border: 0,
+                  },
+                }}
+              />
+            </Box>
+            <IconButton
+              size="small"
+              onClick={onMuteToggle}
+              sx={iconButtonSx}
+            >
+              {isMuted ? <VolumeOffIcon /> : <VolumeUpIcon />}
+            </IconButton>
+          </Box>
+          {hasQualitySelector && (
+            <IconButton
+              size="small"
+              onClick={onQualityMenuOpen}
+              sx={iconButtonSx}
+            >
+              <HighQualityIcon />
+            </IconButton>
+          )}
+          {hasAudioSelector && (
+            <IconButton
+              size="small"
+              onClick={onAudioMenuOpen}
+              sx={iconButtonSx}
+            >
+              <AudiotrackIcon />
+            </IconButton>
+          )}
+          <IconButton
+            size="small"
+            onClick={onFullscreenToggle}
+            sx={iconButtonSx}
+          >
+            {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
+          </IconButton>
+          {speedDialActions.length > 0 ? (
+            <Box
+              sx={{
+                position: 'relative',
+                width: 40,
+                height: 40,
+                '.MuiFab-root': {
+                  width: 40,
+                  height: 40,
+                  minHeight: 40,
+                  bgcolor: 'transparent',
+                  color: 'rgba(255,255,255,0.5)',
+                  boxShadow: 'none',
+                  border: 0,
+                  transition: 'opacity 180ms ease, color 180ms ease',
+                  '& .MuiSvgIcon-root': {
+                    transition: 'filter 180ms ease',
+                  },
+                  '&:hover': {
+                    bgcolor: 'transparent',
+                    color: '#fff',
+                    '& .MuiSvgIcon-root': {
+                      filter: 'drop-shadow(0 0 6px rgba(255, 255, 255, 0.5))',
+                    },
+                  },
+                },
+              }}
+            >
+              <SpeedDial
+                ariaLabel="Controls"
+                direction="up"
+                open={controlsFabOpen}
+                onOpen={(_event, reason) => {
+                  if (reason === 'toggle') {
+                    onControlsFabOpenChange(true);
+                  }
+                }}
+                onClose={(_event, reason) => {
+                  if (reason === 'toggle' || reason === 'escapeKeyDown') {
+                    onControlsFabOpenChange(false);
+                  }
+                }}
+                icon={<SpeedDialIcon icon={<MoreHorizIcon />} openIcon={<MoreHorizIcon />} />}
+                FabProps={{
+                  color: 'secondary',
+                  onClick: () => onControlsFabOpenChange(!controlsFabOpen),
+                }}
+                sx={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: 0,
+                  '.MuiSpeedDial-actions': {
+                    mb: 1,
+                  },
+                }}
+              >
+                {speedDialActions.map((action) => (
+                  <SpeedDialAction
+                    key={action.key}
+                    icon={action.icon}
+                    tooltipTitle={action.title}
+                    onClick={() => onSpeedDialAction(action.key)}
+                  />
+                ))}
+              </SpeedDial>
+            </Box>
+          ) : null}
+            </>
+          );
+        })()}
+      </Stack>
+    </AppBar>
+  </Box>
+);

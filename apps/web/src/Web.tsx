@@ -1,0 +1,1674 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { DialogContext } from 'avrora';
+import {
+  AppBar,
+  Box,
+  Button,
+  CircularProgress,
+  Container,
+  Paper,
+  Stack,
+  Toolbar,
+  Typography,
+} from '@mui/material';
+import Brightness6Icon from '@mui/icons-material/Brightness6';
+import TonalityIcon from '@mui/icons-material/Tonality';
+import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import { ThemeProvider } from '@mui/material/styles';
+import type { Socket } from 'socket.io-client';
+import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
+import { AppOverlays } from './components/AppOverlays';
+import { PlayerBottomChrome } from './components/PlayerBottomChrome';
+import { ControlsSpeedDial } from './components/PlayerSideActions';
+import { useQrScanner } from './hooks/useQrScanner';
+import { useLocalMediaPublishing } from './hooks/useLocalMediaPublishing';
+import { useRoomActions } from './hooks/useRoomActions';
+import { useSocketLifecycle } from './hooks/useSocketLifecycle';
+import { useUrlPlayback } from './hooks/useUrlPlayback';
+import { useUrlLoader } from './hooks/useUrlLoader';
+import { useWebRtcPeers } from './hooks/useWebRtcPeers';
+import { SvgLogo } from './components/SvgLogo';
+import { useAppUiStore } from './stores/useAppUiStore';
+import { lightTheme } from './theme/watchTheme';
+import type {
+  SourceType,
+} from './types/watch';
+import {
+  appBackdropGradient,
+  formatPlaybackClock,
+  getDeviceId,
+  guessDeviceType,
+  isSafariBrowser,
+  normalizeDurationMs,
+  webrtcLog,
+} from './utils/watch';
+
+interface FullscreenElementLike extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenDocumentLike extends Document {
+  webkitExitFullscreen?: () => Promise<void> | void;
+  webkitFullscreenElement?: Element | null;
+}
+
+interface WebProps {
+  setCurrentPath: (path: string) => void;
+}
+
+const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
+  const socketRef = useRef<Socket | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const roomIdRef = useRef<string | null>(null);
+  const sourceTypeRef = useRef<SourceType | null>(null);
+  const sourceMediaUrlRef = useRef<string | null>(null);
+  const sourcePublisherSocketIdRef = useRef<string | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const urlVideoRef = useRef<HTMLVideoElement | null>(null);
+  const streamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const deviceId = useMemo(() => getDeviceId(), []);
+  const deviceType = useMemo(() => guessDeviceType(), []);
+  const isSafariClient = useMemo(() => isSafariBrowser(), []);
+  const isMobileClient = deviceType === 'phone';
+  const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
+
+  const getInviteTokenFromUrl = useCallback(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('token') ?? params.get('inviteToken') ?? '').trim();
+  }, []);
+
+  const replaceBrowserUrl = useCallback((nextPath: string) => {
+    const target = nextPath || '/join';
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (current === target) return;
+    window.history.replaceState({}, '', target);
+    setCurrentPath(window.location.pathname);
+  }, [setCurrentPath]);
+
+  const replaceBrowserUrlFromInviteLink = useCallback(
+    (inviteLink: string) => {
+      try {
+        const parsed = new URL(inviteLink, window.location.origin);
+        replaceBrowserUrl(`${parsed.pathname}${parsed.search}${parsed.hash}`);
+      } catch {
+        replaceBrowserUrl('/join');
+      }
+    },
+    [replaceBrowserUrl],
+  );
+
+  const [userName] = useState(initialUserName);
+  const [roomId, setRoomId] = useState<string | null>(null);
+  const [roomInviteLink, setRoomInviteLink] = useState<string | null>(null);
+  const [roomPersistent, setRoomPersistent] = useState(false);
+  const [waiterLink, setWaiterLink] = useState<string | null>(null);
+  const [sourceType, setSourceType] = useState<SourceType | null>(null);
+  const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
+  const [sourcePublisherSocketId, setSourcePublisherSocketId] = useState<string | null>(null);
+  const [playbackDurationMs, setPlaybackDurationMs] = useState(0);
+  const [playbackAnchorStartedAtMs, setPlaybackAnchorStartedAtMs] = useState<number | null>(null);
+  const [playbackAnchorPositionMs, setPlaybackAnchorPositionMs] = useState<number | null>(null);
+  const [, setStatus] = useState('Idle');
+  const [playbackPositionMs, setPlaybackPositionMs] = useState(0);
+  const [isPlaybackPaused, setIsPlaybackPaused] = useState(true);
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+  const [playbackVolume, setPlaybackVolume] = useState(1);
+  const [safariUrlAutoplayMuted, setSafariUrlAutoplayMuted] = useState(false);
+  const [safariUrlSoundUnlocked, setSafariUrlSoundUnlocked] = useState(false);
+  const [urlAutoplayOnMount, setUrlAutoplayOnMount] = useState(false);
+  const [playerBrightness, setPlayerBrightness] = useState(1.02);
+  const [playerContrast, setPlayerContrast] = useState(1.08);
+  const [videoAdjustOsd, setVideoAdjustOsd] = useState<{
+    kind: 'brightness' | 'contrast' | 'volume';
+    text: string;
+    level: number;
+  } | null>(null);
+  const {
+    controlsFabOpen,
+    bottomChromeVisible,
+    setErrorText,
+    setCopiedMessage,
+    setControlsFabOpen,
+    setBottomChromeVisible,
+    setQualityMenuAnchor,
+    setAudioMenuAnchor,
+    closeQualityMenu,
+    closeAudioMenu,
+  } = useAppUiStore();
+  const { push: pushDialog } = React.useContext(DialogContext);
+  const playerShellRef = useRef<HTMLDivElement | null>(null);
+  const mobileChromeHideTimerRef = useRef<number | null>(null);
+  const playbackUiRafRef = useRef<number | null>(null);
+  const playbackLabelRef = useRef<HTMLParagraphElement | null>(null);
+  const playbackSliderRef = useRef<HTMLInputElement | null>(null);
+  const isSliderDraggingRef = useRef(false);
+  const playbackPositionMsRef = useRef(0);
+  const playbackDurationMsRef = useRef(0);
+  const playbackAnchorStartedAtMsRef = useRef<number | null>(null);
+  const playbackAnchorPositionMsRef = useRef<number | null>(null);
+  const isPlaybackPausedRef = useRef(true);
+  const videoAdjustOsdTimerRef = useRef<number | null>(null);
+  const lastNonZeroVolumeRef = useRef(1);
+  const safariUrlAutoplayMutedRef = useRef(false);
+  const safariUrlSoundUnlockedRef = useRef(false);
+  const pendingLocalFileStartupSyncRef = useRef(false);
+  const pendingUrlStartupSyncRef = useRef(false);
+  const pendingUrlAutoplayRef = useRef(false);
+  const {
+    peersRef,
+    remoteStreams,
+    cleanupPeer,
+    clearPeers,
+    emitSignal,
+    createPeerConnection,
+    createOfferToPeer,
+  } = useWebRtcPeers({
+    socketRef,
+    localStreamRef,
+  });
+  const closeControlsFab = useCallback(() => {
+    setControlsFabOpen(false);
+  }, [setControlsFabOpen]);
+
+  const updatePlaybackDuration = useCallback(
+    (durationMs?: number | null, preserveOnZero = false) => {
+      const normalized = normalizeDurationMs(durationMs);
+      setPlaybackDurationMs((prev) => {
+        if (normalized > 0) return normalized;
+        return preserveOnZero ? prev : 0;
+      });
+    },
+    [],
+  );
+  useEffect(() => {
+    roomIdRef.current = roomId;
+  }, [roomId]);
+
+  useEffect(() => {
+    sourceTypeRef.current = sourceType;
+  }, [sourceType]);
+
+  useEffect(() => {
+    sourceMediaUrlRef.current = sourceMediaUrl;
+  }, [sourceMediaUrl]);
+
+  useEffect(() => {
+    sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
+  }, [sourcePublisherSocketId]);
+
+  const inviteLinkFromUrl = useMemo(() => {
+    const token = getInviteTokenFromUrl();
+    if (!token) return null;
+    return `${window.location.origin}/join?token=${encodeURIComponent(token)}`;
+  }, [getInviteTokenFromUrl]);
+  const qrLink = roomId ? (roomInviteLink ?? inviteLinkFromUrl) : waiterLink;
+  const qrImageSrc = qrLink ? `/api/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
+  const hasPlayableSource = sourceType !== null && sourceType !== 'none';
+  const canTransport = hasPlayableSource && sourceType !== 'webrtc_camera';
+  const firstRemoteEntry = Object.entries(remoteStreams)[0] ?? null;
+  const activeRemoteStream = firstRemoteEntry?.[1] ?? null;
+  const showPlayer = Boolean(
+    (roomId && hasPlayableSource) ||
+    (sourceType === 'url' && sourceMediaUrl),
+  );
+  const {
+    urlLoaderOverlayRef,
+    urlLoaderLabelRef,
+    urlLastProgressAtMsRef,
+    urlHasOpenedRef,
+    urlLoaderShowTimerRef,
+    setUrlLoaderVisibility,
+    hideUrlLoaderIfPlaybackAlive,
+    maybeShowUrlBufferingLoader,
+  } = useUrlLoader({
+    showPlayer,
+    sourceType,
+    sourceMediaUrl,
+    isPlaybackPaused,
+    isPlaybackPausedRef,
+    urlVideoRef,
+    pendingUrlAutoplayRef,
+    setUrlAutoplayOnMount,
+  });
+  const {
+    qualityOptions,
+    selectedQualityLevel,
+    audioTrackOptions,
+    selectedAudioTrackIndex,
+    clearPlaybackVariantOptions,
+    cleanupHlsPlayer,
+    onSelectQualityLevel,
+    onSelectAudioTrack,
+    logUrlPlaybackDebug,
+    waitForVideoMetadata,
+    waitForVideoCurrentData,
+    tryAutoplayUrlVideo,
+    tryAutoplayHiddenVideo,
+    applyPlaybackToUrlVideo,
+  } = useUrlPlayback({
+    roomId,
+    sourceType,
+    sourceMediaUrl,
+    playbackPositionMs,
+    isPlaybackPaused,
+    isSafariClient,
+    roomIdRef,
+    sourceTypeRef,
+    sourceMediaUrlRef,
+    urlVideoRef,
+    isPlaybackPausedRef,
+    playbackPositionMsRef,
+    safariUrlAutoplayMutedRef,
+    safariUrlSoundUnlockedRef,
+    pendingUrlAutoplayRef,
+    urlHasOpenedRef,
+    maybeShowUrlBufferingLoader,
+    setUrlLoaderVisibility,
+    setSafariUrlAutoplayMuted,
+    setErrorText,
+    closeQualityMenu,
+    closeAudioMenu,
+  });
+  const clearMobileChromeHideTimer = useCallback(() => {
+    if (mobileChromeHideTimerRef.current !== null) {
+      window.clearTimeout(mobileChromeHideTimerRef.current);
+      mobileChromeHideTimerRef.current = null;
+    }
+  }, []);
+  const showMobileBottomChrome = useCallback(() => {
+    clearMobileChromeHideTimer();
+    setBottomChromeVisible(true);
+  }, [clearMobileChromeHideTimer, setBottomChromeVisible]);
+  const scheduleMobileBottomChromeHide = useCallback(() => {
+    if (!showPlayer || !isMobileClient || isPlaybackPausedRef.current) return;
+    clearMobileChromeHideTimer();
+    mobileChromeHideTimerRef.current = window.setTimeout(() => {
+      setBottomChromeVisible(false);
+      mobileChromeHideTimerRef.current = null;
+    }, 5000);
+  }, [clearMobileChromeHideTimer, isMobileClient, setBottomChromeVisible, showPlayer]);
+  const effectiveDurationMs = playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs;
+  const useHoursClock = effectiveDurationMs >= 3600000;
+  const playbackLabel = `${formatPlaybackClock(playbackPositionMs, useHoursClock)} / ${formatPlaybackClock(effectiveDurationMs, useHoursClock)}`;
+  const hasQualitySelector = qualityOptions.length > 0;
+  const hasAudioSelector = audioTrackOptions.length > 1;
+  const sliderMaxSeconds = Math.max(
+    1,
+    Math.round((playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs) / 1000),
+  );
+  const canSeekPlayback = canTransport;
+  const canTogglePlayback = canTransport;
+  const qrTitle = !roomId ? 'Invite me' : 'We are here';
+  const qrHint = roomId
+    ? 'Scan this code to join my room.'
+    : 'Scan this code from any room participant device to add this waiter.';
+  const isMuted = playbackVolume <= 0.001;
+
+  const getActivePlaybackElement = useCallback(() => {
+    if (sourceType === 'url') return urlVideoRef.current;
+    return streamVideoRef.current;
+  }, [sourceType]);
+
+  const showVideoAdjustOsd = useCallback((kind: 'brightness' | 'contrast' | 'volume', value: number) => {
+    const rawLevel = Math.round(value * 100);
+    const levelMax = kind === 'brightness' ? 160 : kind === 'contrast' ? 180 : 100;
+    const level = Math.max(0, Math.min(100, (rawLevel / levelMax) * 100));
+    setVideoAdjustOsd({
+      kind,
+      text: `${kind === 'brightness' ? 'Brightness' : kind === 'contrast' ? 'Contrast' : 'Volume'} ${rawLevel}%`,
+      level,
+    });
+    if (videoAdjustOsdTimerRef.current !== null) {
+      window.clearTimeout(videoAdjustOsdTimerRef.current);
+    }
+    videoAdjustOsdTimerRef.current = window.setTimeout(() => {
+      setVideoAdjustOsd(null);
+      videoAdjustOsdTimerRef.current = null;
+    }, 1000);
+  }, []);
+
+  const applyPlaybackVolume = useCallback((nextVolume: number) => {
+    const normalizedVolume = Math.max(0, Math.min(1, nextVolume));
+    if (normalizedVolume > 0) {
+      lastNonZeroVolumeRef.current = normalizedVolume;
+    }
+    if (safariUrlAutoplayMutedRef.current) {
+      safariUrlAutoplayMutedRef.current = false;
+      setSafariUrlAutoplayMuted(false);
+    }
+    setPlaybackVolume(normalizedVolume);
+    const video = getActivePlaybackElement();
+    if (video) {
+      video.volume = normalizedVolume;
+      video.muted = normalizedVolume <= 0.001;
+    }
+    showVideoAdjustOsd('volume', normalizedVolume);
+  }, [getActivePlaybackElement, showVideoAdjustOsd]);
+
+  const adjustPlaybackVolume = useCallback((delta: number) => {
+    applyPlaybackVolume(playbackVolume + delta);
+  }, [applyPlaybackVolume, playbackVolume]);
+
+  const togglePlaybackMute = useCallback(() => {
+    if (isMuted) {
+      applyPlaybackVolume(lastNonZeroVolumeRef.current > 0 ? lastNonZeroVolumeRef.current : 1);
+      return;
+    }
+    applyPlaybackVolume(0);
+  }, [applyPlaybackVolume, isMuted]);
+
+  const adjustPlayerBrightness = useCallback((delta: number) => {
+    setPlayerBrightness((prev) => {
+      const nextValue = Math.max(0.4, Math.min(1.6, prev + delta));
+      showVideoAdjustOsd('brightness', nextValue);
+      return nextValue;
+    });
+  }, [showVideoAdjustOsd]);
+
+  const adjustPlayerContrast = useCallback((delta: number) => {
+    setPlayerContrast((prev) => {
+      const nextValue = Math.max(0.4, Math.min(1.8, prev + delta));
+      showVideoAdjustOsd('contrast', nextValue);
+      return nextValue;
+    });
+  }, [showVideoAdjustOsd]);
+
+  const renderPlaybackUi = useCallback((positionMs: number) => {
+    const durationMs = playbackDurationMsRef.current > 0
+      ? playbackDurationMsRef.current
+      : Math.max(0, positionMs);
+    const withHours = durationMs >= 3600000;
+    if (playbackLabelRef.current) {
+      playbackLabelRef.current.textContent = `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}`;
+    }
+    const slider = playbackSliderRef.current;
+    if (!slider || isSliderDraggingRef.current) return;
+    const maxSeconds = Math.max(1, Math.round(durationMs / 1000));
+    const valueSeconds = Math.max(0, Math.min(maxSeconds, Math.round(positionMs / 1000)));
+    slider.max = String(maxSeconds);
+    slider.value = String(valueSeconds);
+  }, []);
+
+  useEffect(() => {
+    playbackPositionMsRef.current = playbackPositionMs;
+    renderPlaybackUi(playbackPositionMs);
+  }, [playbackPositionMs, renderPlaybackUi]);
+
+  useEffect(() => {
+    playbackDurationMsRef.current = playbackDurationMs;
+    renderPlaybackUi(playbackPositionMsRef.current);
+  }, [playbackDurationMs, renderPlaybackUi]);
+
+  useEffect(() => {
+    playbackAnchorStartedAtMsRef.current = playbackAnchorStartedAtMs;
+  }, [playbackAnchorStartedAtMs]);
+
+  useEffect(() => {
+    playbackAnchorPositionMsRef.current = playbackAnchorPositionMs;
+  }, [playbackAnchorPositionMs]);
+
+  useEffect(() => {
+    isPlaybackPausedRef.current = isPlaybackPaused;
+    renderPlaybackUi(playbackPositionMsRef.current);
+  }, [isPlaybackPaused, renderPlaybackUi]);
+
+  useEffect(() => {
+    const video = getActivePlaybackElement();
+    if (!video) return;
+    video.volume = Math.max(0, Math.min(1, playbackVolume));
+    video.muted = safariUrlAutoplayMutedRef.current || playbackVolume <= 0.001;
+  }, [getActivePlaybackElement, playbackVolume]);
+
+  useEffect(() => {
+    if (!showPlayer || !isMobileClient) {
+      clearMobileChromeHideTimer();
+      return;
+    }
+    if (!bottomChromeVisible || isPlaybackPaused) {
+      clearMobileChromeHideTimer();
+      return;
+    }
+    scheduleMobileBottomChromeHide();
+  }, [
+    bottomChromeVisible,
+    clearMobileChromeHideTimer,
+    isMobileClient,
+    isPlaybackPaused,
+    scheduleMobileBottomChromeHide,
+    showPlayer,
+  ]);
+
+  useEffect(() => () => {
+    if (videoAdjustOsdTimerRef.current !== null) {
+      window.clearTimeout(videoAdjustOsdTimerRef.current);
+      videoAdjustOsdTimerRef.current = null;
+    }
+    if (urlLoaderShowTimerRef.current !== null) {
+      window.clearTimeout(urlLoaderShowTimerRef.current);
+      urlLoaderShowTimerRef.current = null;
+    }
+    clearMobileChromeHideTimer();
+  }, [clearMobileChromeHideTimer, urlLoaderShowTimerRef]);
+  const exitPlayerFullscreen = useCallback(async () => {
+    const fullscreenDoc = document as FullscreenDocumentLike;
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen();
+      return;
+    }
+    if (fullscreenDoc.webkitFullscreenElement && fullscreenDoc.webkitExitFullscreen) {
+      await fullscreenDoc.webkitExitFullscreen();
+    }
+  }, []);
+
+  const togglePlayerFullscreen = useCallback(async () => {
+    const target = playerShellRef.current as FullscreenElementLike | null;
+    if (!target) return;
+    const fullscreenDoc = document as FullscreenDocumentLike;
+    const currentlyFullscreen = Boolean(document.fullscreenElement || fullscreenDoc.webkitFullscreenElement);
+    if (!currentlyFullscreen) {
+      if (target.requestFullscreen) {
+        await target.requestFullscreen();
+        return;
+      }
+      if (target.webkitRequestFullscreen) {
+        await target.webkitRequestFullscreen();
+      }
+      return;
+    }
+    await exitPlayerFullscreen();
+  }, [exitPlayerFullscreen]);
+
+  useEffect(() => {
+    const fullscreenDoc = document as FullscreenDocumentLike;
+    const syncFullscreenState = () => {
+      const current = document.fullscreenElement ?? fullscreenDoc.webkitFullscreenElement;
+      setIsPlayerFullscreen(Boolean(current && playerShellRef.current && playerShellRef.current.contains(current)));
+    };
+    document.addEventListener('fullscreenchange', syncFullscreenState);
+    document.addEventListener('webkitfullscreenchange', syncFullscreenState as EventListener);
+    syncFullscreenState();
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreenState);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreenState as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (showPlayer) return;
+    void exitPlayerFullscreen();
+  }, [exitPlayerFullscreen, showPlayer]);
+
+  useEffect(() => () => {
+    if (playbackUiRafRef.current !== null) {
+      window.cancelAnimationFrame(playbackUiRafRef.current);
+      playbackUiRafRef.current = null;
+    }
+  }, []);
+
+  const resetRoomState = useCallback(() => {
+    if (playbackUiRafRef.current !== null) {
+      window.cancelAnimationFrame(playbackUiRafRef.current);
+      playbackUiRafRef.current = null;
+    }
+    if (urlLoaderShowTimerRef.current !== null) {
+      window.clearTimeout(urlLoaderShowTimerRef.current);
+      urlLoaderShowTimerRef.current = null;
+    }
+    isSliderDraggingRef.current = false;
+    cleanupHlsPlayer();
+    clearPlaybackVariantOptions();
+    setRoomId(null);
+    setRoomInviteLink(null);
+    setRoomPersistent(false);
+    setSourceType(null);
+    setSourceMediaUrl(null);
+    setUrlAutoplayOnMount(false);
+    setSourcePublisherSocketId(null);
+    setPlaybackDurationMs(0);
+    setPlaybackAnchorStartedAtMs(null);
+    setPlaybackAnchorPositionMs(null);
+    setPlaybackPositionMs(0);
+    setIsPlaybackPaused(true);
+    safariUrlAutoplayMutedRef.current = false;
+    safariUrlSoundUnlockedRef.current = false;
+    pendingLocalFileStartupSyncRef.current = false;
+    pendingUrlStartupSyncRef.current = false;
+    urlHasOpenedRef.current = false;
+    urlLastProgressAtMsRef.current = 0;
+    setSafariUrlAutoplayMuted(false);
+    setSafariUrlSoundUnlocked(false);
+    setUrlLoaderVisibility(false);
+    clearPeers();
+
+    if (urlVideoRef.current) {
+      urlVideoRef.current.pause();
+      urlVideoRef.current.removeAttribute('src');
+      urlVideoRef.current.load();
+    }
+  }, [
+    clearPeers,
+    clearPlaybackVariantOptions,
+    cleanupHlsPlayer,
+    setUrlLoaderVisibility,
+    urlHasOpenedRef,
+    urlLastProgressAtMsRef,
+    urlLoaderShowTimerRef,
+  ]);
+
+  const enterWaiterMode = useCallback(() => {
+    socketRef.current?.emit('waiter:register', {
+      deviceId,
+      deviceType,
+    });
+    setStatus('Waiter mode');
+  }, [deviceId, deviceType]);
+
+  const applyPlaybackSnapshot = useCallback(
+    (playback?: {
+      positionMs?: number;
+      paused?: boolean;
+      anchorStartedAtMs?: number | null;
+      anchorPositionMs?: number | null;
+    }) => {
+      const paused = playback?.paused ?? true;
+      const basePosition = Math.max(0, playback?.positionMs ?? 0);
+      isPlaybackPausedRef.current = paused;
+      playbackPositionMsRef.current = basePosition;
+      setIsPlaybackPaused(paused);
+
+      if (paused) {
+        playbackAnchorStartedAtMsRef.current = null;
+        playbackAnchorPositionMsRef.current = null;
+        setPlaybackAnchorStartedAtMs(null);
+        setPlaybackAnchorPositionMs(null);
+        setPlaybackPositionMs(basePosition);
+        return;
+      }
+
+      const anchorStartedAtMs =
+        typeof playback?.anchorStartedAtMs === 'number'
+          ? playback.anchorStartedAtMs
+          : Date.now();
+      const anchorPositionMs =
+        typeof playback?.anchorPositionMs === 'number'
+          ? Math.max(0, playback.anchorPositionMs)
+          : basePosition;
+      const livePositionMs = Math.max(0, anchorPositionMs + (Date.now() - anchorStartedAtMs));
+
+      playbackAnchorStartedAtMsRef.current = anchorStartedAtMs;
+      playbackAnchorPositionMsRef.current = anchorPositionMs;
+      playbackPositionMsRef.current = livePositionMs;
+      setPlaybackAnchorStartedAtMs(anchorStartedAtMs);
+      setPlaybackAnchorPositionMs(anchorPositionMs);
+      setPlaybackPositionMs(livePositionMs);
+    },
+    [],
+  );
+
+  const emitSyncState = useCallback(
+    (paused: boolean, positionMs: number) => {
+      if (!roomId) return;
+      socketRef.current?.emit('sync:state', {
+        roomId,
+        paused,
+        positionMs: Math.max(0, Math.round(positionMs)),
+      });
+    },
+    [roomId],
+  );
+
+  const getLivePlaybackPositionMs = useCallback(() => {
+    if (
+      !isPlaybackPausedRef.current &&
+      playbackAnchorStartedAtMsRef.current !== null &&
+      playbackAnchorPositionMsRef.current !== null
+    ) {
+      const nextPosition =
+        playbackAnchorPositionMsRef.current + (Date.now() - playbackAnchorStartedAtMsRef.current);
+      if (playbackDurationMsRef.current > 0) {
+        return Math.max(0, Math.min(playbackDurationMsRef.current, nextPosition));
+      }
+      return Math.max(0, nextPosition);
+    }
+    return Math.max(0, playbackPositionMsRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (
+      isPlaybackPaused ||
+      sourceType === 'url' ||
+      playbackAnchorStartedAtMs === null ||
+      playbackAnchorPositionMs === null
+    ) {
+      return;
+    }
+
+    const tick = () => {
+      const nextPosition = getLivePlaybackPositionMs();
+      playbackPositionMsRef.current = nextPosition;
+      renderPlaybackUi(nextPosition);
+      playbackUiRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    tick();
+    return () => {
+      if (playbackUiRafRef.current !== null) {
+        window.cancelAnimationFrame(playbackUiRafRef.current);
+        playbackUiRafRef.current = null;
+      }
+    };
+  }, [
+    getLivePlaybackPositionMs,
+    isPlaybackPaused,
+    playbackAnchorPositionMs,
+    playbackAnchorStartedAtMs,
+    renderPlaybackUi,
+    sourceType,
+  ]);
+
+  const registerWaiterIfNeeded = useCallback(() => {
+    if (roomId) return;
+    if (localStreamRef.current) return;
+    if (getInviteTokenFromUrl()) return;
+
+    socketRef.current?.emit('waiter:register', {
+      deviceId,
+      deviceType,
+    });
+    setStatus('Waiter mode');
+  }, [deviceId, deviceType, getInviteTokenFromUrl, roomId]);
+
+  const joinByInviteToken = useCallback(
+    (token: string) => {
+      if (!token.trim()) return;
+      socketRef.current?.emit('room:join', {
+        deviceId,
+        deviceType,
+        userName: userName.trim() || initialUserName,
+        inviteToken: token.trim(),
+      });
+      setStatus('Joining room by invite token...');
+    },
+    [deviceId, deviceType, initialUserName, userName],
+  );
+
+  const createRoomForSource = useCallback(
+    (
+      nextSourceType: SourceType,
+      mediaUrl?: string,
+      durationMs?: number,
+      options?: {
+        persistent?: boolean;
+        deleteCode?: string;
+      },
+    ) => {
+      socketRef.current?.emit('room:create', {
+        deviceId,
+        deviceType,
+        userName: userName.trim() || initialUserName,
+        sourceType: nextSourceType,
+        mediaUrl,
+        durationMs,
+        persistent: options?.persistent,
+        deleteCode: options?.deleteCode,
+      });
+      setStatus(`Creating room (${nextSourceType})...`);
+    },
+    [deviceId, deviceType, initialUserName, userName],
+  );
+
+  const updateRoomSource = useCallback(
+    (nextSourceType: SourceType, mediaUrl?: string, durationMs?: number) => {
+      if (!roomId) {
+        createRoomForSource(nextSourceType, mediaUrl, durationMs);
+        return;
+      }
+
+      socketRef.current?.emit('media:load', {
+        roomId,
+        sourceType: nextSourceType,
+        mediaUrl,
+        durationMs,
+      });
+      setStatus(`Updating room source (${nextSourceType})...`);
+    },
+    [createRoomForSource, roomId],
+  );
+  const {
+    localPreviewStream,
+    applyLocalFileControl,
+    stopLocalStream,
+    startCamera,
+    onPickVideoFile,
+  } = useLocalMediaPublishing({
+    sourceTypeRef,
+    roomIdRef,
+    localStreamRef,
+    localVideoRef,
+    urlVideoRef,
+    emitSyncState,
+    updateRoomSource,
+    waitForVideoMetadata,
+    waitForVideoCurrentData,
+    tryAutoplayHiddenVideo,
+    setErrorText,
+    setSourceMediaUrl,
+    setSourceType,
+    setPlaybackDurationMs,
+    setPlaybackPositionMs,
+    setIsPlaybackPaused,
+    setPlaybackAnchorStartedAtMs,
+    setPlaybackAnchorPositionMs,
+    pendingLocalFileStartupSyncRef,
+  });
+
+  const handlePlayUrl = useCallback((rawUrl: string) => {
+    const nextUrl = rawUrl.trim();
+    if (!nextUrl) return;
+    stopLocalStream();
+    const now = Date.now();
+    urlHasOpenedRef.current = false;
+    urlLastProgressAtMsRef.current = 0;
+    playbackPositionMsRef.current = 0;
+    playbackAnchorStartedAtMsRef.current = now;
+    playbackAnchorPositionMsRef.current = 0;
+    isPlaybackPausedRef.current = false;
+    setUrlLoaderVisibility(true, 'Preparing video...');
+    flushSync(() => {
+      setSourceMediaUrl(nextUrl);
+      setSourceType('url');
+      setIsPlaybackPaused(false);
+      setUrlAutoplayOnMount(true);
+      setPlaybackAnchorStartedAtMs(now);
+      setPlaybackAnchorPositionMs(0);
+      setPlaybackPositionMs(0);
+    });
+    pendingUrlStartupSyncRef.current = true;
+    pendingUrlAutoplayRef.current = true;
+    if (!isSafariClient) {
+      cleanupHlsPlayer();
+      clearPlaybackVariantOptions();
+      const video = urlVideoRef.current;
+      if (video) {
+        if (video.getAttribute('src') !== nextUrl) {
+          video.removeAttribute('src');
+          video.src = nextUrl;
+          logUrlPlaybackDebug('native:src-assigned', { path: 'creator-gesture' });
+        }
+        video.preload = 'auto';
+        video.load();
+        logUrlPlaybackDebug('native:load', { path: 'creator-gesture' });
+        void video.play()
+          .then(() => {
+            logUrlPlaybackDebug('autoplay:success', { path: 'creator-gesture-direct' });
+          })
+          .catch(() => {
+            logUrlPlaybackDebug('autoplay:fail', { path: 'creator-gesture-direct' });
+          });
+      }
+    }
+    updateRoomSource('url', nextUrl);
+  }, [
+    clearPlaybackVariantOptions,
+    cleanupHlsPlayer,
+    isSafariClient,
+    logUrlPlaybackDebug,
+    setUrlLoaderVisibility,
+    stopLocalStream,
+    updateRoomSource,
+    urlHasOpenedRef,
+    urlLastProgressAtMsRef,
+  ]);
+
+  const emitPlaybackAction = useCallback(
+    (action: 'play' | 'pause' | 'seek', positionMs: number) => {
+      if (!roomId || !canTransport) return;
+      const boundedPositionMs =
+        playbackDurationMs > 0
+          ? Math.min(playbackDurationMs, Math.max(0, positionMs))
+          : Math.max(0, positionMs);
+      const nextPositionMs =
+        action === 'seek' ? boundedPositionMs : getLivePlaybackPositionMs();
+      if (sourceType === 'webrtc_file') {
+        const currentSocketId = socketRef.current?.id;
+        const isPublisher = Boolean(
+          sourcePublisherSocketId &&
+            currentSocketId &&
+            sourcePublisherSocketId === currentSocketId,
+        );
+
+        if (isPublisher) {
+          void applyLocalFileControl(action, nextPositionMs);
+          return;
+        }
+
+        socketRef.current?.emit('media:control_request', {
+          roomId,
+          action,
+          positionMs: nextPositionMs,
+        });
+        return;
+      }
+
+      if (sourceType === 'url' && action === 'seek') {
+        setUrlLoaderVisibility(true, 'Buffering video...', 0);
+      }
+
+      if (action === 'seek') {
+        socketRef.current?.emit('media:seek', { roomId, toMs: nextPositionMs });
+      } else if (action === 'play') {
+        socketRef.current?.emit('media:play', { roomId, atMs: nextPositionMs });
+      } else {
+        socketRef.current?.emit('media:pause', { roomId, atMs: nextPositionMs });
+      }
+    },
+    [
+      applyLocalFileControl,
+      canTransport,
+      getLivePlaybackPositionMs,
+      playbackDurationMs,
+      roomId,
+      setUrlLoaderVisibility,
+      sourcePublisherSocketId,
+      sourceType,
+    ],
+  );
+
+  const togglePlaybackFromSurface = useCallback(() => {
+    if (!canTogglePlayback) return;
+    emitPlaybackAction(
+      isPlaybackPausedRef.current ? 'play' : 'pause',
+      getLivePlaybackPositionMs(),
+    );
+  }, [canTogglePlayback, emitPlaybackAction, getLivePlaybackPositionMs]);
+
+  const handlePlayerSurfaceTap = useCallback(() => {
+    if (safariUrlAutoplayMutedRef.current && urlVideoRef.current) {
+      safariUrlAutoplayMutedRef.current = false;
+      safariUrlSoundUnlockedRef.current = true;
+      setSafariUrlAutoplayMuted(false);
+      setSafariUrlSoundUnlocked(true);
+      urlVideoRef.current.defaultMuted = false;
+      urlVideoRef.current.removeAttribute('muted');
+      urlVideoRef.current.muted = isMuted;
+      urlVideoRef.current.volume = Math.max(0, Math.min(1, playbackVolume));
+      return;
+    }
+
+    if (!isMobileClient) {
+      togglePlaybackFromSurface();
+      return;
+    }
+
+    if (!bottomChromeVisible) {
+      showMobileBottomChrome();
+      if (!isPlaybackPausedRef.current) {
+        scheduleMobileBottomChromeHide();
+      }
+      return;
+    }
+
+    togglePlaybackFromSurface();
+  }, [
+    bottomChromeVisible,
+    isMuted,
+    isMobileClient,
+    playbackVolume,
+    scheduleMobileBottomChromeHide,
+    showMobileBottomChrome,
+    togglePlaybackFromSurface,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tagName = target?.tagName?.toLowerCase();
+      const isEditable =
+        target?.isContentEditable ||
+        tagName === 'input' ||
+        tagName === 'textarea' ||
+        tagName === 'select' ||
+        target?.getAttribute('role') === 'textbox';
+      if (isEditable) return;
+
+      if (event.code === 'Space') {
+        if (!showPlayer) return;
+        event.preventDefault();
+        togglePlaybackFromSurface();
+        return;
+      }
+
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          adjustPlayerContrast(0.05);
+          return;
+        }
+        adjustPlayerBrightness(0.05);
+        return;
+      }
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          adjustPlayerContrast(-0.05);
+          return;
+        }
+        adjustPlayerBrightness(-0.05);
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
+        if (!canSeekPlayback) return;
+        event.preventDefault();
+        emitPlaybackAction('seek', getLivePlaybackPositionMs() + 10000);
+        return;
+      }
+
+      if (event.key === 'ArrowLeft') {
+        if (!canSeekPlayback) return;
+        event.preventDefault();
+        emitPlaybackAction('seek', getLivePlaybackPositionMs() - 10000);
+        return;
+      }
+
+      if (event.code === 'Minus' || event.code === 'NumpadSubtract') {
+        event.preventDefault();
+        adjustPlaybackVolume(-0.05);
+        return;
+      }
+
+      if (event.code === 'Equal' || event.code === 'NumpadAdd') {
+        event.preventDefault();
+        adjustPlaybackVolume(0.05);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    adjustPlayerBrightness,
+    adjustPlayerContrast,
+    adjustPlaybackVolume,
+    canSeekPlayback,
+    emitPlaybackAction,
+    getLivePlaybackPositionMs,
+    showPlayer,
+    togglePlaybackFromSurface,
+  ]);
+
+  const handleExitRoom = useCallback(() => {
+    if (!roomId) return;
+
+    if (sourceType === 'url') {
+      socketRef.current?.emit('room:leave', { roomId });
+      stopLocalStream();
+      // room:left handler will reset state and either re-join (if token in URL) or enter waiter mode
+      return;
+    }
+
+    const currentSocketId = socketRef.current?.id;
+    const isStreamOwner = Boolean(
+      sourcePublisherSocketId &&
+        currentSocketId &&
+        sourcePublisherSocketId === currentSocketId,
+    );
+
+    stopLocalStream();
+    if (isStreamOwner) {
+      socketRef.current?.emit('room:close', { roomId });
+      setStatus('Closing room...');
+      return;
+    }
+
+    socketRef.current?.emit('room:leave', { roomId });
+    setStatus('Leaving room...');
+  }, [roomId, sourcePublisherSocketId, sourceType, stopLocalStream]);
+
+  const openLocalFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+  const {
+    scannerRegionRef,
+    scannerActive,
+    scannerError,
+    scannerLoading,
+    scannerStatusText,
+    scannerLastDecodedText,
+    setScannerError,
+    stopScanner,
+    startScanner,
+  } = useQrScanner({
+    onInviteToken: (token) => {
+      joinByInviteToken(token);
+    },
+    onWaiterToken: (waiterToken, mode) => {
+      if (roomId || mode === 'claim') {
+        socketRef.current?.emit('waiter:claim', {
+          waiterToken,
+          roomId,
+        });
+        setStatus('Claiming waiter from scanned QR...');
+      }
+    },
+  });
+  const {
+    copyText,
+    handleShowQrDialog,
+    handleSpeedDialAction,
+    speedDialActions,
+  } = useRoomActions({
+    dialogPush: pushDialog,
+    roomId,
+    roomPersistent,
+    showPlayer,
+    isMobileClient,
+    scannerActive,
+    roomInviteLink,
+    inviteLinkFromUrl,
+    closeControlsFab,
+    getInviteTokenFromUrl,
+    setCopiedMessage,
+    setErrorText,
+    setStatus,
+    joinByInviteToken,
+    createRoomForSource,
+    handlePlayUrl,
+    handleExitRoom,
+    startCamera,
+    openLocalFilePicker,
+    scannerLoading,
+    scannerStatusText,
+    scannerLastDecodedText,
+    scannerRegionRef,
+    startScanner,
+    stopScanner,
+    qrTitle,
+    qrImageSrc,
+    qrHint,
+    qrLink,
+    socketEmitCloseRoom: (targetRoomId, deleteCode) => {
+      socketRef.current?.emit('room:close', { roomId: targetRoomId, deleteCode });
+    },
+    socketEmitClaimWaiter: (waiterToken, targetRoomId) => {
+      socketRef.current?.emit('waiter:claim', { waiterToken, roomId: targetRoomId });
+    },
+  });
+
+  useEffect(() => {
+    if (!pendingLocalFileStartupSyncRef.current) return;
+    if (!roomId || sourceType !== 'webrtc_file') return;
+    const video = localVideoRef.current;
+    if (!video) return;
+
+    const emitInitialSync = () => {
+      const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+      emitSyncState(video.paused, nextPositionMs);
+      pendingLocalFileStartupSyncRef.current = false;
+    };
+
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      emitInitialSync();
+      return;
+    }
+
+    const handleReady = () => {
+      video.removeEventListener('loadeddata', handleReady);
+      video.removeEventListener('canplay', handleReady);
+      emitInitialSync();
+    };
+
+    video.addEventListener('loadeddata', handleReady);
+    video.addEventListener('canplay', handleReady);
+    return () => {
+      video.removeEventListener('loadeddata', handleReady);
+      video.removeEventListener('canplay', handleReady);
+    };
+  }, [emitSyncState, roomId, sourceType]);
+
+  useEffect(() => {
+    if (!pendingUrlStartupSyncRef.current) return;
+    if (!roomId || sourceType !== 'url' || !sourceMediaUrl || isPlaybackPaused) return;
+
+    const emitInitialSync = () => {
+      emitSyncState(false, Math.max(0, playbackPositionMsRef.current));
+      pendingUrlStartupSyncRef.current = false;
+    };
+
+    window.setTimeout(emitInitialSync, 0);
+  }, [emitSyncState, isPlaybackPaused, roomId, sourceMediaUrl, sourceType]);
+
+  useSocketLifecycle({
+    enabled: true,
+    socketRef,
+    peersRef,
+    localStreamRef,
+    sourceTypeRef,
+    sourceMediaUrlRef,
+    sourcePublisherSocketIdRef,
+    roomIdRef,
+    isPlaybackPausedRef,
+    pendingUrlAutoplayRef,
+    localVideoRef,
+    deviceId,
+    deviceType,
+    initialUserName,
+    userName,
+    createOfferToPeer,
+    createPeerConnection,
+    emitSignal,
+    cleanupPeer,
+    stopLocalStream,
+    stopScanner,
+    resetRoomState,
+    replaceBrowserUrl,
+    replaceBrowserUrlFromInviteLink,
+    getInviteTokenFromUrl,
+    joinByInviteToken,
+    registerWaiterIfNeeded,
+    enterWaiterMode,
+    applyPlaybackSnapshot,
+    applyPlaybackToUrlVideo,
+    updatePlaybackDuration,
+    setStatus,
+    setErrorText,
+    setWaiterLink,
+    setRoomId,
+    setRoomInviteLink,
+    setRoomPersistent,
+    setSourceType,
+    setSourceMediaUrl,
+    setSourcePublisherSocketId,
+    setPlaybackDurationMs,
+    setUrlAutoplayOnMount,
+    webrtcLog,
+  });
+
+  return (
+    <ThemeProvider theme={lightTheme}>
+      <Box sx={{ minHeight: '100vh', background: appBackdropGradient }}>
+      <Box
+        className="top-chrome-shell"
+        sx={{
+          display: isMobileClient ? 'none' : 'block',
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 72,
+          zIndex: 1304,
+          '&:hover .player-top-chrome': {
+            transform: 'translateY(0)',
+          },
+        }}
+      >
+        <AppBar
+          className="player-top-chrome"
+          position="absolute"
+          color="transparent"
+          elevation={0}
+          sx={{
+            top: 0,
+            left: 0,
+            right: 0,
+            bgcolor: 'rgba(0, 0, 0, 0.45)',
+            backdropFilter: 'blur(16px)',
+            WebkitBackdropFilter: 'blur(16px)',
+            boxShadow: 'none',
+            border: 'none',
+            zIndex: 1302,
+            transform: showPlayer && !isMobileClient ? 'translateY(-120%)' : 'translateY(0)',
+            transition: 'transform 220ms ease',
+            '&:hover': {
+              transform: 'translateY(0)',
+            },
+          }}
+        >
+          <Toolbar sx={{ width: '100%', minHeight: '56px !important', px: '12px !important' }}>
+            <Stack direction="row" spacing={1.2} alignItems="center">
+              <SvgLogo invert size={64} />
+              <Typography
+                variant="h6"
+                fontWeight={800}
+                sx={{ color: '#fff', lineHeight: 1 }}
+              >
+                Watch
+              </Typography>
+            </Stack>
+          </Toolbar>
+        </AppBar>
+      </Box>
+
+      <Container
+        maxWidth={false}
+        sx={{
+          py: 0,
+          px: { xs: 2, md: 3 },
+          minHeight: '100vh',
+        }}
+      >
+        <Stack spacing={2.5} sx={{ minHeight: '100%' }}>
+          {!showPlayer && (
+            <Box
+              sx={{
+                minHeight: '100vh',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <Stack
+                spacing={2}
+                alignItems="center"
+                sx={{
+                  width: 'fit-content',
+                  maxWidth: 'min(100%, 420px)',
+                  mx: 'auto',
+                  px: { xs: 1.5, md: 2 },
+                  py: { xs: 1.5, md: 2 },
+                  borderRadius: 1,
+                  bgcolor: '#ffffff',
+                  color: '#111827',
+                  boxShadow: '0 32px 80px rgba(0,0,0,0.45)',
+                }}
+              >
+                <Typography variant="h5" fontWeight={700} textAlign="center" color="inherit">
+                  {qrTitle}
+                </Typography>
+                <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
+                  {qrHint}
+                </Typography>
+                {qrImageSrc && (
+                  <Box
+                    component="img"
+                    src={qrImageSrc}
+                    alt="QR code"
+                    sx={{
+                      width: 'min(40vh, 40vw)',
+                      height: 'min(40vh, 40vw)',
+                      maxWidth: '100%',
+                      borderRadius: 0.5,
+                      bgcolor: '#fff',
+                      p: 0.5,
+                    }}
+                  />
+                )}
+                <Button
+                  variant="outlined"
+                  onClick={() => void copyText(qrLink)}
+                  sx={{ color: '#111827', borderColor: 'rgba(17, 24, 39, 0.2)' }}
+                >
+                  Copy link
+                </Button>
+              </Stack>
+            </Box>
+          )}
+
+          <video
+            ref={localVideoRef}
+            playsInline
+            muted
+            autoPlay
+            preload="auto"
+            onLoadedMetadata={(event) => {
+              const nextMs = Number.isFinite(event.currentTarget.duration)
+                ? Math.max(0, event.currentTarget.duration * 1000)
+                : 0;
+              updatePlaybackDuration(nextMs, true);
+            }}
+            onDurationChange={(event) => {
+              const nextMs = Number.isFinite(event.currentTarget.duration)
+                ? Math.max(0, event.currentTarget.duration * 1000)
+                : 0;
+              updatePlaybackDuration(nextMs, true);
+            }}
+            style={{
+              position: 'fixed',
+              width: 1,
+              height: 1,
+              right: 0,
+              bottom: 0,
+              opacity: 0,
+              pointerEvents: 'none',
+            }}
+          />
+        </Stack>
+      </Container>
+      {showPlayer && (
+        <Box
+          ref={playerShellRef}
+          className={!isMobileClient ? 'desktop-hover-shell' : undefined}
+          sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201 }}
+        >
+          <Box
+            sx={{ position: 'absolute', inset: 0 }}
+          >
+            {sourceType === 'url' && (
+              <Box
+                component="video"
+                ref={urlVideoRef}
+                muted={safariUrlAutoplayMuted || isMuted}
+                playsInline
+                autoPlay={urlAutoplayOnMount}
+                preload="auto"
+                onClick={() => {
+                  logUrlPlaybackDebug('video:event:click');
+                  handlePlayerSurfaceTap();
+                }}
+                onLoadedMetadata={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  logUrlPlaybackDebug('video:event:loadedmetadata');
+                  const nextMs = Number.isFinite(event.currentTarget.duration)
+                    ? Math.max(0, event.currentTarget.duration * 1000)
+                    : 0;
+                  updatePlaybackDuration(nextMs, true);
+                  if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
+                    void tryAutoplayUrlVideo(event.currentTarget);
+                  }
+                }}
+                onDurationChange={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  const nextMs = Number.isFinite(event.currentTarget.duration)
+                    ? Math.max(0, event.currentTarget.duration * 1000)
+                    : 0;
+                  updatePlaybackDuration(nextMs, true);
+                }}
+                onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  logUrlPlaybackDebug('video:event:loadeddata');
+                  urlHasOpenedRef.current = true;
+                  if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
+                    void tryAutoplayUrlVideo(event.currentTarget);
+                  }
+                }}
+                onCanPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  logUrlPlaybackDebug('video:event:canplay');
+                  if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
+                    void tryAutoplayUrlVideo(event.currentTarget);
+                  }
+                }}
+                onPlaying={() => {
+                  logUrlPlaybackDebug('video:event:playing');
+                  pendingUrlAutoplayRef.current = false;
+                  setUrlAutoplayOnMount(false);
+                  hideUrlLoaderIfPlaybackAlive();
+                }}
+                onWaiting={() => {
+                  logUrlPlaybackDebug('video:event:waiting');
+                  maybeShowUrlBufferingLoader();
+                }}
+                onStalled={() => {
+                  logUrlPlaybackDebug('video:event:stalled');
+                  maybeShowUrlBufferingLoader();
+                }}
+                onSeeking={() => {
+                  logUrlPlaybackDebug('video:event:seeking');
+                  if (!isPlaybackPausedRef.current) {
+                    setUrlLoaderVisibility(true, 'Buffering video...', 120);
+                  }
+                }}
+                onSeeked={() => {
+                  logUrlPlaybackDebug('video:event:seeked');
+                  hideUrlLoaderIfPlaybackAlive();
+                }}
+                onPause={() => {
+                  logUrlPlaybackDebug('video:event:pause');
+                }}
+                onProgress={() => {
+                  logUrlPlaybackDebug('video:event:progress');
+                }}
+                onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+                  logUrlPlaybackDebug('video:event:timeupdate');
+                  const video = event.currentTarget;
+                  const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
+                  playbackPositionMsRef.current = nextPositionMs;
+                  renderPlaybackUi(nextPositionMs);
+                  const nextDurationMs = Number.isFinite(video.duration)
+                    ? Math.max(0, Math.round(video.duration * 1000))
+                    : 0;
+                  updatePlaybackDuration(nextDurationMs, true);
+                  hideUrlLoaderIfPlaybackAlive();
+                }}
+                sx={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'contain',
+                  bgcolor: '#000',
+                  filter: `brightness(${playerBrightness}) contrast(${playerContrast})`,
+                  cursor: canTogglePlayback ? 'pointer' : 'default',
+                }}
+              />
+            )}
+            {sourceType === 'url' && (
+              <Box
+                ref={urlLoaderOverlayRef}
+                sx={{
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'none',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  bgcolor: 'rgba(0, 0, 0, 0.42)',
+                  transition: 'opacity 160ms ease',
+                  zIndex: 2,
+                }}
+              >
+                <Paper
+                  elevation={4}
+                  sx={{
+                    px: 2.5,
+                    py: 1.5,
+                    minWidth: 220,
+                    bgcolor: 'rgba(17, 24, 39, 0.92)',
+                    color: '#fff',
+                    textAlign: 'center',
+                  }}
+                >
+                  <Stack spacing={1} alignItems="center">
+                    <CircularProgress size={26} thickness={4.4} sx={{ color: '#fff' }} />
+                    <Typography ref={urlLoaderLabelRef} variant="body2">
+                      Preparing video...
+                    </Typography>
+                  </Stack>
+                </Paper>
+              </Box>
+            )}
+            {sourceType === 'url' && safariUrlAutoplayMuted && !safariUrlSoundUnlocked && (
+              <Paper
+                elevation={3}
+                sx={{
+                  position: 'absolute',
+                  left: '50%',
+                  bottom: 24,
+                  transform: 'translateX(-50%)',
+                  px: 2,
+                  py: 1,
+                  bgcolor: 'rgba(17, 24, 39, 0.82)',
+                  color: '#fff',
+                  pointerEvents: 'none',
+                  zIndex: 3,
+                }}
+              >
+                <Typography variant="body2">
+                  Safari started muted. Tap video to enable sound.
+                </Typography>
+              </Paper>
+            )}
+            {sourceType !== 'url' && localPreviewStream && (
+              <FullscreenStreamVideo
+                stream={localPreviewStream}
+                muted={isMuted}
+                volume={playbackVolume}
+                brightness={playerBrightness}
+                contrast={playerContrast}
+                videoRef={streamVideoRef}
+                onClick={handlePlayerSurfaceTap}
+              />
+            )}
+            {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
+              <FullscreenStreamVideo
+                stream={activeRemoteStream}
+                muted={isMuted}
+                volume={playbackVolume}
+                brightness={playerBrightness}
+                contrast={playerContrast}
+                videoRef={streamVideoRef}
+                onClick={handlePlayerSurfaceTap}
+              />
+            )}
+            {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
+              <Stack
+                sx={{ width: '100%', height: '100%' }}
+                spacing={2}
+                alignItems="center"
+                justifyContent="center"
+              >
+                <SvgLogo invert animate size={156} />
+                <Typography
+                  variant="body2"
+                  sx={{ color: 'rgba(255,255,255,0.74)', letterSpacing: '0.16em', textTransform: 'uppercase' }}
+                >
+                  Waiting for stream
+                </Typography>
+              </Stack>
+            )}
+            {videoAdjustOsd && (
+              <Paper
+                elevation={0}
+                sx={{
+                  position: 'fixed',
+                  top: '50%',
+                  left: '50%',
+                  transform: 'translate(-50%, -50%)',
+                  px: 2,
+                  py: 1,
+                  borderRadius: 999,
+                  bgcolor: 'rgba(0, 0, 0, 0.62)',
+                  color: '#fff',
+                  backdropFilter: 'blur(12px)',
+                  WebkitBackdropFilter: 'blur(12px)',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                  zIndex: 1308,
+                  pointerEvents: 'auto',
+                }}
+              >
+                <Stack direction="row" spacing={1.25} alignItems="center">
+                  {videoAdjustOsd.kind === 'brightness'
+                    ? <Brightness6Icon fontSize="small" />
+                    : videoAdjustOsd.kind === 'contrast'
+                      ? <TonalityIcon fontSize="small" />
+                      : <VolumeUpIcon fontSize="small" />}
+                  <Stack spacing={0.2}>
+                    <Typography variant="body2" fontWeight={700}>
+                      {videoAdjustOsd.text}
+                    </Typography>
+                    <Box
+                      sx={{
+                        width: 120,
+                        height: 4,
+                        borderRadius: 999,
+                        overflow: 'hidden',
+                        bgcolor: 'rgba(255,255,255,0.2)',
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          width: `${videoAdjustOsd.level}%`,
+                          height: '100%',
+                          bgcolor: '#fff',
+                        }}
+                      />
+                    </Box>
+                  </Stack>
+                </Stack>
+              </Paper>
+            )}
+          </Box>
+          <PlayerBottomChrome
+            visible={isMobileClient ? bottomChromeVisible : false}
+            controlsFabOpen={controlsFabOpen}
+            desktopHoverEnabled={!isMobileClient}
+            qrTitle={qrTitle}
+            qrImageSrc={qrImageSrc}
+            qrHint={qrHint}
+            canTransport={canTransport}
+            isPlaybackPaused={isPlaybackPaused}
+            sliderMaxSeconds={sliderMaxSeconds}
+            playbackPositionMs={playbackPositionMs}
+            playbackLabel={playbackLabel}
+            isMuted={isMuted}
+            playbackVolume={playbackVolume}
+            hasQualitySelector={hasQualitySelector}
+            hasAudioSelector={hasAudioSelector}
+            isPlayerFullscreen={isPlayerFullscreen}
+            playbackLabelRef={playbackLabelRef}
+            playbackSliderRef={playbackSliderRef}
+            onQrClick={handleShowQrDialog}
+            onControlsFabOpenChange={setControlsFabOpen}
+            speedDialActions={speedDialActions}
+            onSpeedDialAction={handleSpeedDialAction}
+            onTransportToggle={() =>
+              emitPlaybackAction(isPlaybackPaused ? 'play' : 'pause', getLivePlaybackPositionMs())
+            }
+            onSeekPointerDown={() => {
+              isSliderDraggingRef.current = true;
+            }}
+            onSeekPointerUp={(event) => {
+              isSliderDraggingRef.current = false;
+              const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
+              playbackPositionMsRef.current = nextMs;
+              setPlaybackPositionMs(nextMs);
+              renderPlaybackUi(nextMs);
+              emitPlaybackAction('seek', nextMs);
+            }}
+            onSeekChange={(event) => {
+              isSliderDraggingRef.current = true;
+              const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
+              renderPlaybackUi(nextMs);
+            }}
+            onSeekBlur={(event) => {
+              if (!isSliderDraggingRef.current) return;
+              isSliderDraggingRef.current = false;
+              const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
+              playbackPositionMsRef.current = nextMs;
+              setPlaybackPositionMs(nextMs);
+              renderPlaybackUi(nextMs);
+              emitPlaybackAction('seek', nextMs);
+            }}
+            onMuteToggle={togglePlaybackMute}
+            onVolumeChange={(event) => {
+              applyPlaybackVolume(Number(event.currentTarget.value || '0') / 100);
+            }}
+            onQualityMenuOpen={(event) => setQualityMenuAnchor(event.currentTarget)}
+            onAudioMenuOpen={(event) => setAudioMenuAnchor(event.currentTarget)}
+            onFullscreenToggle={() => {
+              void togglePlayerFullscreen();
+            }}
+          />
+        </Box>
+      )}
+      <input ref={fileInputRef} hidden type="file" accept="video/*" onChange={onPickVideoFile} />
+      {!showPlayer && (!roomId || roomPersistent) && (
+        <ControlsSpeedDial
+          visible
+          open={controlsFabOpen}
+          onOpenChange={setControlsFabOpen}
+          actions={speedDialActions}
+          onAction={handleSpeedDialAction}
+        />
+      )}
+      <AppOverlays
+        selectedQualityLevel={selectedQualityLevel}
+        qualityOptions={qualityOptions}
+        selectedAudioTrackIndex={selectedAudioTrackIndex}
+        audioTrackOptions={audioTrackOptions}
+        scannerError={scannerError}
+        onSelectQualityLevel={onSelectQualityLevel}
+        onSelectAudioTrack={onSelectAudioTrack}
+        clearScannerError={() => setScannerError(null)}
+      />
+      </Box>
+    </ThemeProvider>
+  );
+};
+
+export default Web;
