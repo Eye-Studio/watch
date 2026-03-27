@@ -19,9 +19,11 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syn
 document.documentElement.style.background = '#0b0d10'
 document.body.style.background = '#0b0d10'
 
-registerSW({
-  immediate: true,
-})
+if (import.meta.env.PROD) {
+  registerSW({
+    immediate: true,
+  })
+}
 
 createRoot(document.getElementById('root')!).render(
   // <StrictMode>
