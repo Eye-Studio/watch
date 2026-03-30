@@ -63,7 +63,9 @@ export class CinemaRoomService {
   private readonly roomTtlSec = Number(process.env.ROOM_STATE_TTL_SEC ?? 86400);
   private readonly inviteTtlSec = Number(process.env.INVITE_TTL_SEC ?? 600);
   private readonly waiterTtlSec = Number(process.env.WAITER_TTL_SEC ?? 600);
-  private readonly deviceTtlSec = Number(process.env.DEVICE_STATE_TTL_SEC ?? 86400);
+  private readonly deviceTtlSec = Number(
+    process.env.DEVICE_STATE_TTL_SEC ?? 86400,
+  );
 
   constructor(private readonly redisService: RedisService) {}
 
@@ -94,6 +96,37 @@ export class CinemaRoomService {
   private parseJson<T>(raw: string | null): T | null {
     if (!raw) return null;
     return JSON.parse(raw) as T;
+  }
+
+  private async saveRoomState(room: CinemaRoom) {
+    const client = this.redisService.getClient();
+    const serialized = JSON.stringify(room);
+
+    if (room.persistent) {
+      await client.set(this.roomKey(room.roomId), serialized);
+      return;
+    }
+
+    await client.set(this.roomKey(room.roomId), serialized, {
+      EX: this.roomTtlSec,
+    });
+  }
+
+  private async saveInviteMapping(
+    inviteToken: string,
+    roomId: string,
+    persistent = false,
+  ) {
+    const client = this.redisService.getClient();
+
+    if (persistent) {
+      await client.set(this.inviteKey(inviteToken), roomId);
+      return;
+    }
+
+    await client.set(this.inviteKey(inviteToken), roomId, {
+      EX: this.inviteTtlSec,
+    });
   }
 
   async createRoom(params: {
@@ -133,9 +166,8 @@ export class CinemaRoomService {
       members: [],
     };
 
-    const client = this.redisService.getClient();
-    await client.set(this.roomKey(roomId), JSON.stringify(room), { EX: this.roomTtlSec });
-    await client.set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });
+    await this.saveRoomState(room);
+    await this.saveInviteMapping(inviteToken, roomId, room.persistent);
 
     return { room, inviteToken };
   }
@@ -173,9 +205,7 @@ export class CinemaRoomService {
   }
 
   async saveRoom(room: CinemaRoom) {
-    await this.redisService
-      .getClient()
-      .set(this.roomKey(room.roomId), JSON.stringify(room), { EX: this.roomTtlSec });
+    await this.saveRoomState(room);
   }
 
   async getRoomIdByInvite(inviteToken: string) {
@@ -183,10 +213,10 @@ export class CinemaRoomService {
   }
 
   async issueInvite(roomId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
     const inviteToken = this.inviteToken();
-    await this.redisService
-      .getClient()
-      .set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });
+    await this.saveInviteMapping(inviteToken, roomId, Boolean(room.persistent));
     return inviteToken;
   }
 
@@ -195,9 +225,11 @@ export class CinemaRoomService {
     if (!room) return null;
 
     if (room.inviteToken) {
-      await this.redisService
-        .getClient()
-        .set(this.inviteKey(room.inviteToken), roomId, { EX: this.inviteTtlSec });
+      await this.saveInviteMapping(
+        room.inviteToken,
+        roomId,
+        Boolean(room.persistent),
+      );
       return room.inviteToken;
     }
 
@@ -205,9 +237,7 @@ export class CinemaRoomService {
     room.inviteToken = inviteToken;
     room.updatedAt = Date.now();
     await this.saveRoom(room);
-    await this.redisService
-      .getClient()
-      .set(this.inviteKey(inviteToken), roomId, { EX: this.inviteTtlSec });
+    await this.saveInviteMapping(inviteToken, roomId, Boolean(room.persistent));
     return inviteToken;
   }
 
@@ -217,7 +247,9 @@ export class CinemaRoomService {
 
     const now = Date.now();
     // Replace by socketId only (same tab re-join). Allow multiple members per deviceId (e.g. two tabs).
-    room.members = room.members.filter((existing) => existing.socketId !== member.socketId);
+    room.members = room.members.filter(
+      (existing) => existing.socketId !== member.socketId,
+    );
     room.members.push({
       ...member,
       joinedAt: now,
@@ -233,7 +265,9 @@ export class CinemaRoomService {
     if (!room) return null;
 
     const prevLen = room.members.length;
-    room.members = room.members.filter((member) => member.socketId !== socketId);
+    room.members = room.members.filter(
+      (member) => member.socketId !== socketId,
+    );
     if (room.members.length === prevLen) return room;
 
     room.updatedAt = Date.now();
@@ -246,7 +280,9 @@ export class CinemaRoomService {
     if (!room) return null;
 
     const prevLen = room.members.length;
-    room.members = room.members.filter((member) => member.deviceId !== deviceId);
+    room.members = room.members.filter(
+      (member) => member.deviceId !== deviceId,
+    );
     if (room.members.length === prevLen) return room;
 
     room.updatedAt = Date.now();
@@ -327,7 +363,11 @@ export class CinemaRoomService {
     return room;
   }
 
-  async registerWaiter(params: { deviceId: string; deviceType: DeviceType; socketId: string }) {
+  async registerWaiter(params: {
+    deviceId: string;
+    deviceType: DeviceType;
+    socketId: string;
+  }) {
     const waiterToken = this.inviteToken();
     const record: WaiterRecord = {
       waiterToken,
@@ -339,7 +379,9 @@ export class CinemaRoomService {
 
     await this.redisService
       .getClient()
-      .set(this.waiterKey(waiterToken), JSON.stringify(record), { EX: this.waiterTtlSec });
+      .set(this.waiterKey(waiterToken), JSON.stringify(record), {
+        EX: this.waiterTtlSec,
+      });
 
     return record;
   }
@@ -355,7 +397,9 @@ export class CinemaRoomService {
 
   async upsertDevice(
     deviceId: string,
-    patch: Partial<Pick<DevicePresence, 'deviceType' | 'state' | 'roomId' | 'socketId'>>,
+    patch: Partial<
+      Pick<DevicePresence, 'deviceType' | 'state' | 'roomId' | 'socketId'>
+    >,
   ) {
     const client = this.redisService.getClient();
     const key = this.deviceKey(deviceId);

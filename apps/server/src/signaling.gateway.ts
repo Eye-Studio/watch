@@ -120,7 +120,8 @@ export class SignalingGateway {
       ? `https://${process.env.PROJECT_WATCH_DOMAIN}`
       : `http://localhost:${process.env.LOCAL_WEB_PORT ?? '3100'}`);
   private rotateRoomInviteOnJoin =
-    (process.env.ROTATE_ROOM_INVITE_ON_JOIN ?? 'true').toLowerCase() !== 'false';
+    (process.env.ROTATE_ROOM_INVITE_ON_JOIN ?? 'true').toLowerCase() !==
+    'false';
 
   private emitError(client: Socket, code: string, message: string) {
     client.emit('error', { code, message });
@@ -146,10 +147,7 @@ export class SignalingGateway {
     return this.appLinkBase;
   }
 
-  private async resetPersistentRoomToEmpty(
-    roomId: string,
-    byDeviceId: string,
-  ) {
+  private async resetPersistentRoomToEmpty(roomId: string, byDeviceId: string) {
     const updatedRoom = await this.cinemaRooms.updateSource(roomId, {
       sourceType: 'none',
       mediaUrl: undefined,
@@ -312,7 +310,10 @@ export class SignalingGateway {
       return;
     }
 
-    if ((isWebrtcSource && isStreamAuthor) || (isAloneInRoom && !room.persistent)) {
+    if (
+      (isWebrtcSource && isStreamAuthor) ||
+      (isAloneInRoom && !room.persistent)
+    ) {
       await this.cinemaRooms.closeRoom(session.roomId);
 
       for (const member of room.members) {
