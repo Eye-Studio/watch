@@ -38,6 +38,8 @@ interface UseSocketLifecycleOptions {
   replaceBrowserUrl: (nextPath: string) => void;
   replaceBrowserUrlFromInviteLink: (inviteLink: string) => void;
   getInviteTokenFromUrl: () => string;
+  getJoinMediaUrlFromUrl: () => string | null;
+  openJoinMediaUrl: (mediaUrl: string) => void;
   joinByInviteToken: (token: string) => void;
   registerWaiterIfNeeded: () => void;
   enterWaiterMode: () => void;
@@ -89,6 +91,8 @@ export const useSocketLifecycle = ({
   replaceBrowserUrl,
   replaceBrowserUrlFromInviteLink,
   getInviteTokenFromUrl,
+  getJoinMediaUrlFromUrl,
+  openJoinMediaUrl,
   joinByInviteToken,
   registerWaiterIfNeeded,
   enterWaiterMode,
@@ -137,9 +141,17 @@ export const useSocketLifecycle = ({
       const inviteToken = getInviteTokenFromUrl();
       if (inviteToken) {
         joinByInviteToken(inviteToken);
-      } else {
-        registerWaiterIfNeeded();
+        return;
       }
+
+      const joinMediaUrl = getJoinMediaUrlFromUrl();
+      if (joinMediaUrl) {
+        replaceBrowserUrl('/join');
+        openJoinMediaUrl(joinMediaUrl);
+        return;
+      }
+
+      registerWaiterIfNeeded();
     });
 
     socket.on('waiter:registered', (payload?: WaiterRegisteredPayload) => {

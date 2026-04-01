@@ -68,6 +68,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const consumedJoinMediaUrlRef = useRef<string | null>(null);
 
   const deviceId = useMemo(() => getDeviceId(), []);
   const deviceType = useMemo(() => guessDeviceType(), []);
@@ -78,6 +79,28 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const getInviteTokenFromUrl = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
     return (params.get('token') ?? params.get('inviteToken') ?? '').trim();
+  }, []);
+
+  const getJoinMediaUrlFromUrl = useCallback(() => {
+    const params = new URLSearchParams(window.location.search);
+    const encodedMediaUrl =
+      params.get('url') ??
+      params.get('videoUrl') ??
+      params.get('mediaUrl') ??
+      params.get('media');
+    if (!encodedMediaUrl) return null;
+
+    try {
+      const normalizedBase64 = encodedMediaUrl.trim().replace(/-/g, '+').replace(/_/g, '/');
+      const paddedBase64 = normalizedBase64.padEnd(
+        normalizedBase64.length + ((4 - (normalizedBase64.length % 4)) % 4),
+        '=',
+      );
+      const decoded = atob(paddedBase64).trim();
+      return decoded || null;
+    } catch {
+      return null;
+    }
   }, []);
 
   const replaceBrowserUrl = useCallback((nextPath: string) => {
@@ -673,13 +696,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (roomId) return;
     if (localStreamRef.current) return;
     if (getInviteTokenFromUrl()) return;
+    if (getJoinMediaUrlFromUrl()) return;
 
     socketRef.current?.emit('waiter:register', {
       deviceId,
       deviceType,
     });
     setStatus('Waiter mode');
-  }, [deviceId, deviceType, getInviteTokenFromUrl, roomId]);
+  }, [deviceId, deviceType, getInviteTokenFromUrl, getJoinMediaUrlFromUrl, roomId]);
 
   const joinByInviteToken = useCallback(
     (token: string) => {
@@ -822,6 +846,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     urlHasOpenedRef,
     urlLastProgressAtMsRef,
   ]);
+
+  const openJoinMediaUrl = useCallback((mediaUrl: string) => {
+    const nextUrl = mediaUrl.trim();
+    if (!nextUrl) return;
+    if (consumedJoinMediaUrlRef.current === nextUrl) return;
+    consumedJoinMediaUrlRef.current = nextUrl;
+    handlePlayUrl(nextUrl);
+  }, [handlePlayUrl]);
 
   const emitPlaybackAction = useCallback(
     (action: 'play' | 'pause' | 'seek', positionMs: number) => {
@@ -1167,6 +1199,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     replaceBrowserUrl,
     replaceBrowserUrlFromInviteLink,
     getInviteTokenFromUrl,
+    getJoinMediaUrlFromUrl,
+    openJoinMediaUrl,
     joinByInviteToken,
     registerWaiterIfNeeded,
     enterWaiterMode,
