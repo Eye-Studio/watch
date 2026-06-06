@@ -49,7 +49,9 @@ const AppShellFallback: React.FC = () => (
 const App: React.FC = () => {
   const [currentPath, setCurrentPath] = useState(() => window.location.pathname);
 
-  const iosStoreUrl = import.meta.env.VITE_IOS_APP_URL as string | undefined;
+  const iosStoreUrl =
+    (import.meta.env.VITE_IOS_APP_URL as string | undefined) ??
+    'https://apps.apple.com/ru/app/watch-together/id6760732907';
   const playStoreUrl =
     (import.meta.env.VITE_ANDROID_PLAY_URL as string | undefined) ??
     'https://play.google.com/store/apps/details?id=ru.net.watch.tv';
