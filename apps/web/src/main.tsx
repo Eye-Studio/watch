@@ -20,9 +20,7 @@ document.documentElement.style.background = '#0b0d10'
 document.body.style.background = '#0b0d10'
 
 if (import.meta.env.PROD) {
-  registerSW({
-    immediate: true,
-  })
+  registerSW()
 }
 
 createRoot(document.getElementById('root')!).render(
