@@ -1029,4 +1029,20 @@ export class SignalingGateway {
       data: payload.data,
     });
   }
+
+  @SubscribeMessage('room:reaction')
+  handleRoomReaction(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { reaction?: string },
+  ) {
+    const session = this.sessions.get(client.id);
+    if (!session?.roomId) return;
+    const allowed = new Set(['👍', '🔥', '❤️', '😂', '💩']);
+    if (!payload?.reaction || !allowed.has(payload.reaction)) return;
+    this.server.to(session.roomId).emit('room:reaction', {
+      reaction: payload.reaction,
+      from: client.id,
+      at: Date.now(),
+    });
+  }
 }

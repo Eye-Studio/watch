@@ -49,6 +49,7 @@ import {
 import { AuthProfileDialog, type WatchUser } from './components/AuthProfileDialog';
 import { useParticipantMedia } from './hooks/useParticipantMedia';
 import { ParticipantAudio, ParticipantStrip } from './components/ParticipantStrip';
+import { RoomReactions, type FlyingReaction } from './components/RoomReactions';
 
 interface FullscreenElementLike extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -140,6 +141,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [participantsVisible, setParticipantsVisible] = useState(false);
   const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
   const [participantsMutedForMe, setParticipantsMutedForMe] = useState(false);
+  const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
@@ -1283,6 +1285,24 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!participantsVisible || !roomId) setParticipantVisibleVideoPeerIds([]);
   }, [participantsVisible, roomId]);
 
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket || !roomId) return;
+    const onReaction = (payload?: { reaction?: string }) => {
+      if (!payload?.reaction) return;
+      const id = crypto.randomUUID();
+      setFlyingReactions((current) => [...current.slice(-24), { id, reaction: payload.reaction!, left: 18 + Math.random() * 64 }]);
+      window.setTimeout(() => setFlyingReactions((current) => current.filter((item) => item.id !== id)), 3000);
+    };
+    socket.on('room:reaction', onReaction);
+    return () => { socket.off('room:reaction', onReaction); };
+  }, [roomId, socketRef]);
+
+  const sendReaction = useCallback((reaction: string) => {
+    if (!roomId) return;
+    socketRef.current?.emit('room:reaction', { reaction });
+  }, [roomId]);
+
   return (
     <ThemeProvider theme={lightTheme}>
       <Box sx={{ minHeight: '100vh', background: appBackdropGradient }}>
@@ -1767,6 +1787,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             profileAvatarUrl={authUser?.avatarUrl}
             onParticipantsToggle={() => setParticipantsVisible((visible) => !visible)}
             participantsVisible={participantsVisible}
+            reactionsEnabled={Boolean(roomId)}
+            onReaction={sendReaction}
           />
         </Box>
       )}
@@ -1787,6 +1809,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         />
       )}
       {roomId && <ParticipantAudio peerIds={roomMemberSocketIds} remoteStreams={participantMedia.remoteStreams} muted={participantsMutedForMe}/>}
+      <RoomReactions items={flyingReactions}/>
       <AuthProfileDialog
         open={authDialogOpen}
         onClose={() => setAuthDialogOpen(false)}
