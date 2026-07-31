@@ -21,6 +21,7 @@ import QrCode2Icon from '@mui/icons-material/QrCode2';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { FitScreen } from '@mui/icons-material';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import { useState } from 'react';
 
 interface SpeedDialActionItem {
@@ -64,6 +65,8 @@ interface PlayerBottomChromeProps {
   onFullscreenToggle: () => void;
   onProfileClick: () => void;
   profileAvatarUrl?: string | null;
+  onParticipantsToggle: () => void;
+  participantsVisible: boolean;
 }
 
 export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
@@ -101,6 +104,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   onFullscreenToggle,
   onProfileClick,
   profileAvatarUrl,
+  onParticipantsToggle,
+  participantsVisible,
 }) => {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
@@ -600,6 +605,11 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           <Tooltip title="Профиль" placement="top" arrow>
             <IconButton size="small" onClick={onProfileClick} sx={iconButtonSx}>
               {profileAvatarUrl ? <Box component="img" src={profileAvatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
+            </IconButton>
+          </Tooltip>
+          <Tooltip title={participantsVisible ? 'Скрыть участников' : 'Показать участников'} placement="top" arrow>
+            <IconButton size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
+              <GroupsRoundedIcon />
             </IconButton>
           </Tooltip>
             </>

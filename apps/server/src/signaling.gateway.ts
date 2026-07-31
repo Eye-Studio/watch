@@ -1015,4 +1015,18 @@ export class SignalingGateway {
       data,
     });
   }
+
+  @SubscribeMessage('participant:signal')
+  handleParticipantSignal(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: SignalPayload,
+  ) {
+    const sender = this.sessions.get(client.id);
+    const target = this.sessions.get(payload.to);
+    if (!sender?.roomId || sender.roomId !== target?.roomId) return;
+    this.server.to(payload.to).emit('participant:signal', {
+      from: client.id,
+      data: payload.data,
+    });
+  }
 }

@@ -17,6 +17,7 @@ import Brightness6Icon from '@mui/icons-material/Brightness6';
 import TonalityIcon from '@mui/icons-material/Tonality';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Socket } from 'socket.io-client';
 import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
@@ -46,6 +47,8 @@ import {
   webrtcLog,
 } from './utils/watch';
 import { AuthProfileDialog, type WatchUser } from './components/AuthProfileDialog';
+import { useParticipantMedia } from './hooks/useParticipantMedia';
+import { ParticipantAudio, ParticipantStrip } from './components/ParticipantStrip';
 
 interface FullscreenElementLike extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -133,6 +136,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null } | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
+  const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
+  const [participantsVisible, setParticipantsVisible] = useState(false);
+  const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
+  const [participantsMutedForMe, setParticipantsMutedForMe] = useState(false);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
@@ -445,9 +452,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       playbackLabelRef.current.textContent = `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}`;
     }
     const slider = playbackSliderRef.current;
-    if (!slider || isSliderDraggingRef.current) return;
+    if (!slider) return;
     const maxSeconds = Math.max(1, Math.round(durationMs / 1000));
     const valueSeconds = Math.max(0, Math.min(maxSeconds, Math.round(positionMs / 1000)));
+    slider.style.setProperty('--seek-fill', `${Math.max(0, Math.min(100, (valueSeconds / maxSeconds) * 100))}%`);
+    if (isSliderDraggingRef.current) return;
     slider.max = String(maxSeconds);
     slider.value = String(valueSeconds);
   }, []);
@@ -1253,6 +1262,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setRoomInviteLink,
     setRoomPersistent,
     setRoomOwner,
+    setRoomMemberSocketIds,
     setSourceType,
     setSourceMediaUrl,
     setSourcePublisherSocketId,
@@ -1260,6 +1270,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setUrlAutoplayOnMount,
     webrtcLog,
   });
+
+  const participantMedia = useParticipantMedia({
+    socketRef,
+    roomId,
+    peerSocketIds: roomMemberSocketIds,
+    visibleVideoPeerIds: participantVisibleVideoPeerIds,
+    onError: setErrorText,
+  });
+
+  useEffect(() => {
+    if (!participantsVisible || !roomId) setParticipantVisibleVideoPeerIds([]);
+  }, [participantsVisible, roomId]);
 
   return (
     <ThemeProvider theme={lightTheme}>
@@ -1315,6 +1337,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
               {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Follow</Button>}
               {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>В друзья</Button>}
+              {roomId && <IconButton color="inherit" onClick={() => setParticipantsVisible((visible) => !visible)} aria-label="Участники"><GroupsRoundedIcon /></IconButton>}
               <IconButton color="inherit" onClick={() => setAuthDialogOpen(true)} aria-label="Профиль">
                 {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
               </IconButton>
@@ -1742,9 +1765,28 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             }}
             onProfileClick={() => setAuthDialogOpen(true)}
             profileAvatarUrl={authUser?.avatarUrl}
+            onParticipantsToggle={() => setParticipantsVisible((visible) => !visible)}
+            participantsVisible={participantsVisible}
           />
         </Box>
       )}
+      {participantsVisible && roomId && (
+        <ParticipantStrip
+          peerIds={roomMemberSocketIds}
+          localStream={participantMedia.localStream}
+          remoteStreams={participantMedia.remoteStreams}
+          cameraEnabled={participantMedia.cameraEnabled}
+          microphoneEnabled={participantMedia.microphoneEnabled}
+          microphonePermissionGranted={participantMedia.microphonePermissionGranted}
+          pushToTalkActive={participantMedia.pushToTalkActive}
+          mutedForMe={participantsMutedForMe}
+          onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
+          onCameraToggle={() => void participantMedia.setCamera(!participantMedia.cameraEnabled)}
+          onMicrophoneToggle={() => void participantMedia.setMicrophone(!participantMedia.microphoneEnabled)}
+          onMuteAllToggle={() => setParticipantsMutedForMe((muted) => !muted)}
+        />
+      )}
+      {roomId && <ParticipantAudio peerIds={roomMemberSocketIds} remoteStreams={participantMedia.remoteStreams} muted={participantsMutedForMe}/>}
       <AuthProfileDialog
         open={authDialogOpen}
         onClose={() => setAuthDialogOpen(false)}

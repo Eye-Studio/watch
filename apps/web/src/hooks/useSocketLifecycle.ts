@@ -58,6 +58,7 @@ interface UseSocketLifecycleOptions {
   setRoomInviteLink: (value: string | null) => void;
   setRoomPersistent: (value: boolean) => void;
   setRoomOwner: (value: { shareId: string; displayName: string | null } | null) => void;
+  setRoomMemberSocketIds: React.Dispatch<React.SetStateAction<string[]>>;
   setSourceType: (value: SourceType | null) => void;
   setSourceMediaUrl: (value: string | null) => void;
   setSourcePublisherSocketId: (value: string | null) => void;
@@ -107,6 +108,7 @@ export const useSocketLifecycle = ({
   setRoomInviteLink,
   setRoomPersistent,
   setRoomOwner,
+  setRoomMemberSocketIds,
   setSourceType,
   setSourceMediaUrl,
   setSourcePublisherSocketId,
@@ -197,6 +199,7 @@ export const useSocketLifecycle = ({
       setRoomInviteLink(payload.inviteLink ?? null);
       setRoomPersistent(Boolean(payload.room.persistent));
       setRoomOwner(payload.room.owner ?? null);
+      setRoomMemberSocketIds(payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id));
       setSourceType(payload.room.source.sourceType);
       setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
       setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);
@@ -223,6 +226,7 @@ export const useSocketLifecycle = ({
     });
 
     socket.on('room:left', () => {
+      setRoomMemberSocketIds([]);
       stopLocalStream();
       resetRoomState();
       replaceBrowserUrl('/join');
@@ -231,6 +235,7 @@ export const useSocketLifecycle = ({
     });
 
     socket.on('room:closed', () => {
+      setRoomMemberSocketIds([]);
       stopLocalStream();
       resetRoomState();
       replaceBrowserUrl('/join');
@@ -241,6 +246,7 @@ export const useSocketLifecycle = ({
     socket.on('room:user_joined', async (payload?: RoomUserJoinedPayload) => {
       if (!payload?.deviceId || !payload.socketId) return;
       if (payload.socketId === socket.id) return;
+      setRoomMemberSocketIds((current) => current.includes(payload.socketId) ? current : [...current, payload.socketId]);
       webrtcLog('room:user_joined:', payload.socketId, 'localStream=', !!localStreamRef.current);
       if (!localStreamRef.current) return;
       await createOfferToPeer(payload.socketId);
@@ -248,6 +254,7 @@ export const useSocketLifecycle = ({
 
     socket.on('room:user_left', (payload?: RoomUserLeftPayload) => {
       if (!payload?.socketId) return;
+      setRoomMemberSocketIds((current) => current.filter((id) => id !== payload.socketId));
       cleanupPeer(payload.socketId);
     });
 
