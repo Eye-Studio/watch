@@ -1,9 +1,11 @@
 import React from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from '@mui/material';
+import { ThemeProvider } from '@mui/material/styles';
 import { DialogProvider, DialogType } from 'avrora';
+import { lightTheme } from '../theme/watchTheme';
 
 export const AppDialogProvider: React.FC<React.PropsWithChildren> = ({ children }) => (
-  <DialogProvider
+  <ThemeProvider theme={lightTheme}><DialogProvider
     Render={({ open, onClose, loading, title, text, form, submitEnabled, type }) => {
       const isSubmitFlow = type === DialogType.Form || type === DialogType.Confirm;
       return (
@@ -30,5 +32,5 @@ export const AppDialogProvider: React.FC<React.PropsWithChildren> = ({ children 
     }}
   >
     {children}
-  </DialogProvider>
+  </DialogProvider></ThemeProvider>
 );

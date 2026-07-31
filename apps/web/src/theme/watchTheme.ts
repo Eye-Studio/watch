@@ -12,6 +12,97 @@ export const lightTheme = createTheme({
     borderRadius: 14,
   },
   components: {
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          minHeight: 38,
+          paddingInline: 18,
+          borderRadius: 12,
+          textTransform: 'none',
+          fontWeight: 750,
+          letterSpacing: 0,
+        },
+        text: {
+          color: 'rgba(255,255,255,.72)',
+          '&:hover': { color: '#fff', backgroundColor: 'rgba(255,255,255,.08)' },
+        },
+        contained: {
+          color: '#fff',
+          backgroundColor: 'rgba(255,255,255,.13)',
+          backgroundImage: 'linear-gradient(135deg, rgba(255,255,255,.18), rgba(255,255,255,.08))',
+          border: '1px solid rgba(255,255,255,.16)',
+          boxShadow: '0 8px 24px rgba(0,0,0,.2)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
+          '&:hover': {
+            backgroundColor: 'rgba(255,255,255,.2)',
+            backgroundImage: 'linear-gradient(135deg, rgba(255,255,255,.24), rgba(255,255,255,.11))',
+            boxShadow: '0 10px 28px rgba(0,0,0,.28)',
+          },
+        },
+      },
+    },
+    MuiDialogTitle: {
+      styleOverrides: {
+        root: {
+          color: '#fff',
+          fontWeight: 750,
+          padding: '20px 20px 12px',
+          '@media (min-width:600px)': { padding: '26px 28px 14px' },
+        },
+      },
+    },
+    MuiDialogContent: {
+      styleOverrides: {
+        root: {
+          color: 'rgba(255,255,255,.78)',
+          paddingLeft: 20,
+          paddingRight: 20,
+          '@media (min-width:600px)': { paddingLeft: 28, paddingRight: 28 },
+        },
+      },
+    },
+    MuiDialogActions: {
+      styleOverrides: {
+        root: {
+          padding: '14px 20px 20px',
+          gap: 10,
+          '@media (min-width:600px)': {
+            padding: '18px 28px 26px',
+          },
+        },
+      },
+    },
+    MuiOutlinedInput: {
+      styleOverrides: {
+        root: {
+          color: '#fff',
+          backgroundColor: 'rgba(255,255,255,.055)',
+          borderRadius: 12,
+          '& .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,.16)' },
+          '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,.3)' },
+          '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,.64)', borderWidth: 1 },
+        },
+        input: { color: '#fff' },
+      },
+    },
+    MuiInputLabel: {
+      styleOverrides: {
+        root: {
+          color: 'rgba(255,255,255,.56)',
+          '&.Mui-focused': { color: 'rgba(255,255,255,.9)' },
+        },
+      },
+    },
+    MuiFormHelperText: {
+      styleOverrides: { root: { color: 'rgba(255,255,255,.48)' } },
+    },
+    MuiFormControlLabel: {
+      styleOverrides: { label: { color: 'rgba(255,255,255,.78)' } },
+    },
+    MuiCheckbox: {
+      styleOverrides: { root: { color: 'rgba(255,255,255,.42)', '&.Mui-checked': { color: '#fff' } } },
+    },
     MuiDialog: {
       defaultProps: {
         slotProps: {
