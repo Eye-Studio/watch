@@ -257,11 +257,6 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 WebkitAppearance: 'none',
                 background: 'transparent',
                 cursor: canTransport ? 'pointer' : 'not-allowed',
-                opacity: 0.5,
-                transition: 'opacity 180ms ease',
-                '&:hover': {
-                  opacity: 1,
-                },
                 '&::-webkit-slider-runnable-track': {
                   height: '1px',
                   borderRadius: 999,
@@ -289,7 +284,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                   borderRadius: '50%',
                   background: '#fff',
                   border: 0,
-                  boxShadow: '0 0 0 6px transparent',
+                  boxShadow: '0 0 0 1px rgba(255,255,255,0.22)',
                   marginTop: '-6.5px',
                 },
                 '&::-moz-range-thumb': {
@@ -298,6 +293,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                   borderRadius: '50%',
                   background: '#fff',
                   border: 0,
+                  boxShadow: '0 0 0 1px rgba(255,255,255,0.22)',
                 },
               }}
               style={{
