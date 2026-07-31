@@ -21,7 +21,7 @@ export class OAuthService {
     return value;
   }
   private callbackUrl(provider: AuthProvider) {
-    return `${(process.env.AUTH_CALLBACK_BASE ?? 'http://localhost:3000').replace(/\/$/, '')}/auth/${provider}/callback`;
+    return `${(process.env.AUTH_CALLBACK_BASE ?? 'http://localhost:3000').replace(/\/$/, '')}/auth/${provider}`;
   }
 
   async start(provider: AuthProvider, returnTo?: string) {

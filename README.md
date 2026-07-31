@@ -18,13 +18,13 @@ Services:
 
 ## Accounts and device sign-in
 
-The web account page is available at `/account`. Configure Google, Yandex and VK
-OAuth applications with these callback URLs:
+The web sign-in and profile UI opens as a glass modal inside Watch. Configure
+Google, Yandex and VK OAuth applications with these callback URLs:
 
 ```text
-https://<PROJECT_WATCH_DOMAIN>/auth/google/callback
-https://<PROJECT_WATCH_DOMAIN>/auth/yandex/callback
-https://<PROJECT_WATCH_DOMAIN>/auth/vk/callback
+https://<PROJECT_WATCH_DOMAIN>/auth/google
+https://<PROJECT_WATCH_DOMAIN>/auth/yandex
+https://<PROJECT_WATCH_DOMAIN>/auth/vk
 ```
 
 Native apps use the same API. Send a session token as `Authorization: Bearer

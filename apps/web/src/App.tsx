@@ -5,7 +5,6 @@ import { LandingPage } from './components/LandingPage';
 import { SvgLogo } from './components/SvgLogo';
 import { lightTheme } from './theme/watchTheme';
 import { appBackdropGradient } from './utils/watch';
-import { AccountPage } from './components/AccountPage';
 import { PairDevicePage } from './components/PairDevicePage';
 
 const Web = lazy(() => import('./Web'));
@@ -63,7 +62,6 @@ const App: React.FC = () => {
 
   const isLandingRoute = useMemo(() => currentPath === '/', [currentPath]);
   const isAdminRoute = useMemo(() => currentPath === '/admin', [currentPath]);
-  const isAccountRoute = useMemo(() => currentPath === '/account', [currentPath]);
   const isPairRoute = useMemo(() => currentPath === '/pair', [currentPath]);
 
   const pushBrowserUrl = useCallback((nextPath: string) => {
@@ -97,8 +95,6 @@ const App: React.FC = () => {
         <Suspense fallback={<AppShellFallback />}>
           <AdminApp />
         </Suspense>
-      ) : isAccountRoute ? (
-        <AccountPage navigate={pushBrowserUrl} />
       ) : isPairRoute ? (
         <PairDevicePage navigate={pushBrowserUrl} />
       ) : (

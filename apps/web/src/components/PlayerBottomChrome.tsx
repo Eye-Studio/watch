@@ -20,6 +20,7 @@ import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { FitScreen } from '@mui/icons-material';
+import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import { useState } from 'react';
 
 interface SpeedDialActionItem {
@@ -61,6 +62,8 @@ interface PlayerBottomChromeProps {
   onQualityMenuOpen: (event: React.MouseEvent<HTMLElement>) => void;
   onAudioMenuOpen: (event: React.MouseEvent<HTMLElement>) => void;
   onFullscreenToggle: () => void;
+  onProfileClick: () => void;
+  profileAvatarUrl?: string | null;
 }
 
 export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
@@ -96,6 +99,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   onQualityMenuOpen,
   onAudioMenuOpen,
   onFullscreenToggle,
+  onProfileClick,
+  profileAvatarUrl,
 }) => {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
@@ -596,6 +601,11 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               </SpeedDial>
             </Box>
           ) : null}
+          <Tooltip title="Профиль" placement="top" arrow>
+            <IconButton size="small" onClick={onProfileClick} sx={iconButtonSx}>
+              {profileAvatarUrl ? <Box component="img" src={profileAvatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
+            </IconButton>
+          </Tooltip>
             </>
           );
         })()}

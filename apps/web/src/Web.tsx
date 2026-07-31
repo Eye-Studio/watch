@@ -7,6 +7,7 @@ import {
   Button,
   CircularProgress,
   Container,
+  IconButton,
   Paper,
   Stack,
   Toolbar,
@@ -15,6 +16,7 @@ import {
 import Brightness6Icon from '@mui/icons-material/Brightness6';
 import TonalityIcon from '@mui/icons-material/Tonality';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
+import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Socket } from 'socket.io-client';
 import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
@@ -43,6 +45,7 @@ import {
   normalizeDurationMs,
   webrtcLog,
 } from './utils/watch';
+import { AuthProfileDialog, type WatchUser } from './components/AuthProfileDialog';
 
 interface FullscreenElementLike extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -128,6 +131,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomInviteLink, setRoomInviteLink] = useState<string | null>(null);
   const [roomPersistent, setRoomPersistent] = useState(false);
   const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null } | null>(null);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<WatchUser | null>(null);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
@@ -237,7 +242,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       credentials: 'include',
     });
     if (response.status === 401) {
-      window.location.href = `/account?returnTo=${encodeURIComponent(window.location.href)}`;
+      setAuthDialogOpen(true);
       return;
     }
     setCopiedMessage(response.ok ? (kind === 'follow' ? 'Вы подписались' : 'Заявка отправлена') : 'Не удалось выполнить действие');
@@ -1262,7 +1267,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       <Box
         className="top-chrome-shell"
         sx={{
-          display: isMobileClient ? 'none' : 'block',
+          display: isMobileClient && showPlayer ? 'none' : 'block',
           position: 'fixed',
           top: 0,
           left: 0,
@@ -1310,7 +1315,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
               {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Follow</Button>}
               {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>В друзья</Button>}
-              <Button size="small" color="inherit" onClick={() => { window.location.href = '/account'; }}>Кабинет</Button>
+              <IconButton color="inherit" onClick={() => setAuthDialogOpen(true)} aria-label="Профиль">
+                {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
+              </IconButton>
             </Stack>
           </Toolbar>
         </AppBar>
@@ -1733,9 +1740,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onFullscreenToggle={() => {
               void togglePlayerFullscreen();
             }}
+            onProfileClick={() => setAuthDialogOpen(true)}
+            profileAvatarUrl={authUser?.avatarUrl}
           />
         </Box>
       )}
+      <AuthProfileDialog
+        open={authDialogOpen}
+        onClose={() => setAuthDialogOpen(false)}
+        user={authUser}
+        onUserChange={setAuthUser}
+        onNavigate={replaceBrowserUrl}
+      />
       <input ref={fileInputRef} hidden type="file" accept="video/*" onChange={onPickVideoFile} />
       {!showPlayer && (!roomId || roomPersistent) && (
         <ControlsSpeedDial

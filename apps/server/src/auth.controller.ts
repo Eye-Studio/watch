@@ -12,19 +12,20 @@ export class AuthController {
   private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
 
   @Get('auth/:provider')
-  async login(@Param('provider') name: string, @Query('returnTo') returnTo: string | undefined, @Res() res: Response) {
+  async auth(@Param('provider') name: string, @Query() query: Record<string, string>, @Res() res: Response) {
     if (!this.oauth.isProvider(name)) throw new BadRequestException('Unknown provider');
-    return res.redirect(await this.oauth.start(name, returnTo));
-  }
-  @Get('auth/:provider/callback')
-  async callback(@Param('provider') name: string, @Query() query: Record<string, string>, @Res() res: Response) {
-    if (!this.oauth.isProvider(name) || !query.code || !query.state) throw new BadRequestException('Invalid OAuth callback');
+    if (query.error) return res.status(400).send(`OAuth error: ${query.error}`);
+    if (!query.code) return res.redirect(await this.oauth.start(name, query.returnTo));
+    if (!query.state) throw new BadRequestException('Invalid OAuth callback');
     const result = await this.oauth.callback(name, query.code, query.state, query.device_id);
     this.sessions.setCookie(res, await this.sessions.create(result.user.id));
-    const safeReturnTo = result.returnTo?.startsWith('/') && !result.returnTo.startsWith('//') ? result.returnTo : '/account';
-    const target = new URL(safeReturnTo, process.env.FRONTEND_URL ?? 'http://localhost:3100');
-    target.searchParams.set('auth', 'success');
-    return res.redirect(target.toString());
+    if (result.returnTo?.startsWith('/') && !result.returnTo.startsWith('//')) {
+      return res.redirect(new URL(result.returnTo, process.env.FRONTEND_URL ?? 'http://localhost:3100').toString());
+    }
+    const payload = JSON.stringify({ ok: true, provider: name, userId: result.user.id });
+    const origin = new URL(process.env.FRONTEND_URL ?? 'http://localhost:3100').origin;
+    res.type('html');
+    return res.send(`<!doctype html><html><head><meta charset="utf-8"><title>Watch</title></head><body><script>try{window.opener&&window.opener.postMessage(${payload},${JSON.stringify(origin)})}catch{}setTimeout(()=>window.close(),150)</script></body></html>`);
   }
   @Get('api/me')
   async me(@Req() req: Request) { const id = await this.userId(req); return { user: await this.accounts.getUser(id), devices: await this.accounts.listDevices(id) }; }
