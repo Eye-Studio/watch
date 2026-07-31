@@ -25,6 +25,7 @@ export interface JoinedRoomPayload {
       anchorPositionMs?: number | null;
     };
     members: RoomMember[];
+    owner?: { shareId: string; displayName: string | null } | null;
   };
   inviteLink?: string;
 }

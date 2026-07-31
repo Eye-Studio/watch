@@ -57,6 +57,7 @@ interface UseSocketLifecycleOptions {
   setRoomId: (value: string | null) => void;
   setRoomInviteLink: (value: string | null) => void;
   setRoomPersistent: (value: boolean) => void;
+  setRoomOwner: (value: { shareId: string; displayName: string | null } | null) => void;
   setSourceType: (value: SourceType | null) => void;
   setSourceMediaUrl: (value: string | null) => void;
   setSourcePublisherSocketId: (value: string | null) => void;
@@ -105,6 +106,7 @@ export const useSocketLifecycle = ({
   setRoomId,
   setRoomInviteLink,
   setRoomPersistent,
+  setRoomOwner,
   setSourceType,
   setSourceMediaUrl,
   setSourcePublisherSocketId,
@@ -194,6 +196,7 @@ export const useSocketLifecycle = ({
       setRoomId(payload.room.roomId);
       setRoomInviteLink(payload.inviteLink ?? null);
       setRoomPersistent(Boolean(payload.room.persistent));
+      setRoomOwner(payload.room.owner ?? null);
       setSourceType(payload.room.source.sourceType);
       setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
       setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);

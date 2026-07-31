@@ -127,6 +127,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [roomInviteLink, setRoomInviteLink] = useState<string | null>(null);
   const [roomPersistent, setRoomPersistent] = useState(false);
+  const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null } | null>(null);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
@@ -145,9 +146,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [playerBrightness, setPlayerBrightness] = useState(1.02);
   const [playerContrast, setPlayerContrast] = useState(1.08);
   const [videoAdjustOsd, setVideoAdjustOsd] = useState<{
-    kind: 'brightness' | 'contrast' | 'volume';
+    kind: 'brightness' | 'contrast' | 'volume' | 'playback';
     text: string;
-    level: number;
+    level?: number;
   } | null>(null);
   const {
     controlsFabOpen,
@@ -229,6 +230,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [getInviteTokenFromUrl]);
   const qrLink = roomId ? (roomInviteLink ?? inviteLinkFromUrl) : waiterLink;
   const qrImageSrc = qrLink ? `/api/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
+  const connectWithRoomOwner = useCallback(async (kind: 'follow' | 'friend-request') => {
+    if (!roomOwner) return;
+    const response = await fetch(`/api/profiles/${encodeURIComponent(roomOwner.shareId)}/${kind}`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (response.status === 401) {
+      window.location.href = `/account?returnTo=${encodeURIComponent(window.location.href)}`;
+      return;
+    }
+    setCopiedMessage(response.ok ? (kind === 'follow' ? 'Вы подписались' : 'Заявка отправлена') : 'Не удалось выполнить действие');
+  }, [roomOwner, setCopiedMessage]);
   const hasPlayableSource = sourceType !== null && sourceType !== 'none';
   const canTransport = hasPlayableSource && sourceType !== 'webrtc_camera';
   const firstRemoteEntry = Object.entries(remoteStreams)[0] ?? null;
@@ -352,6 +365,25 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       videoAdjustOsdTimerRef.current = null;
     }, 1000);
   }, []);
+
+  const showPlaybackTimingOsd = useCallback((positionMs: number) => {
+    if (!isMobileClient) return;
+    const durationMs = playbackDurationMsRef.current > 0
+      ? playbackDurationMsRef.current
+      : Math.max(0, positionMs);
+    const withHours = durationMs >= 3600000;
+    setVideoAdjustOsd({
+      kind: 'playback',
+      text: `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}`,
+    });
+    if (videoAdjustOsdTimerRef.current !== null) {
+      window.clearTimeout(videoAdjustOsdTimerRef.current);
+    }
+    videoAdjustOsdTimerRef.current = window.setTimeout(() => {
+      setVideoAdjustOsd(null);
+      videoAdjustOsdTimerRef.current = null;
+    }, 1200);
+  }, [isMobileClient]);
 
   const applyPlaybackVolume = useCallback((nextVolume: number) => {
     const normalizedVolume = Math.max(0, Math.min(1, nextVolume));
@@ -911,11 +943,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   const togglePlaybackFromSurface = useCallback(() => {
     if (!canTogglePlayback) return;
+    const nextPositionMs = getLivePlaybackPositionMs();
     emitPlaybackAction(
       isPlaybackPausedRef.current ? 'play' : 'pause',
-      getLivePlaybackPositionMs(),
+      nextPositionMs,
     );
-  }, [canTogglePlayback, emitPlaybackAction, getLivePlaybackPositionMs]);
+    showPlaybackTimingOsd(nextPositionMs);
+  }, [canTogglePlayback, emitPlaybackAction, getLivePlaybackPositionMs, showPlaybackTimingOsd]);
 
   const handlePlayerSurfaceTap = useCallback(() => {
     if (safariUrlAutoplayMutedRef.current && urlVideoRef.current) {
@@ -1213,6 +1247,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setRoomId,
     setRoomInviteLink,
     setRoomPersistent,
+    setRoomOwner,
     setSourceType,
     setSourceMediaUrl,
     setSourcePublisherSocketId,
@@ -1271,6 +1306,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               >
                 Watch
               </Typography>
+            </Stack>
+            <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
+              {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Follow</Button>}
+              {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>В друзья</Button>}
+              <Button size="small" color="inherit" onClick={() => { window.location.href = '/account'; }}>Кабинет</Button>
             </Stack>
           </Toolbar>
         </AppBar>
@@ -1586,32 +1626,43 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 }}
               >
                 <Stack direction="row" spacing={1.25} alignItems="center">
-                  {videoAdjustOsd.kind === 'brightness'
-                    ? <Brightness6Icon fontSize="small" />
-                    : videoAdjustOsd.kind === 'contrast'
-                      ? <TonalityIcon fontSize="small" />
-                      : <VolumeUpIcon fontSize="small" />}
+                  {videoAdjustOsd.kind === 'playback'
+                    ? null
+                    : videoAdjustOsd.kind === 'brightness'
+                      ? <Brightness6Icon fontSize="small" />
+                      : videoAdjustOsd.kind === 'contrast'
+                        ? <TonalityIcon fontSize="small" />
+                        : <VolumeUpIcon fontSize="small" />}
                   <Stack spacing={0.2}>
-                    <Typography variant="body2" fontWeight={700}>
-                      {videoAdjustOsd.text}
-                    </Typography>
-                    <Box
+                    <Typography
+                      variant={videoAdjustOsd.kind === 'playback' ? 'h6' : 'body2'}
+                      fontWeight={800}
                       sx={{
-                        width: 120,
-                        height: 4,
-                        borderRadius: 999,
-                        overflow: 'hidden',
-                        bgcolor: 'rgba(255,255,255,0.2)',
+                        lineHeight: 1.1,
+                        fontVariantNumeric: 'tabular-nums',
                       }}
                     >
+                      {videoAdjustOsd.text}
+                    </Typography>
+                    {videoAdjustOsd.kind !== 'playback' && (
                       <Box
                         sx={{
-                          width: `${videoAdjustOsd.level}%`,
-                          height: '100%',
-                          bgcolor: '#fff',
+                          width: 120,
+                          height: 4,
+                          borderRadius: 999,
+                          overflow: 'hidden',
+                          bgcolor: 'rgba(255,255,255,0.2)',
                         }}
-                      />
-                    </Box>
+                      >
+                        <Box
+                          sx={{
+                            width: `${videoAdjustOsd.level ?? 0}%`,
+                            height: '100%',
+                            bgcolor: '#fff',
+                          }}
+                        />
+                      </Box>
+                    )}
                   </Stack>
                 </Stack>
               </Paper>
@@ -1640,9 +1691,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onControlsFabOpenChange={setControlsFabOpen}
             speedDialActions={speedDialActions}
             onSpeedDialAction={handleSpeedDialAction}
-            onTransportToggle={() =>
-              emitPlaybackAction(isPlaybackPaused ? 'play' : 'pause', getLivePlaybackPositionMs())
-            }
+            onTransportToggle={() => {
+              const nextPositionMs = getLivePlaybackPositionMs();
+              emitPlaybackAction(isPlaybackPaused ? 'play' : 'pause', nextPositionMs);
+              showPlaybackTimingOsd(nextPositionMs);
+            }}
             onSeekPointerDown={() => {
               isSliderDraggingRef.current = true;
             }}
@@ -1653,11 +1706,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               setPlaybackPositionMs(nextMs);
               renderPlaybackUi(nextMs);
               emitPlaybackAction('seek', nextMs);
+              showPlaybackTimingOsd(nextMs);
             }}
             onSeekChange={(event) => {
               isSliderDraggingRef.current = true;
               const nextMs = Math.max(0, Number(event.currentTarget.value || '0') * 1000);
               renderPlaybackUi(nextMs);
+              showPlaybackTimingOsd(nextMs);
             }}
             onSeekBlur={(event) => {
               if (!isSliderDraggingRef.current) return;
@@ -1667,6 +1722,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               setPlaybackPositionMs(nextMs);
               renderPlaybackUi(nextMs);
               emitPlaybackAction('seek', nextMs);
+              showPlaybackTimingOsd(nextMs);
             }}
             onMuteToggle={togglePlaybackMute}
             onVolumeChange={(event) => {

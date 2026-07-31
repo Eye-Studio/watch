@@ -16,6 +16,32 @@ Services:
 - web (nginx + app): `http://localhost:3100`
 - redis: internal Docker network only
 
+## Accounts and device sign-in
+
+The web account page is available at `/account`. Configure Google, Yandex and VK
+OAuth applications with these callback URLs:
+
+```text
+https://<PROJECT_WATCH_DOMAIN>/auth/google/callback
+https://<PROJECT_WATCH_DOMAIN>/auth/yandex/callback
+https://<PROJECT_WATCH_DOMAIN>/auth/vk/callback
+```
+
+Native apps use the same API. Send a session token as `Authorization: Bearer
+<token>` for HTTP and as Socket.IO `handshake.auth.token` for realtime calls.
+To authorize a TV, PWA or another phone from an already signed-in phone:
+
+1. New device calls `POST /api/device-pairings` with `deviceId`, `name`, `type`.
+2. It renders the returned `approvalUrl` as QR and polls `GET
+   /api/device-pairings/:token`.
+3. The signed-in phone opens the QR URL and confirms it.
+4. The poll returns a one-time `accessToken`; store it in the platform's secure
+   credential storage.
+
+Social endpoints are under `/api/profiles`, `/api/friend-requests` and
+`/api/social`. The latter returns network rooms, followed users, friends, and
+pending requests; `/api/me` returns the account's devices.
+
 ## Production deploy (GitHub Actions + Docker)
 
 The workflow `.github/workflows/deploy.yml` builds and pushes:

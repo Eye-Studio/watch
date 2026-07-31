@@ -1,0 +1,58 @@
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+import type { Request, Response } from 'express';
+import { AccountsService } from './accounts.service';
+import { OAuthService } from './oauth.service';
+import { RedisService } from './redis.service';
+import { SessionService } from './session.service';
+
+@Controller()
+export class AuthController {
+  constructor(private readonly oauth: OAuthService, private readonly sessions: SessionService, private readonly accounts: AccountsService, private readonly redis: RedisService) {}
+  private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
+
+  @Get('auth/:provider')
+  async login(@Param('provider') name: string, @Query('returnTo') returnTo: string | undefined, @Res() res: Response) {
+    if (!this.oauth.isProvider(name)) throw new BadRequestException('Unknown provider');
+    return res.redirect(await this.oauth.start(name, returnTo));
+  }
+  @Get('auth/:provider/callback')
+  async callback(@Param('provider') name: string, @Query() query: Record<string, string>, @Res() res: Response) {
+    if (!this.oauth.isProvider(name) || !query.code || !query.state) throw new BadRequestException('Invalid OAuth callback');
+    const result = await this.oauth.callback(name, query.code, query.state, query.device_id);
+    this.sessions.setCookie(res, await this.sessions.create(result.user.id));
+    const safeReturnTo = result.returnTo?.startsWith('/') && !result.returnTo.startsWith('//') ? result.returnTo : '/account';
+    const target = new URL(safeReturnTo, process.env.FRONTEND_URL ?? 'http://localhost:3100');
+    target.searchParams.set('auth', 'success');
+    return res.redirect(target.toString());
+  }
+  @Get('api/me')
+  async me(@Req() req: Request) { const id = await this.userId(req); return { user: await this.accounts.getUser(id), devices: await this.accounts.listDevices(id) }; }
+  @Post('api/logout')
+  async logout(@Req() req: Request, @Res() res: Response) { await this.sessions.destroy(req); this.sessions.clearCookie(res); return res.json({ ok: true }); }
+
+  @Post('api/device-pairings')
+  async beginPairing(@Body() body: { deviceId?: string; name?: string; type?: string }) {
+    if (!body.deviceId) throw new BadRequestException('deviceId is required');
+    const token = randomBytes(32).toString('base64url');
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    await this.redis.getClient().set(`cinema:v1:pair:${token}`, JSON.stringify({ ...body, code, status: 'pending' }), { EX: 600 });
+    return { token, code, approvalUrl: `${process.env.FRONTEND_URL ?? 'http://localhost:3100'}/pair?token=${token}`, expiresIn: 600 };
+  }
+  @Post('api/device-pairings/:token/approve')
+  async approvePairing(@Param('token') token: string, @Req() req: Request) {
+    const userId = await this.userId(req); const key = `cinema:v1:pair:${token}`; const raw = await this.redis.getClient().get(key);
+    if (!raw) throw new BadRequestException('Pairing expired');
+    const pairing = JSON.parse(raw); pairing.status = 'approved'; pairing.userId = userId;
+    await this.accounts.saveDevice(userId, { id: pairing.deviceId, name: pairing.name || pairing.deviceId, type: pairing.type || 'unknown' });
+    await this.redis.getClient().set(key, JSON.stringify(pairing), { EX: 120 }); return { ok: true };
+  }
+  @Get('api/device-pairings/:token')
+  async pairingStatus(@Param('token') token: string) {
+    const key = `cinema:v1:pair:${token}`; const raw = await this.redis.getClient().get(key); if (!raw) throw new BadRequestException('Pairing expired');
+    const pairing = JSON.parse(raw); if (pairing.status !== 'approved') return { status: 'pending' };
+    await this.redis.getClient().del(key); return { status: 'approved', accessToken: await this.sessions.create(pairing.userId, pairing.deviceId) };
+  }
+  @Delete('api/devices/:deviceId')
+  async removeDevice(@Param('deviceId') deviceId: string, @Req() req: Request) { const userId = await this.userId(req); await this.accounts.removeDevice(userId, deviceId); await this.sessions.revokeDevice(userId, deviceId); return { ok: true }; }
+}

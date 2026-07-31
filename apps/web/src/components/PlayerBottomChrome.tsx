@@ -8,6 +8,7 @@ import {
   SpeedDialIcon,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -19,6 +20,7 @@ import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { FitScreen } from '@mui/icons-material';
+import { useState } from 'react';
 
 interface SpeedDialActionItem {
   key: string;
@@ -94,7 +96,13 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   onQualityMenuOpen,
   onAudioMenuOpen,
   onFullscreenToggle,
-}) => (
+}) => {
+  const isMobile = useMediaQuery('(max-width:600px)');
+  const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
+  const hasMobileOverflowActions = isMobile && (hasQualitySelector || hasAudioSelector);
+  const shouldShowSpeedDial = speedDialActions.length > 0 || hasMobileOverflowActions;
+
+  return (
   <Box
     sx={{
       position: 'fixed',
@@ -120,7 +128,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       sx={{
-        px: 1.5,
+        px: { xs: 1, sm: 1.5 },
         py: 1.2,
         borderRadius: 999,
         bgcolor: 'rgba(18, 22, 30, 0.52)',
@@ -131,11 +139,11 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
         overflow: 'visible',
       }}
     >
-      <Stack direction="row" gap={2} alignItems="center">
+      <Stack direction="row" gap={{ xs: 0.5, sm: 2 }} alignItems="center">
         {(() => {
           const iconButtonSx = {
-            width: 40,
-            height: 40,
+            width: { xs: 34, sm: 40 },
+            height: { xs: 34, sm: 40 },
             color: 'rgba(255,255,255,0.5)',
             bgcolor: 'transparent',
             border: 0,
@@ -215,7 +223,16 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           >
             {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
           </IconButton>
-          <Box flex={1} gap={1.5} display="flex" alignItems="center" sx={{ flexGrow: 1 }}>
+          <Box
+            flex={1}
+            gap={1.5}
+            display="flex"
+            alignItems="center"
+            sx={{
+              flexGrow: 1,
+              minWidth: { xs: 54, sm: 120 },
+            }}
+          >
             <Box
               component="input"
               type="range"
@@ -289,6 +306,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             ref={playbackLabelRef}
             variant="body2"
             sx={{
+              display: { xs: 'none', sm: 'block' },
               minWidth: 128,
               textAlign: 'center',
               color: 'rgba(255,255,255,0.5)',
@@ -302,22 +320,99 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           </Typography>
           <Box
             sx={{
+              position: 'relative',
               display: 'flex',
               alignItems: 'center',
               gap: 1,
               '&:hover .volume-slider-wrap': {
-                display: 'flex',
-                width: 116,
-                opacity: 1,
-                ml: 0.5,
+                display: { xs: 'none', sm: 'flex' },
+                width: { sm: 116 },
+                opacity: { sm: 1 },
+                ml: { sm: 0.5 },
               },
             }}
           >
+            {mobileVolumeOpen && (
+              <Box
+                sx={{
+                  display: { xs: 'flex', sm: 'none' },
+                  position: 'absolute',
+                  right: -5,
+                  bottom: 44,
+                  width: 44,
+                  height: 132,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 999,
+                  bgcolor: 'rgba(18, 22, 30, 0.88)',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  backdropFilter: 'blur(16px)',
+                  WebkitBackdropFilter: 'blur(16px)',
+                  boxShadow: '0 18px 48px rgba(0,0,0,0.36)',
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <Box
+                  component="input"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(playbackVolume * 100)}
+                  onChange={onVolumeChange}
+                  sx={{
+                    width: 98,
+                    height: 28,
+                    appearance: 'none',
+                    WebkitAppearance: 'none',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    transform: 'rotate(-90deg)',
+                    '&::-webkit-slider-runnable-track': {
+                      height: '2px',
+                      borderRadius: 999,
+                      background: `linear-gradient(to right,
+                        rgba(255,255,255,0.25) 0%,
+                        rgba(255,255,255,0.25) ${100 - Math.round(playbackVolume * 100)}%,
+                        rgba(255,255,255,1) ${100 - Math.round(playbackVolume * 100)}%,
+                        rgba(255,255,255,1) 100%)`,
+                    },
+                    '&::-moz-range-track': {
+                      height: '2px',
+                      borderRadius: 999,
+                      background: 'rgba(255,255,255,0.25)',
+                    },
+                    '&::-moz-range-progress': {
+                      height: '2px',
+                      borderRadius: 999,
+                      background: 'rgba(255,255,255,1)',
+                    },
+                    '&::-webkit-slider-thumb': {
+                      WebkitAppearance: 'none',
+                      appearance: 'none',
+                      width: 14,
+                      height: 14,
+                      borderRadius: '50%',
+                      background: '#fff',
+                      border: 0,
+                      marginTop: '-6px',
+                    },
+                    '&::-moz-range-thumb': {
+                      width: 14,
+                      height: 14,
+                      borderRadius: '50%',
+                      background: '#fff',
+                      border: 0,
+                    },
+                  }}
+                />
+              </Box>
+            )}
             <Box
               className="volume-slider-wrap"
               sx={{
-                width: 0,
-                opacity: 0.5,
+                display: { xs: 'none', sm: 'flex' },
+                width: { sm: 0 },
+                opacity: { sm: 0.5 },
                 overflow: 'hidden',
                 transition: 'width 220ms ease, opacity 220ms ease, margin-left 220ms ease',
               }}
@@ -377,7 +472,13 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             </Box>
             <IconButton
               size="small"
-              onClick={onMuteToggle}
+              onClick={() => {
+                if (isMobile) {
+                  setMobileVolumeOpen((open) => !open);
+                  return;
+                }
+                onMuteToggle();
+              }}
               sx={iconButtonSx}
             >
               {isMuted ? <VolumeOffIcon /> : <VolumeUpIcon />}
@@ -387,7 +488,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             <IconButton
               size="small"
               onClick={onQualityMenuOpen}
-              sx={iconButtonSx}
+              sx={{ ...iconButtonSx, display: { xs: 'none', sm: 'inline-flex' } }}
             >
               <HighQualityIcon />
             </IconButton>
@@ -396,7 +497,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             <IconButton
               size="small"
               onClick={onAudioMenuOpen}
-              sx={iconButtonSx}
+              sx={{ ...iconButtonSx, display: { xs: 'none', sm: 'inline-flex' } }}
             >
               <AudiotrackIcon />
             </IconButton>
@@ -408,16 +509,16 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           >
             {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
           </IconButton>
-          {speedDialActions.length > 0 ? (
+          {shouldShowSpeedDial ? (
             <Box
               sx={{
                 position: 'relative',
-                width: 40,
-                height: 40,
+                width: { xs: 34, sm: 40 },
+                height: { xs: 34, sm: 40 },
                 '.MuiFab-root': {
-                  width: 40,
-                  height: 40,
-                  minHeight: 40,
+                  width: { xs: 34, sm: 40 },
+                  height: { xs: 34, sm: 40 },
+                  minHeight: { xs: 34, sm: 40 },
                   bgcolor: 'transparent',
                   color: 'rgba(255,255,255,0.5)',
                   boxShadow: 'none',
@@ -464,6 +565,26 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                   },
                 }}
               >
+                {isMobile && hasQualitySelector ? (
+                  <SpeedDialAction
+                    icon={<HighQualityIcon />}
+                    tooltipTitle="Quality"
+                    onClick={(event) => {
+                      onQualityMenuOpen(event);
+                      onControlsFabOpenChange(false);
+                    }}
+                  />
+                ) : null}
+                {isMobile && hasAudioSelector ? (
+                  <SpeedDialAction
+                    icon={<AudiotrackIcon />}
+                    tooltipTitle="Audio"
+                    onClick={(event) => {
+                      onAudioMenuOpen(event);
+                      onControlsFabOpenChange(false);
+                    }}
+                  />
+                ) : null}
                 {speedDialActions.map((action) => (
                   <SpeedDialAction
                     key={action.key}
@@ -481,4 +602,5 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       </Stack>
     </AppBar>
   </Box>
-);
+  );
+};

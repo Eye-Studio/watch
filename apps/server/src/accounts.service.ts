@@ -1,0 +1,115 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomBytes, randomUUID } from 'crypto';
+import { RedisService } from './redis.service';
+import { UserDevice, UserProfile } from './auth.types';
+
+@Injectable()
+export class AccountsService {
+  constructor(private readonly redis: RedisService) {}
+  private userKey(id: string) { return `cinema:v1:user:${id}`; }
+  private deviceKey(userId: string) { return `cinema:v1:user:${userId}:devices`; }
+
+  async findOrCreate(provider: string, providerUserId: string, profile: Partial<UserProfile>) {
+    const client = this.redis.getClient();
+    const accountKey = `cinema:v1:oauth:${provider}:${providerUserId}`;
+    let userId = await client.get(accountKey);
+    let isNewUser = false;
+    if (!userId) {
+      userId = randomUUID();
+      const user: UserProfile = {
+        id: userId,
+        shareId: randomBytes(12).toString('base64url'),
+        displayName: profile.displayName ?? null,
+        email: profile.email ?? null,
+        avatarUrl: profile.avatarUrl ?? null,
+        createdAt: Date.now(),
+      };
+      await client.set(this.userKey(userId), JSON.stringify(user));
+      await client.set(`cinema:v1:share:${user.shareId}`, userId);
+      await client.set(accountKey, userId);
+      isNewUser = true;
+    }
+    const user = await this.getUser(userId);
+    if (!user) throw new Error('Failed to persist OAuth user');
+    const updated = { ...user };
+    if (!updated.displayName && profile.displayName) updated.displayName = profile.displayName;
+    if (!updated.email && profile.email) updated.email = profile.email;
+    if (!updated.avatarUrl && profile.avatarUrl) updated.avatarUrl = profile.avatarUrl;
+    await client.set(this.userKey(userId), JSON.stringify(updated));
+    return { user: updated, isNewUser };
+  }
+
+  async getUser(id: string) {
+    const raw = await this.redis.getClient().get(this.userKey(id));
+    return raw ? JSON.parse(raw) as UserProfile : null;
+  }
+
+  async getByShareId(shareId: string) {
+    const id = await this.redis.getClient().get(`cinema:v1:share:${shareId}`);
+    return id ? this.getUser(id) : null;
+  }
+
+  async saveDevice(userId: string, input: Omit<UserDevice, 'createdAt' | 'lastSeenAt'>) {
+    const client = this.redis.getClient();
+    const existing = await client.hGet(this.deviceKey(userId), input.id);
+    const old = existing ? JSON.parse(existing) as UserDevice : null;
+    const device: UserDevice = { ...input, createdAt: old?.createdAt ?? Date.now(), lastSeenAt: Date.now() };
+    await client.hSet(this.deviceKey(userId), input.id, JSON.stringify(device));
+    return device;
+  }
+
+  async listDevices(userId: string) {
+    const entries = Object.values(await this.redis.getClient().hGetAll(this.deviceKey(userId)));
+    return entries.map((raw) => JSON.parse(raw) as UserDevice).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+  }
+
+  async removeDevice(userId: string, deviceId: string) {
+    await this.redis.getClient().hDel(this.deviceKey(userId), deviceId);
+  }
+
+  async follow(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    if (target.id === userId) throw new BadRequestException('Cannot follow yourself');
+    await this.redis.getClient().sAdd(`cinema:v1:user:${userId}:following`, target.id);
+    return target;
+  }
+
+  async unfollow(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (target) await this.redis.getClient().sRem(`cinema:v1:user:${userId}:following`, target.id);
+  }
+
+  async requestFriend(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    if (target.id === userId) throw new BadRequestException('Cannot friend yourself');
+    if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friends`, target.id)) return { status: 'friends' };
+    if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friend-incoming`, target.id)) {
+      await this.acceptFriend(userId, target.id);
+      return { status: 'friends' };
+    }
+    await this.redis.getClient().sAdd(`cinema:v1:user:${userId}:friend-outgoing`, target.id);
+    await this.redis.getClient().sAdd(`cinema:v1:user:${target.id}:friend-incoming`, userId);
+    return { status: 'outgoing_pending' };
+  }
+
+  async acceptFriend(userId: string, senderId: string) {
+    const incoming = `cinema:v1:user:${userId}:friend-incoming`;
+    if (!await this.redis.getClient().sIsMember(incoming, senderId)) throw new NotFoundException('Friend request not found');
+    const tx = this.redis.getClient().multi();
+    tx.sRem(incoming, senderId).sRem(`cinema:v1:user:${senderId}:friend-outgoing`, userId);
+    tx.sAdd(`cinema:v1:user:${userId}:friends`, senderId).sAdd(`cinema:v1:user:${senderId}:friends`, userId);
+    await tx.exec();
+  }
+
+  async social(userId: string) {
+    const client = this.redis.getClient();
+    const [followingIds, friendIds, incomingIds, outgoingIds] = await Promise.all([
+      client.sMembers(`cinema:v1:user:${userId}:following`), client.sMembers(`cinema:v1:user:${userId}:friends`),
+      client.sMembers(`cinema:v1:user:${userId}:friend-incoming`), client.sMembers(`cinema:v1:user:${userId}:friend-outgoing`),
+    ]);
+    const load = (ids: string[]) => Promise.all(ids.map((id) => this.getUser(id))).then((v) => v.filter(Boolean));
+    return { following: await load(followingIds), friends: await load(friendIds), incoming: await load(incomingIds), outgoing: await load(outgoingIds) };
+  }
+}

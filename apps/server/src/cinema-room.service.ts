@@ -36,6 +36,9 @@ export interface CinemaRoom {
   deleteCode?: string | null;
   createdAt: number;
   updatedAt: number;
+  ownerUserId?: string;
+  ownerShareId?: string;
+  ownerDisplayName?: string | null;
   source: RoomSourceState;
   playback: RoomPlaybackState;
   members: RoomMember[];
@@ -136,6 +139,9 @@ export class CinemaRoomService {
     publisherSocketId?: string;
     persistent?: boolean;
     deleteCode?: string | null;
+    ownerUserId?: string;
+    ownerShareId?: string;
+    ownerDisplayName?: string | null;
   }) {
     const now = Date.now();
     const roomId = this.roomToken();
@@ -150,6 +156,9 @@ export class CinemaRoomService {
       deleteCode: params.deleteCode?.trim() || null,
       createdAt: now,
       updatedAt: now,
+      ownerUserId: params.ownerUserId,
+      ownerShareId: params.ownerShareId,
+      ownerDisplayName: params.ownerDisplayName,
       source: {
         sourceType: params.sourceType,
         mediaUrl: params.mediaUrl,
@@ -202,6 +211,27 @@ export class CinemaRoomService {
 
     rooms.sort((left, right) => right.updatedAt - left.updatedAt);
     return rooms;
+  }
+
+  async listRoomsForUserNetwork(userId: string) {
+    const client = this.redisService.getClient();
+    const [following, friends] = await Promise.all([
+      client.sMembers(`cinema:v1:user:${userId}:following`),
+      client.sMembers(`cinema:v1:user:${userId}:friends`),
+    ]);
+    const visibleOwners = new Set([userId, ...following, ...friends]);
+    const rooms = await this.listRooms();
+    return rooms
+      .filter((room) => room.ownerUserId && visibleOwners.has(room.ownerUserId))
+      .map((room) => ({
+        roomId: room.roomId,
+        inviteToken: room.inviteToken,
+        ownerShareId: room.ownerShareId,
+        ownerDisplayName: room.ownerDisplayName,
+        sourceType: room.source.sourceType,
+        onlineMembers: room.members.length,
+        updatedAt: room.updatedAt,
+      }));
   }
 
   async saveRoom(room: CinemaRoom) {

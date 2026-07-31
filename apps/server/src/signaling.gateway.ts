@@ -11,6 +11,8 @@ import {
   DeviceType,
   SourceType,
 } from './cinema-room.service';
+import { AccountsService } from './accounts.service';
+import { SessionService } from './session.service';
 
 interface SignalPayload {
   to: string;
@@ -99,6 +101,7 @@ interface SocketSession {
   deviceType: DeviceType;
   userName?: string;
   roomId?: string;
+  userId?: string;
 }
 
 @WebSocketGateway({
@@ -110,7 +113,11 @@ export class SignalingGateway {
   @WebSocketServer()
   server: Server;
 
-  constructor(private readonly cinemaRooms: CinemaRoomService) {}
+  constructor(
+    private readonly cinemaRooms: CinemaRoomService,
+    private readonly sessionsService: SessionService,
+    private readonly accounts: AccountsService,
+  ) {}
 
   private sessions = new Map<string, SocketSession>();
 
@@ -133,6 +140,8 @@ export class SignalingGateway {
     source: unknown;
     playback: unknown;
     members: unknown;
+    ownerShareId?: string;
+    ownerDisplayName?: string | null;
   }) {
     return {
       roomId: room.roomId,
@@ -140,6 +149,7 @@ export class SignalingGateway {
       source: room.source,
       playback: room.playback,
       members: room.members,
+      owner: room.ownerShareId ? { shareId: room.ownerShareId, displayName: room.ownerDisplayName ?? null } : null,
     };
   }
 
@@ -372,8 +382,18 @@ export class SignalingGateway {
     @MessageBody() payload: DeviceRegisterPayload,
   ) {
     const { deviceId, deviceType, userName } = payload;
-
-    this.sessions.set(client.id, { deviceId, deviceType, userName });
+    const authorization = typeof client.handshake.auth?.token === 'string'
+      ? client.handshake.auth.token
+      : this.sessionsService.getSessionIdFromCookie(client.handshake.headers.cookie);
+    const authSession = await this.sessionsService.resolve(authorization);
+    this.sessions.set(client.id, { deviceId, deviceType, userName, userId: authSession?.userId });
+    if (authSession?.userId) {
+      await this.accounts.saveDevice(authSession.userId, {
+        id: deviceId,
+        name: userName?.trim() || `${deviceType}-${deviceId.slice(-4)}`,
+        type: deviceType === 'tv' ? 'tv' : 'pwa',
+      });
+    }
     await this.cinemaRooms.upsertDevice(deviceId, {
       deviceType,
       state: 'idle',
@@ -386,6 +406,7 @@ export class SignalingGateway {
       deviceType,
       canScanQr: true,
       canRenderQr: true,
+      authenticated: Boolean(authSession?.userId),
     });
   }
 
@@ -414,6 +435,8 @@ export class SignalingGateway {
       return;
     }
 
+    const session = this.sessions.get(client.id);
+    const owner = session?.userId ? await this.accounts.getUser(session.userId) : null;
     const { room, inviteToken } = await this.cinemaRooms.createRoom({
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
@@ -421,6 +444,9 @@ export class SignalingGateway {
       publisherSocketId: client.id,
       persistent,
       deleteCode,
+      ownerUserId: owner?.id,
+      ownerShareId: owner?.shareId,
+      ownerDisplayName: owner?.displayName,
     });
 
     const updatedRoom = await this.cinemaRooms.addMember(room.roomId, {
@@ -439,6 +465,7 @@ export class SignalingGateway {
       deviceType,
       userName,
       roomId: room.roomId,
+      userId: session?.userId,
     });
     await this.cinemaRooms.upsertDevice(deviceId, {
       deviceType,
@@ -490,7 +517,7 @@ export class SignalingGateway {
       return;
     }
 
-    this.sessions.set(client.id, { deviceId, deviceType, userName, roomId });
+    this.sessions.set(client.id, { ...this.sessions.get(client.id), deviceId, deviceType, userName, roomId });
     await this.cinemaRooms.upsertDevice(deviceId, {
       deviceType,
       state: 'in_room',
