@@ -140,6 +140,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
   const [participantsVisible, setParticipantsVisible] = useState(false);
   const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
+  const [participantFullVideoPeerId, setParticipantFullVideoPeerId] = useState<string | null>(null);
   const [participantsMutedForMe, setParticipantsMutedForMe] = useState(false);
   const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
@@ -1278,12 +1279,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     roomId,
     peerSocketIds: roomMemberSocketIds,
     visibleVideoPeerIds: participantVisibleVideoPeerIds,
+    fullVideoPeerId: participantFullVideoPeerId,
+    receiveAudio: !participantsMutedForMe,
     onError: setErrorText,
   });
 
   useEffect(() => {
-    if (!participantsVisible || !roomId) setParticipantVisibleVideoPeerIds([]);
+    if (!participantsVisible || !roomId) { setParticipantVisibleVideoPeerIds([]); setParticipantFullVideoPeerId(null); }
   }, [participantsVisible, roomId]);
+
+  useEffect(() => {
+    if (participantFullVideoPeerId && !roomMemberSocketIds.includes(participantFullVideoPeerId)) setParticipantFullVideoPeerId(null);
+  }, [participantFullVideoPeerId, roomMemberSocketIds]);
 
   useEffect(() => {
     const socket = socketRef.current;
@@ -1797,12 +1804,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           peerIds={roomMemberSocketIds}
           localStream={participantMedia.localStream}
           remoteStreams={participantMedia.remoteStreams}
+          remoteCameraEnabled={participantMedia.remoteCameraEnabled}
           cameraEnabled={participantMedia.cameraEnabled}
           microphoneEnabled={participantMedia.microphoneEnabled}
           microphonePermissionGranted={participantMedia.microphonePermissionGranted}
           pushToTalkActive={participantMedia.pushToTalkActive}
           mutedForMe={participantsMutedForMe}
+          fullVideoPeerId={participantFullVideoPeerId}
           onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
+          onFullVideoPeerChange={setParticipantFullVideoPeerId}
           onCameraToggle={() => void participantMedia.setCamera(!participantMedia.cameraEnabled)}
           onMicrophoneToggle={() => void participantMedia.setMicrophone(!participantMedia.microphoneEnabled)}
           onMuteAllToggle={() => setParticipantsMutedForMe((muted) => !muted)}
