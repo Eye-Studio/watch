@@ -201,6 +201,7 @@ export const useSocketLifecycle = ({
       setRoomPersistent(Boolean(payload.room.persistent));
       setRoomOwner(payload.room.owner ?? null);
       setRoomMemberSocketIds(payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id));
+      socket.emit('room:members_request');
       setSourceType(payload.room.source.sourceType);
       setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
       setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);
@@ -257,6 +258,10 @@ export const useSocketLifecycle = ({
       if (!payload?.roomId || payload.roomId !== roomIdRef.current || !Array.isArray(payload.members)) return;
       setRoomMemberSocketIds(payload.members.map((member) => member.socketId).filter((id) => id !== socket.id));
     });
+
+    const membersSyncTimer = window.setInterval(() => {
+      if (roomIdRef.current) socket.emit('room:members_request');
+    }, 15000);
 
     socket.on('room:user_left', (payload?: RoomUserLeftPayload) => {
       if (!payload?.socketId) return;
@@ -400,6 +405,7 @@ export const useSocketLifecycle = ({
     const peers = peersRef.current;
 
     return () => {
+      window.clearInterval(membersSyncTimer);
       socket.disconnect();
       socketRef.current = null;
       peers.forEach((pc) => pc.close());

@@ -1059,4 +1059,16 @@ export class SignalingGateway {
       at: Date.now(),
     });
   }
+
+  @SubscribeMessage('room:members_request')
+  async handleRoomMembersRequest(@ConnectedSocket() client: Socket) {
+    const session = this.sessions.get(client.id);
+    if (!session?.roomId) return;
+    const room = await this.cinemaRooms.getRoom(session.roomId);
+    if (!room) return;
+    client.emit('room:members_changed', {
+      roomId: session.roomId,
+      members: this.publicRoom(room).members,
+    });
+  }
 }
