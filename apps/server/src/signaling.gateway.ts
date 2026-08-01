@@ -123,6 +123,7 @@ export class SignalingGateway {
   private sessions = new Map<string, SocketSession>();
 
   private emitRoomMembers(roomId: string, room: CinemaRoom) {
+    console.log('[ConferenceServer] members:broadcast', { roomId, peers: room.members.map((member) => member.socketId) });
     this.server.to(roomId).emit('room:members_changed', {
       roomId,
       members: this.publicRoom(room).members,
@@ -1038,6 +1039,8 @@ export class SignalingGateway {
     const sender = this.sessions.get(client.id);
     const target = this.sessions.get(payload.to);
     if (!sender?.roomId || sender.roomId !== target?.roomId) return;
+    const data = payload.data as { type?: string; audio?: boolean; video?: string; camera?: boolean } | undefined;
+    if (data?.type && data.type !== 'candidate') console.log('[ConferenceServer] signal:forward', { roomId: sender.roomId, from: client.id, to: payload.to, type: data.type, audio: data.audio, video: data.video, camera: data.camera });
     this.server.to(payload.to).emit('participant:signal', {
       from: client.id,
       data: payload.data,
@@ -1066,6 +1069,7 @@ export class SignalingGateway {
     if (!session?.roomId) return;
     const room = await this.cinemaRooms.getRoom(session.roomId);
     if (!room) return;
+    console.log('[ConferenceServer] members:requested', { roomId: session.roomId, by: client.id, peers: room.members.map((member) => member.socketId) });
     client.emit('room:members_changed', {
       roomId: session.roomId,
       members: this.publicRoom(room).members,
