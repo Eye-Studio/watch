@@ -1024,8 +1024,6 @@ export class SignalingGateway {
     @MessageBody() payload: SignalPayload,
   ) {
     const { to, data } = payload;
-    const type = (data as { type?: string })?.type ?? '?';
-    console.log(`[WebRTC] signal ${type} from=${client.id} to=${to}`);
     this.server.to(to).emit('signal', {
       from: client.id,
       data,
@@ -1040,8 +1038,6 @@ export class SignalingGateway {
     const sender = this.sessions.get(client.id);
     const target = this.sessions.get(payload.to);
     if (!sender?.roomId || sender.roomId !== target?.roomId) return;
-    const data = payload.data as { type?: string; audio?: boolean; video?: string; camera?: boolean } | undefined;
-    if (data?.type && data.type !== 'candidate') console.log('[ConferenceServer] signal:forward', { roomId: sender.roomId, from: client.id, to: payload.to, type: data.type, audio: data.audio, video: data.video, camera: data.camera });
     this.server.to(payload.to).emit('participant:signal', {
       from: client.id,
       data: payload.data,

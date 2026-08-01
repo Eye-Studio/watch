@@ -259,8 +259,11 @@ export const useSocketLifecycle = ({
     socket.on('room:members_changed', (payload?: RoomMembersChangedPayload) => {
       if (!payload?.roomId || payload.roomId !== roomIdRef.current || !Array.isArray(payload.members)) return;
       const peers = payload.members.map((member) => member.socketId).filter((id) => id !== socket.id);
-      console.info('[Conference]', 'members:authoritative-snapshot', { local: socket.id, roomId: payload.roomId, peers });
-      setRoomMemberSocketIds((current) => current.length === peers.length && current.every((id, index) => id === peers[index]) ? current : peers);
+      setRoomMemberSocketIds((current) => {
+        if (current.length === peers.length && current.every((id, index) => id === peers[index])) return current;
+        console.info('[Conference]', 'members:changed', { local: socket.id, roomId: payload.roomId, peers });
+        return peers;
+      });
     });
 
     const membersSyncTimer = window.setInterval(() => {

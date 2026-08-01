@@ -63,15 +63,8 @@ export const useLocalMediaPublishing = ({
   const [localPreviewStream, setLocalPreviewStream] = useState<MediaStream | null>(null);
 
   const logLocalFileDebug = useCallback((step: string, details?: Record<string, unknown>) => {
-    const payload = {
-      step,
-      ua: navigator.userAgent,
-      sourceType: sourceTypeRef.current,
-      roomId: roomIdRef.current,
-      ...details,
-    };
-    console.info('[local-file-debug]', payload);
-  }, [roomIdRef, sourceTypeRef]);
+    void step; void details;
+  }, []);
 
   const applyLocalFileControl = useCallback(
     async (action: 'play' | 'pause' | 'seek', positionMs: number) => {

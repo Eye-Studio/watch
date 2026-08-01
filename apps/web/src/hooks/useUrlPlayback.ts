@@ -46,12 +46,8 @@ export const useUrlPlayback = ({
   playbackPositionMs,
   isPlaybackPaused,
   isSafariClient,
-  roomIdRef,
-  sourceTypeRef,
-  sourceMediaUrlRef,
   urlVideoRef,
   isPlaybackPausedRef,
-  playbackPositionMsRef,
   safariUrlAutoplayMutedRef,
   safariUrlSoundUnlockedRef,
   pendingUrlAutoplayRef,
@@ -122,36 +118,8 @@ export const useUrlPlayback = ({
   }, [closeAudioMenu, urlVideoRef]);
 
   const logUrlPlaybackDebug = useCallback((step: string, details?: Record<string, unknown>) => {
-    const video = urlVideoRef.current;
-    let buffered: Array<{ startMs: number; endMs: number }> = [];
-    if (video) {
-      try {
-        buffered = Array.from({ length: video.buffered.length }, (_, index) => ({
-          startMs: Math.round(video.buffered.start(index) * 1000),
-          endMs: Math.round(video.buffered.end(index) * 1000),
-        }));
-      } catch {
-        buffered = [];
-      }
-    }
-    console.info('[url-playback-debug]', {
-      step,
-      ua: navigator.userAgent,
-      roomId: roomIdRef.current,
-      sourceType: sourceTypeRef.current,
-      sourceMediaUrl: sourceMediaUrlRef.current,
-      roomPlaybackPaused: isPlaybackPausedRef.current,
-      roomPlaybackPositionMs: playbackPositionMsRef.current,
-      hasVideo: Boolean(video),
-      currentTimeMs: video ? Math.round(video.currentTime * 1000) : null,
-      duration: video && Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : null,
-      paused: video?.paused ?? null,
-      readyState: video?.readyState ?? null,
-      networkState: video?.networkState ?? null,
-      buffered,
-      ...details,
-    });
-  }, [isPlaybackPausedRef, playbackPositionMsRef, roomIdRef, sourceMediaUrlRef, sourceTypeRef, urlVideoRef]);
+    void step; void details;
+  }, []);
 
   const waitForVideoMetadata = useCallback((video: HTMLVideoElement) => {
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {

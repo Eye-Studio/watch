@@ -3,7 +3,7 @@ import type { DeviceType } from '../types/watch';
 export const SCANNER_REGION_ID = 'mobile-qr-scanner-region';
 
 export const webrtcLog = (...args: unknown[]) => {
-  console.log('[WebRTC]', new Date().toISOString().slice(11, 23), ...args);
+  void args;
 };
 
 export const getDeviceId = () => {
