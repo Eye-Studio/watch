@@ -31,6 +31,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const makingOfferRef = useRef(new Set<string>());
   const reconnectTimersRef = useRef(new Map<string, number>());
   const reconnectAttemptsRef = useRef(new Map<string, number>());
+  const renegotiationTimersRef = useRef(new Map<string, number>());
+  const requestRenegotiationRef = useRef<(peerId: string) => void>(() => undefined);
   const outgoingAudioStateRef = useRef(new Map<string, boolean>());
   const outgoingVideoStateRef = useRef(new Map<string, VideoSubscription>());
   const reconcilePeerRef = useRef<(peerId: string) => void>(() => undefined);
@@ -55,7 +57,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const [pushToTalkActive, setPushToTalkActive] = useState(false);
 
   const conferenceLog = useCallback((event: string, details: Record<string, unknown> = {}) => {
-    console.info('[Conference]', event, { local: socketRef.current?.id ?? null, roomId, ...details });
+    console.info('[Conference]', event, JSON.stringify({ local: socketRef.current?.id ?? null, roomId, ...details }));
   }, [roomId, socketRef]);
 
   const emitSignal = useCallback((to: string, data: ConferenceSignal) => {
@@ -71,9 +73,11 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
     await sender.replaceTrack(cameraEnabledRef.current && quality !== 'off' ? track : null);
     const effectiveQuality = cameraEnabledRef.current && track ? quality : 'off';
-    if (outgoingVideoStateRef.current.get(peerId) !== effectiveQuality) {
+    const previousQuality = outgoingVideoStateRef.current.get(peerId) ?? 'off';
+    if (previousQuality !== effectiveQuality) {
       conferenceLog(effectiveQuality === 'off' ? 'video:send-stop' : 'video:send-start', { peerId, quality: effectiveQuality, trackId: track?.id ?? null });
       outgoingVideoStateRef.current.set(peerId, effectiveQuality);
+      if (previousQuality === 'off' && effectiveQuality !== 'off') requestRenegotiationRef.current(peerId);
     }
     if (!track || quality === 'off') return;
     const parameters = sender.getParameters();
@@ -94,9 +98,11 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const track = remoteAudioRequestsRef.current.has(peerId) ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
     await sender.replaceTrack(track);
     const sending = Boolean(track);
-    if (outgoingAudioStateRef.current.get(peerId) !== sending) {
+    const wasSending = outgoingAudioStateRef.current.get(peerId) ?? false;
+    if (wasSending !== sending) {
       conferenceLog(sending ? 'audio:send-start' : 'audio:send-stop', { peerId, trackId: track?.id ?? null, enabled: track?.enabled ?? false });
       outgoingAudioStateRef.current.set(peerId, sending);
+      if (!wasSending && sending) requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog]);
 
@@ -178,11 +184,30 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     finally { makingOfferRef.current.delete(peerId); }
   }, [createPeer, emitSignal]);
 
+  requestRenegotiationRef.current = (peerId: string) => {
+    if (renegotiationTimersRef.current.has(peerId)) return;
+    const timer = window.setTimeout(() => {
+      renegotiationTimersRef.current.delete(peerId);
+      const pc = peersRef.current.get(peerId);
+      if (!pc || pc.connectionState === 'closed') return;
+      if (pc.signalingState !== 'stable' || makingOfferRef.current.has(peerId)) {
+        requestRenegotiationRef.current(peerId);
+        return;
+      }
+      conferenceLog('peer:renegotiate-for-track', { peerId });
+      void offerTo(peerId);
+    }, 180);
+    renegotiationTimersRef.current.set(peerId, timer);
+  };
+
   const closePeer = useCallback((peerId: string, forgetPreferences = false) => {
     conferenceLog('peer:close', { peerId, forgetPreferences });
     const retryTimer = reconnectTimersRef.current.get(peerId);
     if (retryTimer != null) window.clearTimeout(retryTimer);
     reconnectTimersRef.current.delete(peerId); reconnectAttemptsRef.current.delete(peerId);
+    const renegotiationTimer = renegotiationTimersRef.current.get(peerId);
+    if (renegotiationTimer != null) window.clearTimeout(renegotiationTimer);
+    renegotiationTimersRef.current.delete(peerId);
     outgoingAudioStateRef.current.delete(peerId); outgoingVideoStateRef.current.delete(peerId);
     peersRef.current.get(peerId)?.close(); peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId); makingOfferRef.current.delete(peerId);
     if (forgetPreferences) { remoteVideoRequestsRef.current.delete(peerId); remoteAudioRequestsRef.current.delete(peerId); }
@@ -319,6 +344,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   useEffect(() => {
     if (!roomId) {
       reconnectTimersRef.current.forEach((timer) => window.clearTimeout(timer)); reconnectTimersRef.current.clear(); reconnectAttemptsRef.current.clear();
+      renegotiationTimersRef.current.forEach((timer) => window.clearTimeout(timer)); renegotiationTimersRef.current.clear();
       peersRef.current.forEach((pc) => pc.close()); peersRef.current.clear(); makingOfferRef.current.clear(); remoteVideoRequestsRef.current.clear(); remoteAudioRequestsRef.current.clear(); pendingCandidatesRef.current.clear(); setRemoteStreams({}); setRemoteCameraEnabled({});
       localStreamRef.current?.getTracks().forEach((track) => track.stop()); localStreamRef.current = null; setLocalStream(null);
       setCameraEnabled(false); setMicrophoneEnabled(false);
@@ -354,6 +380,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     peersRef.current.forEach((pc) => pc.close());
     reconnectTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    renegotiationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
   }, []);
 
   return { localStream, remoteStreams, remoteCameraEnabled, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, setCamera, setMicrophone };
