@@ -55,6 +55,11 @@ export interface RoomUserLeftPayload {
   socketId: string;
 }
 
+export interface RoomMembersChangedPayload {
+  roomId: string;
+  members: RoomMember[];
+}
+
 export interface SignalData {
   type: 'offer' | 'answer' | 'candidate';
   sdp?: RTCSessionDescriptionInit;

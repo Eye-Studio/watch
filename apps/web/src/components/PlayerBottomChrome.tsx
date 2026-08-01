@@ -24,7 +24,7 @@ import { FitScreen } from '@mui/icons-material';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import AddReactionRoundedIcon from '@mui/icons-material/AddReactionRounded';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 interface SpeedDialActionItem {
   key: string;
@@ -116,6 +116,15 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
   const [reactionAnchor, setReactionAnchor] = useState<HTMLElement | null>(null);
+  const reactionCloseTimerRef = useRef<number | null>(null);
+  const keepReactionPickerOpen = () => {
+    if (reactionCloseTimerRef.current != null) window.clearTimeout(reactionCloseTimerRef.current);
+    reactionCloseTimerRef.current = null;
+  };
+  const scheduleReactionPickerClose = () => {
+    keepReactionPickerOpen();
+    reactionCloseTimerRef.current = window.setTimeout(() => setReactionAnchor(null), 180);
+  };
   const hasMobileOverflowActions = isMobile && (hasQualitySelector || hasAudioSelector);
   const shouldShowSpeedDial = speedDialActions.length > 0 || hasMobileOverflowActions;
 
@@ -621,9 +630,9 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           </Tooltip>
           {reactionsEnabled && <>
             <Tooltip title="Реакция" placement="top" arrow>
-              <IconButton size="small" onClick={(event) => setReactionAnchor(event.currentTarget)} sx={iconButtonSx}><AddReactionRoundedIcon /></IconButton>
+              <IconButton size="small" onMouseEnter={(event) => { keepReactionPickerOpen(); setReactionAnchor(event.currentTarget); }} onMouseLeave={scheduleReactionPickerClose} onClick={(event) => setReactionAnchor(event.currentTarget)} sx={iconButtonSx}><AddReactionRoundedIcon /></IconButton>
             </Tooltip>
-            <Popover open={Boolean(reactionAnchor)} anchorEl={reactionAnchor} onClose={() => setReactionAnchor(null)} anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }} slotProps={{ paper: { sx: { mb: 1, px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25 } } }}>
+            <Popover open={Boolean(reactionAnchor)} anchorEl={reactionAnchor} onClose={() => setReactionAnchor(null)} disableRestoreFocus anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }} slotProps={{ paper: { onMouseEnter: keepReactionPickerOpen, onMouseLeave: scheduleReactionPickerClose, sx: { mb: 1, px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25 } } }}>
               {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => { onReaction(reaction); setReactionAnchor(null); }} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
             </Popover>
           </>}

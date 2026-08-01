@@ -7,6 +7,7 @@ import type {
   RoomCreatedPayload,
   RoomUserJoinedPayload,
   RoomUserLeftPayload,
+  RoomMembersChangedPayload,
   SignalPayload,
   SourceType,
   WaiterRegisteredPayload,
@@ -250,6 +251,11 @@ export const useSocketLifecycle = ({
       webrtcLog('room:user_joined:', payload.socketId, 'localStream=', !!localStreamRef.current);
       if (!localStreamRef.current) return;
       await createOfferToPeer(payload.socketId);
+    });
+
+    socket.on('room:members_changed', (payload?: RoomMembersChangedPayload) => {
+      if (!payload?.roomId || payload.roomId !== roomIdRef.current || !Array.isArray(payload.members)) return;
+      setRoomMemberSocketIds(payload.members.map((member) => member.socketId).filter((id) => id !== socket.id));
     });
 
     socket.on('room:user_left', (payload?: RoomUserLeftPayload) => {

@@ -8,6 +8,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import {
   CinemaRoomService,
+  CinemaRoom,
   DeviceType,
   SourceType,
 } from './cinema-room.service';
@@ -120,6 +121,13 @@ export class SignalingGateway {
   ) {}
 
   private sessions = new Map<string, SocketSession>();
+
+  private emitRoomMembers(roomId: string, room: CinemaRoom) {
+    this.server.to(roomId).emit('room:members_changed', {
+      roomId,
+      members: this.publicRoom(room).members,
+    });
+  }
 
   private appLinkBase =
     process.env.APP_LINK_BASE ??
@@ -300,8 +308,10 @@ export class SignalingGateway {
       room.members.length === 1 && room.members[0]?.socketId === client.id;
 
     if (isWebrtcSource && isStreamAuthor && room.persistent) {
-      await this.cinemaRooms.removeMemberBySocket(session.roomId, client.id);
+      const updatedRoom = await this.cinemaRooms.removeMemberBySocket(session.roomId, client.id);
       await this.resetPersistentRoomToEmpty(session.roomId, session.deviceId);
+
+      if (updatedRoom) this.emitRoomMembers(session.roomId, updatedRoom);
 
       client.to(session.roomId).emit('room:user_left', {
         roomId: session.roomId,
@@ -359,6 +369,7 @@ export class SignalingGateway {
         client.id,
       );
       if (updatedRoom) {
+        this.emitRoomMembers(session.roomId, updatedRoom);
         this.server.to(session.roomId).emit('room:user_left', {
           roomId: session.roomId,
           deviceId: session.deviceId,
@@ -488,6 +499,7 @@ export class SignalingGateway {
       ...(await this.createInvitePayload(room.roomId)),
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
+    this.emitRoomMembers(room.roomId, updatedRoom);
   }
 
   @SubscribeMessage('room:join')
@@ -531,6 +543,7 @@ export class SignalingGateway {
       ...(await this.createInvitePayload(roomId)),
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
+    this.emitRoomMembers(roomId, updatedRoom);
 
     client.to(roomId).emit('room:user_joined', {
       roomId,
@@ -586,6 +599,7 @@ export class SignalingGateway {
 
     client.emit('room:left', { roomId });
     if (room) {
+      this.emitRoomMembers(roomId, room);
       client.to(roomId).emit('room:user_left', {
         roomId,
         deviceId: session.deviceId,
