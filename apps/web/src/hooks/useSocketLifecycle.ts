@@ -260,7 +260,7 @@ export const useSocketLifecycle = ({
       if (!payload?.roomId || payload.roomId !== roomIdRef.current || !Array.isArray(payload.members)) return;
       const peers = payload.members.map((member) => member.socketId).filter((id) => id !== socket.id);
       console.info('[Conference]', 'members:authoritative-snapshot', { local: socket.id, roomId: payload.roomId, peers });
-      setRoomMemberSocketIds(peers);
+      setRoomMemberSocketIds((current) => current.length === peers.length && current.every((id, index) => id === peers[index]) ? current : peers);
     });
 
     const membersSyncTimer = window.setInterval(() => {
