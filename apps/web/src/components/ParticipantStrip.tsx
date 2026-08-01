@@ -8,12 +8,29 @@ import VolumeOffRoundedIcon from '@mui/icons-material/VolumeOffRounded';
 import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded';
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
+import type { ConferenceTransport } from '../conference';
 
-const FaceVideo = ({ stream, muted, mirror = false, cameraOn = true, label, onClick, large = false }: { stream: MediaStream | null; muted: boolean; mirror?: boolean; cameraOn?: boolean; label: string; onClick?: () => void; large?: boolean }) => {
+type VideoTransport = ConferenceTransport | 'mixed' | null;
+
+const transportFrame = (transport: VideoTransport) => transport === 'turn'
+  ? { borderColor: '#4aa3ff', boxShadow: '0 0 0 1px rgba(74,163,255,.28), 0 0 14px rgba(74,163,255,.2)' }
+  : transport === 'stun'
+    ? { borderColor: '#42dc88', boxShadow: '0 0 0 1px rgba(66,220,136,.25), 0 0 14px rgba(66,220,136,.18)' }
+    : transport === 'mixed'
+      ? {
+          animation: 'conferenceMixedTransport 1.6s ease-in-out infinite',
+          '@keyframes conferenceMixedTransport': {
+            '0%, 100%': { borderColor: '#42dc88', boxShadow: '0 0 0 1px rgba(66,220,136,.25), 0 0 14px rgba(66,220,136,.18)' },
+            '50%': { borderColor: '#4aa3ff', boxShadow: '0 0 0 1px rgba(74,163,255,.28), 0 0 14px rgba(74,163,255,.2)' },
+          },
+        }
+      : {};
+
+const FaceVideo = ({ stream, muted, mirror = false, cameraOn = true, label, transport = null, onClick, large = false }: { stream: MediaStream | null; muted: boolean; mirror?: boolean; cameraOn?: boolean; label: string; transport?: VideoTransport; onClick?: () => void; large?: boolean }) => {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => { if (ref.current) { ref.current.srcObject = stream; void ref.current.play().catch(() => undefined); } }, [stream]);
   const hasVideo = cameraOn && Boolean(stream?.getVideoTracks().some((track) => track.enabled && track.readyState === 'live'));
-  return <Box onClick={onClick} sx={{ width: large ? { xs: 'calc(100vw - 24px)', sm: 'min(72vw, 860px)' } : { xs: 72, sm: 88 }, height: large ? 'auto' : { xs: 72, sm: 88 }, aspectRatio: large ? '4 / 3' : undefined, flex: '0 0 auto', position: 'relative', overflow: 'hidden', borderRadius: '12px', bgcolor: 'rgba(14,18,26,.92)', border: '1px solid rgba(255,255,255,.14)', cursor: onClick ? 'pointer' : undefined }}>
+  return <Box title={transport === 'turn' ? 'TURN relay' : transport === 'stun' ? 'Прямое соединение (STUN)' : transport === 'mixed' ? 'Смешанное соединение STUN / TURN' : undefined} onClick={onClick} sx={{ width: large ? { xs: 'calc(100vw - 24px)', sm: 'min(72vw, 860px)' } : { xs: 72, sm: 88 }, height: large ? 'auto' : { xs: 72, sm: 88 }, aspectRatio: large ? '4 / 3' : undefined, flex: '0 0 auto', position: 'relative', overflow: 'hidden', borderRadius: '12px', bgcolor: 'rgba(14,18,26,.92)', border: '2px solid rgba(255,255,255,.14)', cursor: onClick ? 'pointer' : undefined, ...transportFrame(transport) }}>
     <Box component="video" ref={ref} autoPlay playsInline muted={muted} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: hasVideo ? 'block' : 'none', transform: mirror ? 'scaleX(-1)' : undefined }}/>
     {!hasVideo && <Box sx={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center' }}><Typography fontWeight={850} color="rgba(255,255,255,.65)">{label.slice(0, 1).toUpperCase()}</Typography></Box>}
     <Typography variant="caption" sx={{ position: 'absolute', left: 5, right: 5, bottom: 3, color: '#fff', textShadow: '0 1px 4px #000', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</Typography>
@@ -30,11 +47,13 @@ export const ParticipantAudio = ({ peerIds, remoteStreams, muted }: { peerIds: s
   {peerIds.map((id) => <RemoteAudio key={`audio-${id}`} stream={remoteStreams[id] ?? null} muted={muted}/>)}
 </>;
 
-export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCameraEnabled, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, mutedForMe, fullVideoPeerId, onVisibleVideoPeersChange, onFullVideoPeerChange, onCameraToggle, onMicrophoneToggle, onMuteAllToggle }: {
+export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCameraEnabled, peerTransports, localVideoTransport, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, mutedForMe, fullVideoPeerId, onVisibleVideoPeersChange, onFullVideoPeerChange, onCameraToggle, onMicrophoneToggle, onMuteAllToggle }: {
   peerIds: string[];
   localStream: MediaStream | null;
   remoteStreams: Record<string, MediaStream>;
   remoteCameraEnabled: Record<string, boolean>;
+  peerTransports: Record<string, ConferenceTransport>;
+  localVideoTransport: VideoTransport;
   cameraEnabled: boolean;
   microphoneEnabled: boolean;
   microphonePermissionGranted: boolean;
@@ -57,13 +76,13 @@ export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCa
   const controlSx = { width: 36, height: 36, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', '&:hover': { bgcolor: 'rgba(255,255,255,.17)' } } as const;
   return <>
   {fullVideoPeerId && <Box onClick={() => onFullVideoPeerChange(null)} sx={{ position: 'fixed', inset: 0, zIndex: 1302, display: 'grid', placeItems: 'center', bgcolor: 'rgba(0,0,0,.34)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
-    <Box onClick={(event) => event.stopPropagation()}><FaceVideo large stream={remoteStreams[fullVideoPeerId] ?? null} muted cameraOn={remoteCameraEnabled[fullVideoPeerId] ?? false} label={`Зритель ${fullVideoPeerId.slice(-4)}`} onClick={() => onFullVideoPeerChange(null)}/></Box>
+    <Box onClick={(event) => event.stopPropagation()}><FaceVideo large stream={remoteStreams[fullVideoPeerId] ?? null} muted cameraOn={remoteCameraEnabled[fullVideoPeerId] ?? false} transport={peerTransports[fullVideoPeerId] ?? null} label={`Зритель ${fullVideoPeerId.slice(-4)}`} onClick={() => onFullVideoPeerChange(null)}/></Box>
   </Box>}
   <Box sx={{ position: 'fixed', left: '50%', bottom: 92, zIndex: 1303, transform: 'translateX(-50%)', maxWidth: 'calc(100vw - 24px)', p: 1, borderRadius: '16px', bgcolor: 'rgba(18,22,30,.58)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 16px 50px rgba(0,0,0,.34)' }} onPointerDown={(event) => event.stopPropagation()}>
     <Stack direction="row" spacing={1} alignItems="center">
-      <FaceVideo stream={localStream} muted mirror cameraOn={cameraEnabled} label="Вы"/>
+      <FaceVideo stream={localStream} muted mirror cameraOn={cameraEnabled} transport={localVideoTransport} label="Вы"/>
       {pageCount > 1 && <IconButton onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={safePage === 0} sx={controlSx}><ChevronLeftRoundedIcon/></IconButton>}
-      {visiblePeerIds.map((id) => <FaceVideo key={id} stream={remoteStreams[id] ?? null} muted cameraOn={remoteCameraEnabled[id] ?? false} label={`Зритель ${id.slice(-4)}`} onClick={() => onFullVideoPeerChange(id)}/>)}
+      {visiblePeerIds.map((id) => <FaceVideo key={id} stream={remoteStreams[id] ?? null} muted cameraOn={remoteCameraEnabled[id] ?? false} transport={peerTransports[id] ?? null} label={`Зритель ${id.slice(-4)}`} onClick={() => onFullVideoPeerChange(id)}/>)}
       {pageCount > 1 && <IconButton onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))} disabled={safePage === pageCount - 1} sx={controlSx}><ChevronRightRoundedIcon/></IconButton>}
       <Stack spacing={.5} sx={{ ml: .5 }}>
         <Stack direction="row" spacing={.5}>

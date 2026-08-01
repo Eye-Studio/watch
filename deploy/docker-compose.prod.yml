@@ -1,4 +1,23 @@
 services:
+  coturn:
+    image: coturn/coturn:4.6
+    network_mode: "host"
+    command: >
+      -n
+      --log-file=stdout
+      --listening-port=${TURN_PORT:-3480}
+      --alt-listening-port=${TURN_ALT_PORT:-3481}
+      --min-port=${TURN_MIN_PORT:-40000}
+      --max-port=${TURN_MAX_PORT:-44999}
+      --fingerprint
+      --realm=${PROJECT_WATCH_DOMAIN}
+      --server-name=${TURN_PUBLIC_HOST}
+      --use-auth-secret
+      --static-auth-secret=${TURN_AUTH_SECRET}
+      --lt-cred-mech
+      --no-cli
+    restart: unless-stopped
+
   backend:
     image: ghcr.io/${GHCR_OWNER}/${GHCR_REPO}-backend:${IMAGE_TAG}
     environment:
@@ -19,6 +38,9 @@ services:
       YANDEX_CLIENT_SECRET: ${YANDEX_CLIENT_SECRET}
       VK_CLIENT_ID: ${VK_CLIENT_ID}
       VK_CLIENT_SECRET: ${VK_CLIENT_SECRET}
+      TURN_PUBLIC_HOST: ${TURN_PUBLIC_HOST}
+      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET}
+      TURN_PORT: ${TURN_PORT:-3480}
     depends_on:
       redis:
         condition: service_healthy

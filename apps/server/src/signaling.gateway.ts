@@ -14,6 +14,7 @@ import {
 } from './cinema-room.service';
 import { AccountsService } from './accounts.service';
 import { SessionService } from './session.service';
+import { createHmac } from 'node:crypto';
 
 interface SignalPayload {
   to: string;
@@ -1045,6 +1046,27 @@ export class SignalingGateway {
       from: client.id,
       data: payload.data,
     });
+  }
+
+  @SubscribeMessage('participant:turn-credentials')
+  handleParticipantTurnCredentials(@ConnectedSocket() client: Socket) {
+    const session = this.sessions.get(client.id);
+    const secret = process.env.TURN_AUTH_SECRET;
+    const host = process.env.TURN_PUBLIC_HOST;
+    if (!session?.roomId || !secret || !host) return null;
+    const ttlSec = 24 * 60 * 60;
+    const username = `${Math.floor(Date.now() / 1000) + ttlSec}:${client.id}`;
+    const credential = createHmac('sha1', secret).update(username).digest('base64');
+    const port = Number(process.env.TURN_PORT ?? 3480);
+    return {
+      urls: [
+        `turn:${host}:${port}?transport=udp`,
+        `turn:${host}:${port}?transport=tcp`,
+      ],
+      username,
+      credential,
+      ttlSec,
+    };
   }
 
   @SubscribeMessage('room:reaction')

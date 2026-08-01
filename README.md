@@ -78,3 +78,4 @@ Then deploys to your server via SSH using `deploy/docker-compose.prod.yml`.
 - `SSH_KEY`
 - `GHCR_PAT`
 - `REDIS_URL` (optional; if absent, local Redis container is used)
+- `TURN_AUTH_SECRET` (long random value shared only by the backend and coturn; browsers receive temporary HMAC credentials after three failed direct connection attempts)

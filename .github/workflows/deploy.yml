@@ -209,6 +209,12 @@ jobs:
             YANDEX_CLIENT_SECRET=${{ secrets.YANDEX_CLIENT_SECRET }}
             VK_CLIENT_ID=${{ secrets.VK_CLIENT_ID }}
             VK_CLIENT_SECRET=${{ secrets.VK_CLIENT_SECRET }}
+            TURN_PUBLIC_HOST=${{ vars.PROJECT_WATCH_DOMAIN }}
+            TURN_AUTH_SECRET=${{ secrets.TURN_AUTH_SECRET }}
+            TURN_PORT=3480
+            TURN_ALT_PORT=3481
+            TURN_MIN_PORT=40000
+            TURN_MAX_PORT=44999
             EOF
 
             echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ vars.GHCR_OWNER }}" --password-stdin

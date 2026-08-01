@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
-import { createConferencePeerState, negotiationOwner, peerNeedsConnection, type ConferencePeerState, type MediaKind } from './model';
+import { createConferencePeerState, negotiationOwner, peerNeedsConnection, type ConferencePeerState, type ConferenceTransport, type MediaKind } from './model';
+import { selectedIceTransport } from './iceTransport';
 import { describeConferenceSignal, type ConferenceSignal, type ConferenceSignalPayload } from './protocol';
 import { inboundRtpBytes } from './rtpHealth';
 
-const iceServers: RTCIceServer[] = [
+const stunIceServers: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:global.stun.twilio.com:3478' },
 ];
+
+type TurnCredentials = RTCIceServer & { ttlSec: number };
 
 export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, receiveAudio, onError }: {
   socketRef: React.RefObject<Socket | null> | { current: Socket | null };
@@ -22,7 +25,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const peersRef = useRef(new Map<string, RTCPeerConnection>());
   const makingOfferRef = useRef(new Set<string>());
   const reconnectTimersRef = useRef(new Map<string, number>());
+  const connectionWatchdogsRef = useRef(new Map<string, number>());
+  const transportPollTimersRef = useRef(new Map<string, number>());
   const reconnectAttemptsRef = useRef(new Map<string, number>());
+  const fallbackFailuresRef = useRef(new Map<string, number>());
+  const turnFallbackPeersRef = useRef(new Set<string>());
+  const turnServersRef = useRef<RTCIceServer[]>([]);
+  const turnLoadRef = useRef<Promise<boolean> | null>(null);
   const renegotiationTimersRef = useRef(new Map<string, number>());
   const requestRenegotiationRef = useRef<(peerId: string) => void>(() => undefined);
   const peerStatesRef = useRef(new Map<string, ConferencePeerState>());
@@ -43,6 +52,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
   const [remoteCameraEnabled, setRemoteCameraEnabled] = useState<Record<string, boolean>>({});
+  const [peerTransports, setPeerTransports] = useState<Record<string, ConferenceTransport>>({});
+  const [localVideoTransport, setLocalVideoTransport] = useState<ConferenceTransport | 'mixed' | null>(null);
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [microphoneEnabled, setMicrophoneEnabled] = useState(false);
   const [microphonePermissionGranted, setMicrophonePermissionGranted] = useState(false);
@@ -59,6 +70,64 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     peerStatesRef.current.set(peerId, created);
     return created;
   }, []);
+
+  const syncLocalVideoTransport = useCallback(() => {
+    const transports = new Set(Array.from(peerStatesRef.current.values())
+      .filter((peer) => peer.send.video.enabled !== 'off')
+      .map((peer) => peer.transport)
+      .filter((transport): transport is 'stun' | 'turn' => transport === 'stun' || transport === 'turn'));
+    const next = transports.size > 1 ? 'mixed' : transports.values().next().value ?? null;
+    setLocalVideoTransport((current) => current === next ? current : next);
+  }, []);
+
+  const publishPeerTransport = useCallback((peerId: string, transport: ConferenceTransport) => {
+    stateFor(peerId).transport = transport;
+    setPeerTransports((current) => current[peerId] === transport ? current : { ...current, [peerId]: transport });
+    syncLocalVideoTransport();
+  }, [stateFor, syncLocalVideoTransport]);
+
+  const monitorPeerTransport = useCallback((peerId: string, pc: RTCPeerConnection) => {
+    const previous = transportPollTimersRef.current.get(peerId);
+    if (previous != null) window.clearTimeout(previous);
+    const poll = async () => {
+      if (peersRef.current.get(peerId) !== pc || pc.connectionState === 'closed') return;
+      const transport = await selectedIceTransport(pc).catch(() => null);
+      if (transport) publishPeerTransport(peerId, transport);
+      transportPollTimersRef.current.set(peerId, window.setTimeout(() => { void poll(); }, 2000));
+    };
+    void poll();
+  }, [publishPeerTransport]);
+
+  const loadTurnServers = useCallback(async () => {
+    if (turnServersRef.current.length) return true;
+    if (turnLoadRef.current) return turnLoadRef.current;
+    const socket = socketRef.current;
+    if (!socket) return false;
+    turnLoadRef.current = socket.timeout(4000).emitWithAck('participant:turn-credentials')
+      .then((response: TurnCredentials | null) => {
+        if (!response?.urls || !response.username || !response.credential) return false;
+        turnServersRef.current = [{ urls: response.urls, username: response.username, credential: response.credential }];
+        conferenceLog('turn:credentials-loaded', { ttlSec: response.ttlSec });
+        return true;
+      })
+      .catch(() => false)
+      .finally(() => { turnLoadRef.current = null; });
+    return turnLoadRef.current;
+  }, [conferenceLog, socketRef]);
+
+  const recordConnectionFailure = useCallback(async (peerId: string, reason: string) => {
+    const failures = (fallbackFailuresRef.current.get(peerId) ?? 0) + 1;
+    fallbackFailuresRef.current.set(peerId, failures);
+    conferenceLog('peer:stun-failure', { peerId, failures, reason });
+    if (failures < 3 || turnFallbackPeersRef.current.has(peerId)) return false;
+    if (!await loadTurnServers()) {
+      conferenceLog('turn:unavailable', { peerId });
+      return false;
+    }
+    turnFallbackPeersRef.current.add(peerId);
+    conferenceLog('turn:fallback-enabled', { peerId, failures });
+    return true;
+  }, [conferenceLog, loadTurnServers]);
 
   const clearReceiptWatch = useCallback((peerId: string, kind: 'audio' | 'video') => {
     const key = `${peerId}:${kind}`;
@@ -84,17 +153,23 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         watchForReceipt(peerId, kind);
         return;
       }
-      const pc = peersRef.current.get(peerId);
-      peer.send.audio.enabled = false; peer.send.audio.active = false;
-      peer.send.video.enabled = 'off'; peer.send.video.active = false;
-      peer.receive.audio.active = false; peer.receive.video.active = false;
-      receiptAttemptsRef.current.delete(key);
-      pc?.close(); peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId); makingOfferRef.current.delete(peerId);
-      setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
-      window.setTimeout(() => reconcilePeerRef.current(peerId), 300);
+      void (async () => {
+        await recordConnectionFailure(peerId, `${kind}:no-rtp-receipt`);
+        const pc = peersRef.current.get(peerId);
+        peer.send.audio.enabled = false; peer.send.audio.active = false;
+        peer.send.video.enabled = 'off'; peer.send.video.active = false;
+        peer.receive.audio.active = false; peer.receive.video.active = false;
+        receiptAttemptsRef.current.delete(key);
+        const connectionWatchdog = connectionWatchdogsRef.current.get(peerId);
+        if (connectionWatchdog != null) window.clearTimeout(connectionWatchdog);
+        connectionWatchdogsRef.current.delete(peerId);
+        pc?.close(); peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId); makingOfferRef.current.delete(peerId);
+        setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
+        window.setTimeout(() => reconcilePeerRef.current(peerId), 300);
+      })();
     }, 3000);
     receiptTimersRef.current.set(key, timer);
-  }, [conferenceLog, stateFor]);
+  }, [conferenceLog, recordConnectionFailure, stateFor]);
 
   const emitSignal = useCallback((to: string, data: ConferenceSignal) => {
     if (data.type !== 'candidate') conferenceLog('signal:send', { to, ...describeConferenceSignal(data) });
@@ -119,6 +194,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
           conferenceLog(`${kind}:receive-start`, { peerId, trackId: receiver.track.id, source: 'rtp-stats' });
           emitSignal(peerId, { type: 'media-receipt', kind, receiving: true });
         }
+        fallbackFailuresRef.current.delete(peerId);
         inboundRtpTimersRef.current.delete(key);
         return;
       }
@@ -141,6 +217,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       conferenceLog(effectiveQuality === 'off' ? 'video:send-disabled' : 'video:send-enabled', { peerId, quality: effectiveQuality, trackId: track?.id ?? null });
       peer.send.video.enabled = effectiveQuality;
       if (effectiveQuality === 'off') peer.send.video.active = false;
+      syncLocalVideoTransport();
       if (previousQuality === 'off' && effectiveQuality !== 'off') { requestRenegotiationRef.current(peerId); watchForReceipt(peerId, 'video'); }
       if (effectiveQuality === 'off') clearReceiptWatch(peerId, 'video');
     }
@@ -154,7 +231,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const thumbnailScale = Math.max(width / (landscape ? 160 : 120), height / (landscape ? 120 : 160), 1);
     parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
     await sender.setParameters(parameters).catch(() => undefined);
-  }, [clearReceiptWatch, conferenceLog, stateFor, watchForReceipt]);
+  }, [clearReceiptWatch, conferenceLog, stateFor, syncLocalVideoTransport, watchForReceipt]);
 
   const configureAudioSender = useCallback(async (peerId: string) => {
     const pc = peersRef.current.get(peerId);
@@ -177,13 +254,15 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const createPeer = useCallback((peerId: string) => {
     const existing = peersRef.current.get(peerId);
     if (existing) return existing;
-    const pc = new RTCPeerConnection({ iceServers });
-    conferenceLog('peer:create', { peerId });
+    const relay = turnFallbackPeersRef.current.has(peerId) && turnServersRef.current.length > 0;
+    const pc = new RTCPeerConnection({ iceServers: relay ? turnServersRef.current : stunIceServers, iceTransportPolicy: relay ? 'relay' : 'all' });
+    conferenceLog('peer:create', { peerId, transport: relay ? 'turn' : 'stun' });
     const video = pc.addTransceiver('video', { direction: 'sendrecv' });
     const audio = pc.addTransceiver('audio', { direction: 'sendrecv' });
     const stream = localStreamRef.current;
     const peer = stateFor(peerId);
     peer.connection = 'connecting';
+    publishPeerTransport(peerId, 'connecting');
     void audio.sender.replaceTrack(peer.send.audio.requested ? stream?.getAudioTracks()[0] ?? null : null);
     const requestedQuality = peer.send.video.requested;
     void video.sender.replaceTrack(cameraEnabledRef.current && requestedQuality !== 'off' ? stream?.getVideoTracks()[0] ?? null : null);
@@ -214,6 +293,9 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       peer.connection = pc.connectionState === 'new' ? 'connecting' : pc.connectionState;
       conferenceLog('peer:connection-state', { peerId, state: pc.connectionState });
       if (pc.connectionState === 'connected') {
+        const connectionWatchdog = connectionWatchdogsRef.current.get(peerId);
+        if (connectionWatchdog != null) window.clearTimeout(connectionWatchdog);
+        connectionWatchdogsRef.current.delete(peerId);
         const retryTimer = reconnectTimersRef.current.get(peerId);
         if (retryTimer != null) window.clearTimeout(retryTimer);
         reconnectTimersRef.current.delete(peerId); reconnectAttemptsRef.current.delete(peerId);
@@ -222,28 +304,48 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         emitSignal(peerId, { type: 'media-state', camera: cameraEnabledRef.current });
         void configureVideoSender(peerId);
         void configureAudioSender(peerId);
+        monitorPeerTransport(peerId, pc);
       }
+      if (pc.connectionState !== 'connected' && pc.connectionState !== 'closed') publishPeerTransport(peerId, 'connecting');
       if (!['failed', 'disconnected'].includes(pc.connectionState) || reconnectTimersRef.current.has(peerId)) return;
+      const connectionWatchdog = connectionWatchdogsRef.current.get(peerId);
+      if (connectionWatchdog != null) window.clearTimeout(connectionWatchdog);
+      connectionWatchdogsRef.current.delete(peerId);
       const attempt = reconnectAttemptsRef.current.get(peerId) ?? 0;
       reconnectAttemptsRef.current.set(peerId, attempt + 1);
       const delay = pc.connectionState === 'failed' ? Math.min(500 * (2 ** attempt), 5000) : 2500;
       const timer = window.setTimeout(() => {
         reconnectTimersRef.current.delete(peerId);
         if (peersRef.current.get(peerId) !== pc || pc.connectionState === 'connected') return;
-        pc.close(); peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId); makingOfferRef.current.delete(peerId);
-        setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
-        reconcilePeerRef.current(peerId);
+        void (async () => {
+          await recordConnectionFailure(peerId, `ice:${pc.connectionState}`);
+          pc.close(); peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId); makingOfferRef.current.delete(peerId);
+          setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
+          reconcilePeerRef.current(peerId);
+        })();
       }, delay);
       reconnectTimersRef.current.set(peerId, timer);
     };
     pc.onsignalingstatechange = () => conferenceLog('peer:signaling-state', { peerId, state: pc.signalingState });
     pc.oniceconnectionstatechange = () => conferenceLog('peer:ice-state', { peerId, state: pc.iceConnectionState });
     peersRef.current.set(peerId, pc);
+    const watchdog = window.setTimeout(() => {
+      if (connectionWatchdogsRef.current.get(peerId) !== watchdog) return;
+      connectionWatchdogsRef.current.delete(peerId);
+      if (peersRef.current.get(peerId) !== pc || pc.connectionState === 'connected' || pc.connectionState === 'closed') return;
+      void (async () => {
+        await recordConnectionFailure(peerId, `watchdog:${pc.connectionState}/${pc.iceConnectionState}`);
+        pc.close(); peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId); makingOfferRef.current.delete(peerId);
+        setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
+        reconcilePeerRef.current(peerId);
+      })();
+    }, 12000);
+    connectionWatchdogsRef.current.set(peerId, watchdog);
     const requested = fullVideoPeerIdRef.current === peerId ? 'full' : visibleVideoPeerIdsRef.current.includes(peerId) ? 'thumbnail' : 'off';
     emitSignal(peerId, { type: 'media-preferences', video: requested, audio: receiveAudioRef.current });
     emitSignal(peerId, { type: 'media-state', camera: cameraEnabledRef.current });
     return pc;
-  }, [conferenceLog, configureAudioSender, configureVideoSender, emitSignal, monitorInboundRtp, stateFor]);
+  }, [conferenceLog, configureAudioSender, configureVideoSender, emitSignal, monitorInboundRtp, monitorPeerTransport, publishPeerTransport, recordConnectionFailure, stateFor]);
 
   const offerTo = useCallback(async (peerId: string) => {
     if (makingOfferRef.current.has(peerId)) return;
@@ -294,6 +396,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const renegotiationTimer = renegotiationTimersRef.current.get(peerId);
     if (renegotiationTimer != null) window.clearTimeout(renegotiationTimer);
     renegotiationTimersRef.current.delete(peerId);
+    const connectionWatchdog = connectionWatchdogsRef.current.get(peerId);
+    if (connectionWatchdog != null) window.clearTimeout(connectionWatchdog);
+    connectionWatchdogsRef.current.delete(peerId);
+    const transportPollTimer = transportPollTimersRef.current.get(peerId);
+    if (transportPollTimer != null) window.clearTimeout(transportPollTimer);
+    transportPollTimersRef.current.delete(peerId);
     const peer = stateFor(peerId);
     peer.connection = 'closed'; peer.send.audio.enabled = false; peer.send.audio.active = false; peer.send.video.enabled = 'off'; peer.send.video.active = false;
     clearReceiptWatch(peerId, 'audio'); clearReceiptWatch(peerId, 'video');
@@ -303,9 +411,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       if (timer != null) window.clearTimeout(timer); inboundRtpTimersRef.current.delete(key);
     });
     if (forgetPreferences) peerStatesRef.current.delete(peerId);
+    if (forgetPreferences) { fallbackFailuresRef.current.delete(peerId); turnFallbackPeersRef.current.delete(peerId); }
     setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
     setRemoteCameraEnabled((current) => { const next = { ...current }; delete next[peerId]; return next; });
-  }, [clearReceiptWatch, conferenceLog, stateFor]);
+    setPeerTransports((current) => { const next = { ...current }; delete next[peerId]; return next; });
+    syncLocalVideoTransport();
+  }, [clearReceiptWatch, conferenceLog, stateFor, syncLocalVideoTransport]);
 
   reconcilePeerRef.current = (peerId: string) => {
     if (!roomId || !peerSocketIdsRef.current.includes(peerId) || peersRef.current.has(peerId)) return;
@@ -315,7 +426,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (!peerNeedsConnection(peer)) return;
     emitSignal(peerId, { type: 'media-preferences', video, audio: receiveAudioRef.current });
     createPeer(peerId);
-    if (negotiationOwner(socketRef.current?.id ?? '', peerId)) void offerTo(peerId);
+    requestRenegotiationRef.current(peerId);
   };
 
   const ensureTrack = useCallback(async (kind: 'audio' | 'video') => {
@@ -388,6 +499,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       conferenceLog(`${data.kind}:send-${data.receiving ? 'start' : 'stop'}`, { peerId: from, source: 'remote-rtp-receipt' });
       if (data.receiving) clearReceiptWatch(from, data.kind);
       else watchForReceipt(from, data.kind);
+      if ((!peer.send.audio.enabled || peer.send.audio.active) && (peer.send.video.enabled === 'off' || peer.send.video.active)) fallbackFailuresRef.current.delete(from);
       return;
     }
     if (data.type === 'renegotiation-request') {
@@ -456,9 +568,11 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   useEffect(() => {
     if (!roomId) {
       reconnectTimersRef.current.forEach((timer) => window.clearTimeout(timer)); reconnectTimersRef.current.clear(); reconnectAttemptsRef.current.clear();
+      connectionWatchdogsRef.current.forEach((timer) => window.clearTimeout(timer)); connectionWatchdogsRef.current.clear();
+      transportPollTimersRef.current.forEach((timer) => window.clearTimeout(timer)); transportPollTimersRef.current.clear();
       renegotiationTimersRef.current.forEach((timer) => window.clearTimeout(timer)); renegotiationTimersRef.current.clear();
       receiptTimersRef.current.forEach((timer) => window.clearTimeout(timer)); receiptTimersRef.current.clear(); receiptAttemptsRef.current.clear();
-      peersRef.current.forEach((pc) => pc.close()); peersRef.current.clear(); makingOfferRef.current.clear(); peerStatesRef.current.clear(); pendingCandidatesRef.current.clear(); setRemoteStreams({}); setRemoteCameraEnabled({});
+      peersRef.current.forEach((pc) => pc.close()); peersRef.current.clear(); makingOfferRef.current.clear(); peerStatesRef.current.clear(); fallbackFailuresRef.current.clear(); turnFallbackPeersRef.current.clear(); turnServersRef.current = []; pendingCandidatesRef.current.clear(); setRemoteStreams({}); setRemoteCameraEnabled({}); setPeerTransports({}); setLocalVideoTransport(null);
       localStreamRef.current?.getTracks().forEach((track) => track.stop()); localStreamRef.current = null; setLocalStream(null);
       setCameraEnabled(false); setMicrophoneEnabled(false);
       return;
@@ -493,10 +607,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     peersRef.current.forEach((pc) => pc.close());
     reconnectTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    connectionWatchdogsRef.current.forEach((timer) => window.clearTimeout(timer));
+    transportPollTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     renegotiationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     receiptTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     inboundRtpTimersRef.current.forEach((timer) => window.clearTimeout(timer));
   }, []);
 
-  return { localStream, remoteStreams, remoteCameraEnabled, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, setCamera, setMicrophone };
+  return { localStream, remoteStreams, remoteCameraEnabled, peerTransports, localVideoTransport, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, setCamera, setMicrophone };
 };

@@ -1805,6 +1805,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           localStream={participantMedia.localStream}
           remoteStreams={participantMedia.remoteStreams}
           remoteCameraEnabled={participantMedia.remoteCameraEnabled}
+          peerTransports={participantMedia.peerTransports}
+          localVideoTransport={participantMedia.localVideoTransport}
           cameraEnabled={participantMedia.cameraEnabled}
           microphoneEnabled={participantMedia.microphoneEnabled}
           microphonePermissionGranted={participantMedia.microphonePermissionGranted}
