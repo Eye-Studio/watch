@@ -19,8 +19,11 @@ export class AdminController {
   ) {}
 
   private assertAuthorized(request: Request) {
-    const expectedUser = 'admin';
-    const expectedPassword = 'EErftnatnA';
+    const expectedUser = process.env.ADMIN_LOGIN;
+    const expectedPassword = process.env.ADMIN_PASSWORD;
+    if (!expectedUser || !expectedPassword) {
+      throw new UnauthorizedException('Admin authentication is not configured');
+    }
     const header = request.headers.authorization ?? '';
     if (!header.startsWith('Basic ')) {
       throw new UnauthorizedException('Authentication required');

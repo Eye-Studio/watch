@@ -203,6 +203,9 @@ jobs:
             PROJECT_WATCH_PORT=${{ vars.PROJECT_WATCH_PORT }}
             ROOM_STATE_TTL_SEC=${{ vars.ROOM_STATE_TTL_SEC }}
             REDIS_URL=${{ secrets.REDIS_URL }}
+            ADMIN_LOGIN=${{ secrets.ADMIN_LOGIN }}
+            ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
+            SESSION_SECRET=${{ secrets.SESSION_SECRET }}
             GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
             GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
             YANDEX_CLIENT_ID=${{ secrets.YANDEX_CLIENT_ID }}
