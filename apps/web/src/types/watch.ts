@@ -6,6 +6,8 @@ export interface RoomMember {
   socketId: string;
   deviceType: DeviceType;
   userName?: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface JoinedRoomPayload {
@@ -47,6 +49,8 @@ export interface RoomUserJoinedPayload {
   socketId: string;
   deviceType: DeviceType;
   userName?: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface RoomUserLeftPayload {

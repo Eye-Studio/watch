@@ -484,6 +484,8 @@ export class SignalingGateway {
       socketId: client.id,
       deviceType,
       userName,
+      displayName: owner?.displayName ?? null,
+      avatarUrl: owner?.avatarUrl ?? null,
     });
     if (!updatedRoom) {
       this.emitError(client, 'ROOM_CREATE_FAILED', 'Failed to create room');
@@ -537,18 +539,21 @@ export class SignalingGateway {
       return;
     }
 
+    const session = this.sessions.get(client.id);
+    const memberProfile = session?.userId ? await this.accounts.getUser(session.userId) : null;
     let updatedRoom = await this.cinemaRooms.addMember(roomId, {
       deviceId,
       socketId: client.id,
       deviceType,
       userName,
+      displayName: memberProfile?.displayName ?? null,
+      avatarUrl: memberProfile?.avatarUrl ?? null,
     });
     if (!updatedRoom) {
       this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
       return;
     }
 
-    const session = this.sessions.get(client.id);
     if (!updatedRoom.ownerUserId && updatedRoom.members.length === 1 && session?.userId) {
       const owner = await this.accounts.getUser(session.userId);
       if (owner) updatedRoom = await this.cinemaRooms.claimOwnerIfMissing(roomId, owner) ?? updatedRoom;
@@ -576,6 +581,8 @@ export class SignalingGateway {
       socketId: client.id,
       deviceType,
       userName,
+      displayName: memberProfile?.displayName ?? null,
+      avatarUrl: memberProfile?.avatarUrl ?? null,
     });
   }
 
@@ -768,10 +775,14 @@ export class SignalingGateway {
       return;
     }
 
+    const claimedSession = this.sessions.get(claimedWaiter.socketId);
+    const claimedProfile = claimedSession?.userId ? await this.accounts.getUser(claimedSession.userId) : null;
     const room = await this.cinemaRooms.addMember(roomId, {
       deviceId: claimedWaiter.deviceId,
       socketId: claimedWaiter.socketId,
       deviceType: claimedWaiter.deviceType,
+      displayName: claimedProfile?.displayName ?? null,
+      avatarUrl: claimedProfile?.avatarUrl ?? null,
     });
     if (!room) {
       this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
@@ -816,6 +827,8 @@ export class SignalingGateway {
       deviceId: claimedWaiter.deviceId,
       socketId: claimedWaiter.socketId,
       deviceType: claimedWaiter.deviceType,
+      displayName: claimedProfile?.displayName ?? null,
+      avatarUrl: claimedProfile?.avatarUrl ?? null,
     });
   }
 

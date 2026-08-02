@@ -28,7 +28,16 @@ export class AuthController {
     return res.send(`<!doctype html><html><head><meta charset="utf-8"><title>Watch</title></head><body><script>try{window.opener&&window.opener.postMessage(${payload},${JSON.stringify(origin)})}catch{}setTimeout(()=>window.close(),150)</script></body></html>`);
   }
   @Get('api/me')
-  async me(@Req() req: Request) { const id = await this.userId(req); return { user: await this.accounts.getUser(id), devices: await this.accounts.listDevices(id) }; }
+  async me(@Req() req: Request) {
+    const id = await this.userId(req);
+    const [user, devices] = await Promise.all([this.accounts.getUser(id), this.accounts.listDevices(id)]);
+    const devicesWithPresence = await Promise.all(devices.map(async (device) => {
+      const raw = await this.redis.getClient().get(`cinema:v1:device:${device.id}`);
+      const presence = raw ? JSON.parse(raw) as { state?: string; socketId?: string } : null;
+      return { ...device, online: Boolean(presence?.socketId) && presence?.state !== 'offline' };
+    }));
+    return { user, devices: devicesWithPresence };
+  }
   @Post('api/devices/current')
   async registerCurrentDevice(@Body() body: {
     deviceId?: string; name?: string; type?: 'pwa' | 'ios' | 'android' | 'tv' | 'unknown';

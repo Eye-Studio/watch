@@ -36,6 +36,7 @@ import { SvgLogo } from './components/SvgLogo';
 import { useAppUiStore } from './stores/useAppUiStore';
 import { lightTheme } from './theme/watchTheme';
 import type {
+  RoomMember,
   SourceType,
 } from './types/watch';
 import {
@@ -141,6 +142,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
   const [socialUnread, setSocialUnread] = useState(0);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
+  const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
   const [participantsVisible, setParticipantsVisible] = useState(false);
   const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
   const [participantFullVideoPeerId, setParticipantFullVideoPeerId] = useState<string | null>(null);
@@ -1326,6 +1328,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setRoomPersistent,
     setRoomOwner,
     setRoomMemberSocketIds,
+    setRoomMembers,
     setSourceType,
     setSourceMediaUrl,
     setSourcePublisherSocketId,
@@ -1801,6 +1804,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           {participantsVisible && roomId && (
             <ParticipantStrip
               peerIds={roomMemberSocketIds}
+              members={roomMembers}
+              localAvatarUrl={authUser?.avatarUrl ?? null}
               localStream={participantMedia.localStream}
               remoteStreams={participantMedia.remoteStreams}
               remoteCameraEnabled={participantMedia.remoteCameraEnabled}

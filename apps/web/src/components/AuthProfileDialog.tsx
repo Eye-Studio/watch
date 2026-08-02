@@ -39,7 +39,7 @@ export type WatchUser = {
   avatarUrl: string | null;
 };
 
-type Device = { id: string; name: string; type: string; platform?: 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'unknown'; client?: 'app' | 'pwa' | 'chrome' | 'yandex' | 'safari' | 'firefox' | 'edge' | 'browser'; formFactor?: 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car'; lastSeenAt: number };
+type Device = { id: string; name: string; type: string; platform?: 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'unknown'; client?: 'app' | 'pwa' | 'chrome' | 'yandex' | 'safari' | 'firefox' | 'edge' | 'browser'; formFactor?: 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car'; lastSeenAt: number; online?: boolean };
 type Room = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number };
 type Social = { following: WatchUser[]; followers: WatchUser[]; friends: WatchUser[]; incoming: WatchUser[]; outgoing: WatchUser[]; visited: WatchUser[]; visitors: WatchUser[]; rooms: Room[] };
 
@@ -79,10 +79,19 @@ const DeviceIcon = ({ device }: { device: Device }) => {
   const MainIcon = device.formFactor === 'projector' ? IconDeviceProjector : device.formFactor === 'car' ? IconCar : device.formFactor === 'tv' ? IconDeviceTv : device.formFactor === 'desktop' ? IconDeviceLaptop : device.formFactor === 'tablet' ? IconDeviceTablet : device.formFactor === 'phone' ? IconDeviceMobile : device.type === 'tv' ? IconDeviceTv : IconDeviceMobile;
   const PlatformIcon = device.platform === 'android' ? IconBrandAndroid : device.platform === 'ios' || device.platform === 'macos' ? IconBrandApple : device.platform === 'windows' ? IconBrandWindows : device.platform === 'linux' ? IconBrandUbuntu : IconBrowser;
   const ClientIcon = ({ chrome: IconBrandChrome, yandex: IconBrandYandex, safari: IconBrandSafari, firefox: IconBrandFirefox, edge: IconBrandEdge, pwa: IconBrowser, app: IconApps, browser: IconBrowser } as const)[device.client ?? 'browser'];
-  return <Box sx={{ width: 46, height: 42, position: 'relative', flex: '0 0 auto', display: 'grid', placeItems: 'center', borderRadius: '12px', bgcolor: 'rgba(255,255,255,.08)' }}>
-    <MainIcon size={27} stroke={1.7} color="rgba(255,255,255,.88)"/>
-    <Box sx={{ position: 'absolute', left: 1, bottom: 0, width: 17, height: 17, display: 'grid', placeItems: 'center', borderRadius: '50%', bgcolor: 'rgba(10,13,19,.92)' }}><PlatformIcon size={13} stroke={1.9}/></Box>
-    <Box sx={{ position: 'absolute', right: 1, bottom: 0, width: 17, height: 17, display: 'grid', placeItems: 'center', borderRadius: '50%', bgcolor: 'rgba(10,13,19,.92)' }}><ClientIcon size={13} stroke={1.9}/></Box>
+  const native = device.client === 'app' || device.type === 'ios' || device.type === 'android' || device.type === 'tv';
+  return <Box sx={{ width: 48, height: 48, position: 'relative', flex: '0 0 auto', borderRadius: '50%', bgcolor: 'rgba(255,255,255,.09)', border: '1px solid rgba(255,255,255,.08)' }}>
+    {native ? <>
+      <Box sx={{ position: 'absolute', left: 6, top: 0, bottom: 0, display: 'grid', placeItems: 'center' }}><MainIcon size={20} stroke={1.7}/></Box>
+      <Box sx={{ position: 'absolute', right: 6, top: 0, bottom: 0, display: 'grid', placeItems: 'center' }}><PlatformIcon size={18} stroke={1.8}/></Box>
+    </> : <>
+      <Box sx={{ position: 'absolute', left: 0, right: 0, top: 4, display: 'grid', placeItems: 'center' }}><MainIcon size={21} stroke={1.7}/></Box>
+      <Box sx={{ position: 'absolute', left: 7, bottom: 5, display: 'grid', placeItems: 'center' }}><PlatformIcon size={15} stroke={1.8}/></Box>
+      <Box sx={{ position: 'absolute', right: 7, bottom: 5, display: 'grid', placeItems: 'center' }}><ClientIcon size={15} stroke={1.8}/></Box>
+    </>}
+    {device.online && (
+      <Box aria-label="Устройство онлайн" sx={{ position: 'absolute', width: 11, height: 11, right: -1, top: -1, borderRadius: '50%', bgcolor: '#42dc88', border: '2px solid #20242c', boxShadow: '0 0 8px rgba(66,220,136,.7)' }}/>
+    )}
   </Box>;
 };
 
@@ -118,7 +127,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
     });
     const registered = deviceResponse.ok ? await deviceResponse.json() : null;
     const knownDevices = (me.devices ?? []) as Device[];
-    setDevices(registered?.device ? [registered.device, ...knownDevices.filter((device) => device.id !== registered.device.id)] : knownDevices);
+    setDevices(registered?.device ? [{ ...registered.device, online: true }, ...knownDevices.filter((device) => device.id !== registered.device.id)] : knownDevices);
     const socialResponse = await fetch('/api/social', { credentials: 'include' });
     if (socialResponse.ok) setSocial(await socialResponse.json());
   }, [onUserChange]);

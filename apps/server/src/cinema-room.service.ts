@@ -26,6 +26,8 @@ export interface RoomMember {
   socketId: string;
   deviceType: DeviceType;
   userName?: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
   joinedAt: number;
 }
 

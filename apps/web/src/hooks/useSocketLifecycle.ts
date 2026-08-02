@@ -5,6 +5,7 @@ import type {
   MediaControlRequestedPayload,
   MediaStateChangedPayload,
   RoomCreatedPayload,
+  RoomMember,
   RoomUserJoinedPayload,
   RoomUserLeftPayload,
   RoomMembersChangedPayload,
@@ -60,6 +61,7 @@ interface UseSocketLifecycleOptions {
   setRoomPersistent: (value: boolean) => void;
   setRoomOwner: (value: { shareId: string; displayName: string | null } | null) => void;
   setRoomMemberSocketIds: React.Dispatch<React.SetStateAction<string[]>>;
+  setRoomMembers: React.Dispatch<React.SetStateAction<RoomMember[]>>;
   setSourceType: (value: SourceType | null) => void;
   setSourceMediaUrl: (value: string | null) => void;
   setSourcePublisherSocketId: (value: string | null) => void;
@@ -110,6 +112,7 @@ export const useSocketLifecycle = ({
   setRoomPersistent,
   setRoomOwner,
   setRoomMemberSocketIds,
+  setRoomMembers,
   setSourceType,
   setSourceMediaUrl,
   setSourcePublisherSocketId,
@@ -202,6 +205,7 @@ export const useSocketLifecycle = ({
       setRoomPersistent(Boolean(payload.room.persistent));
       setRoomOwner(payload.room.owner ?? null);
       setRoomMemberSocketIds(payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id));
+      setRoomMembers(payload.room.members);
       console.info('[Conference]', 'members:joined-snapshot', { local: socket.id, roomId: payload.room.roomId, peers: payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id) });
       socket.emit('room:members_request');
       setSourceType(payload.room.source.sourceType);
@@ -231,6 +235,7 @@ export const useSocketLifecycle = ({
 
     socket.on('room:left', () => {
       setRoomMemberSocketIds([]);
+      setRoomMembers([]);
       stopLocalStream();
       resetRoomState();
       replaceBrowserUrl('/join');
@@ -244,6 +249,7 @@ export const useSocketLifecycle = ({
 
     socket.on('room:closed', () => {
       setRoomMemberSocketIds([]);
+      setRoomMembers([]);
       stopLocalStream();
       resetRoomState();
       replaceBrowserUrl('/join');
@@ -255,6 +261,7 @@ export const useSocketLifecycle = ({
       if (!payload?.deviceId || !payload.socketId) return;
       if (payload.socketId === socket.id) return;
       setRoomMemberSocketIds((current) => current.includes(payload.socketId) ? current : [...current, payload.socketId]);
+      setRoomMembers((current) => current.some((member) => member.socketId === payload.socketId) ? current : [...current, payload]);
       console.info('[Conference]', 'members:user-joined', { local: socket.id, roomId: payload.roomId, peerId: payload.socketId });
       webrtcLog('room:user_joined:', payload.socketId, 'localStream=', !!localStreamRef.current);
       if (!localStreamRef.current) return;
@@ -264,6 +271,7 @@ export const useSocketLifecycle = ({
     socket.on('room:members_changed', (payload?: RoomMembersChangedPayload) => {
       if (!payload?.roomId || payload.roomId !== roomIdRef.current || !Array.isArray(payload.members)) return;
       const peers = payload.members.map((member) => member.socketId).filter((id) => id !== socket.id);
+      setRoomMembers(payload.members);
       setRoomMemberSocketIds((current) => {
         if (current.length === peers.length && current.every((id, index) => id === peers[index])) return current;
         console.info('[Conference]', 'members:changed', { local: socket.id, roomId: payload.roomId, peers });
@@ -279,6 +287,7 @@ export const useSocketLifecycle = ({
       if (!payload?.socketId) return;
       console.info('[Conference]', 'members:user-left', { local: socket.id, roomId: payload.roomId, peerId: payload.socketId });
       setRoomMemberSocketIds((current) => current.filter((id) => id !== payload.socketId));
+      setRoomMembers((current) => current.filter((member) => member.socketId !== payload.socketId));
       cleanupPeer(payload.socketId);
     });
 
