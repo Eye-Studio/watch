@@ -29,6 +29,7 @@ jobs:
 
       - name: Notify Telegram (build started card)
         id: telegram_start
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
@@ -88,6 +89,7 @@ jobs:
 
       - name: Notify Telegram (build failed)
         if: ${{ failure() && steps.telegram_start.outputs.message_id != '' }}
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
@@ -115,6 +117,7 @@ jobs:
 
       - name: Notify Telegram (build cancelled)
         if: ${{ cancelled() && steps.telegram_start.outputs.message_id != '' }}
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
@@ -147,6 +150,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Notify Telegram (deploy started)
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
@@ -228,6 +232,7 @@ jobs:
 
       - name: Notify Telegram (deployed)
         if: ${{ success() }}
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
@@ -255,6 +260,7 @@ jobs:
 
       - name: Notify Telegram (deploy failed)
         if: ${{ failure() }}
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
@@ -282,6 +288,7 @@ jobs:
 
       - name: Notify Telegram (deploy cancelled)
         if: ${{ cancelled() }}
+        continue-on-error: true
         env:
           TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TG_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
