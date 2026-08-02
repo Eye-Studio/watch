@@ -28,6 +28,7 @@ export interface RoomMember {
   userName?: string;
   displayName?: string | null;
   avatarUrl?: string | null;
+  userId?: string;
   joinedAt: number;
 }
 
@@ -41,6 +42,7 @@ export interface CinemaRoom {
   ownerUserId?: string;
   ownerShareId?: string;
   ownerDisplayName?: string | null;
+  preview?: { dataUrl: string; updatedAt: number };
   source: RoomSourceState;
   playback: RoomPlaybackState;
   members: RoomMember[];
@@ -234,21 +236,41 @@ export class CinemaRoomService {
       client.zRange(`cinema:v1:user:${userId}:visited`, 0, 99, { REV: true }),
     ]);
     const visibleOwners = new Set([userId, ...following, ...friends, ...visited]);
-    const rooms = await this.listRooms();
-    return Promise.all(rooms
-      .filter((room) => room.ownerUserId && visibleOwners.has(room.ownerUserId))
-      .map(async (room) => ({
+    const friendSet = new Set(friends);
+    const rooms = new Map((await this.listRooms()).map((room) => [room.roomId, room]));
+    const visibleRooms = await Promise.all([...rooms.values()].map(async (room) => {
+      const presenceRows = room.members.length
+        ? await client.mGet(room.members.map((member) => this.deviceKey(member.deviceId)))
+        : [];
+      const onlineMembers = room.members.filter((member, index) => {
+        const presence = this.parseJson<DevicePresence>(presenceRows[index]);
+        return presence?.state === 'in_room' && presence.roomId === room.roomId && presence.socketId === member.socketId;
+      });
+      const friendPresent = onlineMembers.some((member) => member.userId && friendSet.has(member.userId));
+      if (!(room.ownerUserId && visibleOwners.has(room.ownerUserId)) && !friendPresent) return null;
+      return {
         roomId: room.roomId,
         // Refresh the room's stable discovery invite even when ordinary join
         // links rotate or expire.
         inviteToken: await this.getOrCreateRoomInviteToken(room.roomId),
         ownerShareId: room.ownerShareId,
         ownerDisplayName: room.ownerDisplayName,
-        relationship: room.ownerUserId === userId ? 'mine' : friends.includes(room.ownerUserId!) ? 'friend' : following.includes(room.ownerUserId!) ? 'following' : 'visited',
+        relationship: room.ownerUserId === userId ? 'mine' : friends.includes(room.ownerUserId!) || friendPresent ? 'friend' : following.includes(room.ownerUserId!) ? 'following' : 'visited',
         sourceType: room.source.sourceType,
-        onlineMembers: room.members.length,
+        onlineMembers: onlineMembers.length,
+        previewUrl: room.preview?.dataUrl ?? null,
         updatedAt: room.updatedAt,
-      })));
+      };
+    }));
+    return visibleRooms.filter((room): room is NonNullable<typeof room> => room !== null);
+  }
+
+  async updatePreview(roomId: string, dataUrl: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    room.preview = { dataUrl, updatedAt: Date.now() };
+    await this.saveRoomState(room);
+    return room.preview;
   }
 
   async saveRoom(room: CinemaRoom) {

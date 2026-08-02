@@ -425,6 +425,33 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     return streamVideoRef.current;
   }, [sourceType]);
 
+  useEffect(() => {
+    if (!roomId || !sourcePublisherSocketId || socketRef.current?.id !== sourcePublisherSocketId) return;
+    const publishPreview = (force = false) => {
+      const video = sourceType === 'url' ? urlVideoRef.current : localVideoRef.current;
+      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth < 1 || video.videoHeight < 1) return;
+      if (!force && video.paused) return;
+      const width = Math.min(320, video.videoWidth);
+      const height = Math.max(1, Math.round(width * video.videoHeight / video.videoWidth));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      try {
+        canvas.getContext('2d')?.drawImage(video, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', .55);
+        if (dataUrl.length <= 100_000) socketRef.current?.emit('room:preview', { dataUrl });
+      } catch {
+        // Cross-origin URL video can remain playable while canvas capture is forbidden.
+      }
+    };
+    const initialTimer = window.setTimeout(() => publishPreview(true), 1200);
+    const interval = window.setInterval(publishPreview, 10_000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [roomId, sourcePublisherSocketId, sourceType]);
+
   const showVideoAdjustOsd = useCallback((kind: 'brightness' | 'contrast' | 'volume', value: number) => {
     const rawLevel = Math.round(value * 100);
     const levelMax = kind === 'brightness' ? 160 : kind === 'contrast' ? 180 : 100;

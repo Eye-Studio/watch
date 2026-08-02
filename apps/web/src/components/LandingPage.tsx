@@ -9,6 +9,7 @@ import {
 } from '@mui/material';
 import { SvgLogo } from './SvgLogo';
 import { appBackdropGradient } from '../utils/watch';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 
 interface LandingPageProps {
   iosUrl?: string;
@@ -32,7 +33,7 @@ interface LandingCardProps {
   }>;
 }
 
-type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number };
+type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; previewUrl?: string | null };
 
 const StoreBadgeIconBox: React.FC<React.PropsWithChildren<{ scale?: number }>> = ({ children, scale = 1 }) => (
   <Box
@@ -226,11 +227,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [rooms, setRooms] = useState<DiscoveryRoom[]>([]);
   useEffect(() => {
     let cancelled = false;
-    void fetch('/api/social', { credentials: 'include' })
+    const loadRooms = () => void fetch('/api/social', { credentials: 'include' })
       .then((response) => response.ok ? response.json() : null)
-      .then((social) => { if (!cancelled) setRooms(social?.rooms ?? []); })
+      .then((social) => {
+        if (cancelled) return;
+        setRooms([...new Map< string, DiscoveryRoom>((social?.rooms ?? []).map((room: DiscoveryRoom) => [room.roomId, room])).values()]);
+      })
       .catch(() => undefined);
-    return () => { cancelled = true; };
+    loadRooms();
+    const timer = window.setInterval(loadRooms, 10_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
   return (
   <Box sx={{ minHeight: '100vh', background: appBackdropGradient }}>
@@ -311,10 +317,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {!!rooms.length && <Stack spacing={2}>
           <Typography variant="h5" fontWeight={850} color="#fff">Открытые комнаты</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: 1.5 }}>
-            {rooms.map((room) => <Paper key={room.roomId} sx={{ p: 2, borderRadius: 2, color: '#fff', bgcolor: 'rgba(10,14,20,.72)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)' }}>
-              <Typography fontWeight={800}>{room.ownerDisplayName || 'Моя комната'}</Typography>
-              <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.5}>{({ mine: 'На моём устройстве', friend: 'Комната друга', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]} · {room.onlineMembers} онлайн</Typography>
-              <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>
+            {rooms.map((room) => <Paper key={room.roomId} sx={{ overflow: 'hidden', borderRadius: 2, color: '#fff', bgcolor: 'rgba(10,14,20,.72)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)' }}>
+              <Box sx={{ position: 'relative', aspectRatio: '16 / 9', bgcolor: 'rgba(0,0,0,.34)', backgroundImage: room.previewUrl ? `url(${room.previewUrl})` : 'linear-gradient(135deg, rgba(73,95,130,.28), rgba(8,10,15,.72))', backgroundSize: 'cover', backgroundPosition: 'center' }}>
+                <Stack direction="row" spacing={.5} alignItems="center" sx={{ position: 'absolute', right: 10, top: 10, px: 1, py: .45, borderRadius: 999, bgcolor: 'rgba(4,7,11,.68)', backdropFilter: 'blur(8px)' }}><GroupsRoundedIcon sx={{ fontSize: 17 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography></Stack>
+              </Box>
+              <Box sx={{ p: 2 }}>
+                <Typography fontWeight={800}>{room.ownerDisplayName || 'Моя комната'}</Typography>
+                <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.5}>{({ mine: 'На моём устройстве', friend: 'Комната с другом', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]}</Typography>
+                <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>
+              </Box>
             </Paper>)}
           </Box>
         </Stack>}

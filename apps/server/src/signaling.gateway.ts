@@ -149,7 +149,7 @@ export class SignalingGateway {
     persistent?: boolean;
     source: unknown;
     playback: unknown;
-    members: unknown;
+    members: CinemaRoom['members'];
     ownerShareId?: string;
     ownerDisplayName?: string | null;
   }) {
@@ -158,7 +158,7 @@ export class SignalingGateway {
       persistent: Boolean(room.persistent),
       source: room.source,
       playback: room.playback,
-      members: room.members,
+      members: room.members.map(({ userId: _userId, ...member }) => member),
       owner: room.ownerShareId ? { shareId: room.ownerShareId, displayName: room.ownerDisplayName ?? null } : null,
     };
   }
@@ -486,6 +486,7 @@ export class SignalingGateway {
       userName,
       displayName: owner?.displayName ?? null,
       avatarUrl: owner?.avatarUrl ?? null,
+      userId: owner?.id,
     });
     if (!updatedRoom) {
       this.emitError(client, 'ROOM_CREATE_FAILED', 'Failed to create room');
@@ -548,6 +549,7 @@ export class SignalingGateway {
       userName,
       displayName: memberProfile?.displayName ?? null,
       avatarUrl: memberProfile?.avatarUrl ?? null,
+      userId: memberProfile?.id,
     });
     if (!updatedRoom) {
       this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
@@ -783,6 +785,7 @@ export class SignalingGateway {
       deviceType: claimedWaiter.deviceType,
       displayName: claimedProfile?.displayName ?? null,
       avatarUrl: claimedProfile?.avatarUrl ?? null,
+      userId: claimedProfile?.id,
     });
     if (!room) {
       this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
@@ -1117,6 +1120,18 @@ export class SignalingGateway {
       from: client.id,
       at: Date.now(),
     });
+  }
+
+  @SubscribeMessage('room:preview')
+  async handleRoomPreview(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { dataUrl?: string },
+  ) {
+    const session = this.sessions.get(client.id);
+    const dataUrl = payload?.dataUrl;
+    if (!session?.roomId || !dataUrl) return;
+    if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 100_000) return;
+    await this.cinemaRooms.updatePreview(session.roomId, dataUrl);
   }
 
   @SubscribeMessage('room:members_request')
