@@ -399,13 +399,30 @@ export class SignalingGateway {
       ? client.handshake.auth.token
       : this.sessionsService.getSessionIdFromCookie(client.handshake.headers.cookie);
     const authSession = await this.sessionsService.resolve(authorization);
-    this.sessions.set(client.id, { deviceId, deviceType, userName, userId: authSession?.userId });
+    const previousSession = this.sessions.get(client.id);
+    this.sessions.set(client.id, { ...previousSession, deviceId, deviceType, userName, userId: authSession?.userId });
     if (authSession?.userId) {
+      const owner = await this.accounts.getUser(authSession.userId);
       await this.accounts.saveDevice(authSession.userId, {
         id: deviceId,
         name: userName?.trim() || `${deviceType}-${deviceId.slice(-4)}`,
         type: deviceType === 'tv' ? 'tv' : 'pwa',
       });
+      if (owner && previousSession?.roomId) {
+        const existingRoom = await this.cinemaRooms.getRoom(previousSession.roomId);
+        if (existingRoom?.ownerUserId) await this.accounts.recordRoomVisit(owner.id, existingRoom.ownerUserId);
+        const isRoomCreator = existingRoom?.source.publisherSocketId === client.id || existingRoom?.members[0]?.socketId === client.id;
+        if (isRoomCreator) {
+          const room = await this.cinemaRooms.claimOwnerIfMissing(previousSession.roomId, owner);
+          if (room) {
+            for (const member of room.members) {
+              const memberUserId = this.sessions.get(member.socketId)?.userId;
+              if (memberUserId) await this.accounts.recordRoomVisit(memberUserId, owner.id);
+            }
+            this.server.to(previousSession.roomId).emit('room:owner_changed', { owner: this.publicRoom(room).owner });
+          }
+        }
+      }
     }
     await this.cinemaRooms.upsertDevice(deviceId, {
       deviceType,
@@ -520,7 +537,7 @@ export class SignalingGateway {
       return;
     }
 
-    const updatedRoom = await this.cinemaRooms.addMember(roomId, {
+    let updatedRoom = await this.cinemaRooms.addMember(roomId, {
       deviceId,
       socketId: client.id,
       deviceType,
@@ -532,6 +549,10 @@ export class SignalingGateway {
     }
 
     const session = this.sessions.get(client.id);
+    if (!updatedRoom.ownerUserId && updatedRoom.members.length === 1 && session?.userId) {
+      const owner = await this.accounts.getUser(session.userId);
+      if (owner) updatedRoom = await this.cinemaRooms.claimOwnerIfMissing(roomId, owner) ?? updatedRoom;
+    }
     this.sessions.set(client.id, { ...session, deviceId, deviceType, userName, roomId });
     if (session?.userId) await this.accounts.recordRoomVisit(session.userId, updatedRoom.ownerUserId);
     await this.cinemaRooms.upsertDevice(deviceId, {

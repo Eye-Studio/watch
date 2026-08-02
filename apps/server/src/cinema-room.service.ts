@@ -186,6 +186,17 @@ export class CinemaRoomService {
     return this.parseJson<CinemaRoom>(raw);
   }
 
+  async claimOwnerIfMissing(roomId: string, owner: { id: string; shareId: string; displayName: string | null }) {
+    const room = await this.getRoom(roomId);
+    if (!room || room.ownerUserId) return room;
+    room.ownerUserId = owner.id;
+    room.ownerShareId = owner.shareId;
+    room.ownerDisplayName = owner.displayName;
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
   async listRooms() {
     const client = this.redisService.getClient();
     const rooms: CinemaRoom[] = [];

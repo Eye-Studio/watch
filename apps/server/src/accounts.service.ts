@@ -82,6 +82,7 @@ export class AccountsService {
     await client.multi()
       .sAdd(`cinema:v1:user:${userId}:following`, target.id)
       .sAdd(`cinema:v1:user:${target.id}:followers`, userId)
+      .sAdd(`cinema:v1:user:${target.id}:unread-followers`, userId)
       .exec();
     return target;
   }
@@ -100,6 +101,7 @@ export class AccountsService {
     await this.redis.getClient().multi()
       .zAdd(`cinema:v1:user:${visitorUserId}:visited`, [{ score: now, value: ownerUserId }])
       .zAdd(`cinema:v1:user:${ownerUserId}:visitors`, [{ score: now, value: visitorUserId }])
+      .sAdd(`cinema:v1:user:${ownerUserId}:unread-visitors`, visitorUserId)
       .exec();
   }
 
@@ -125,8 +127,11 @@ export class AccountsService {
       await this.acceptFriend(userId, target.id);
       return { status: 'friends' };
     }
-    await this.redis.getClient().sAdd(`cinema:v1:user:${userId}:friend-outgoing`, target.id);
-    await this.redis.getClient().sAdd(`cinema:v1:user:${target.id}:friend-incoming`, userId);
+    await this.redis.getClient().multi()
+      .sAdd(`cinema:v1:user:${userId}:friend-outgoing`, target.id)
+      .sAdd(`cinema:v1:user:${target.id}:friend-incoming`, userId)
+      .sAdd(`cinema:v1:user:${target.id}:unread-friend-requests`, userId)
+      .exec();
     return { status: 'outgoing_pending' };
   }
 
@@ -135,8 +140,44 @@ export class AccountsService {
     if (!await this.redis.getClient().sIsMember(incoming, senderId)) throw new NotFoundException('Friend request not found');
     const tx = this.redis.getClient().multi();
     tx.sRem(incoming, senderId).sRem(`cinema:v1:user:${senderId}:friend-outgoing`, userId);
+    tx.sRem(`cinema:v1:user:${userId}:unread-friend-requests`, senderId);
     tx.sAdd(`cinema:v1:user:${userId}:friends`, senderId).sAdd(`cinema:v1:user:${senderId}:friends`, userId);
     await tx.exec();
+  }
+
+  async rejectFriend(userId: string, senderId: string) {
+    await this.redis.getClient().multi()
+      .sRem(`cinema:v1:user:${userId}:friend-incoming`, senderId)
+      .sRem(`cinema:v1:user:${senderId}:friend-outgoing`, userId)
+      .sRem(`cinema:v1:user:${userId}:unread-friend-requests`, senderId)
+      .exec();
+  }
+
+  async rejectFriendByShareId(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    await this.rejectFriend(userId, target.id);
+  }
+
+  async socialUnread(userId: string) {
+    const client = this.redis.getClient();
+    const hasViewedSocial = Boolean(await client.get(`cinema:v1:user:${userId}:social-viewed`));
+    const [followers, friendRequests, visitors] = await Promise.all([
+      client.sCard(`cinema:v1:user:${userId}:${hasViewedSocial ? 'unread-followers' : 'followers'}`),
+      client.sCard(`cinema:v1:user:${userId}:${hasViewedSocial ? 'unread-friend-requests' : 'friend-incoming'}`),
+      client.sCard(`cinema:v1:user:${userId}:${hasViewedSocial ? 'unread-visitors' : 'visitors'}`),
+    ]);
+    return { followers, friendRequests, visitors, total: followers + friendRequests + visitors };
+  }
+
+  async markSocialRead(userId: string) {
+    const client = this.redis.getClient();
+    await client.del([
+      `cinema:v1:user:${userId}:unread-followers`,
+      `cinema:v1:user:${userId}:unread-friend-requests`,
+      `cinema:v1:user:${userId}:unread-visitors`,
+    ]);
+    await client.set(`cinema:v1:user:${userId}:social-viewed`, String(Date.now()));
   }
 
   async social(userId: string) {

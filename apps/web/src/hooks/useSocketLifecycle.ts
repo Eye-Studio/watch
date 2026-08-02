@@ -143,6 +143,7 @@ export const useSocketLifecycle = ({
     });
 
     socket.on('device:registered', () => {
+      if (roomIdRef.current) return;
       const inviteToken = getInviteTokenFromUrl();
       if (inviteToken) {
         joinByInviteToken(inviteToken);
@@ -235,6 +236,10 @@ export const useSocketLifecycle = ({
       replaceBrowserUrl('/join');
       enterWaiterMode();
       setStatus('Left room');
+    });
+
+    socket.on('room:owner_changed', (payload?: { owner?: { shareId: string; displayName: string | null } | null }) => {
+      setRoomOwner(payload?.owner ?? null);
     });
 
     socket.on('room:closed', () => {

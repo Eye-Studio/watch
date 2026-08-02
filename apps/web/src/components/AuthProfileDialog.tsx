@@ -84,12 +84,13 @@ const ProviderIcon = ({ provider }: { provider: 'google' | 'vk' | 'yandex' }) =>
   return <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" fill="#F8604A" rx="20"/><path fill="#fff" d="M22.776 31.5h4.178v-24h-6.078c-6.112 0-9.324 3.142-9.324 7.77 0 3.695 1.762 5.87 4.904 8.115L11 31.5h4.524l6.077-9.082-2.106-1.416c-2.555-1.726-3.799-3.073-3.799-5.974 0-2.555 1.796-4.282 5.215-4.282h1.864V31.5Z"/></svg>;
 };
 
-export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigate }: {
+export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigate, onUnreadChange }: {
   open: boolean;
   onClose: () => void;
   user: WatchUser | null;
   onUserChange: (user: WatchUser | null) => void;
   onNavigate: (path: string) => void;
+  onUnreadChange: (count: number) => void;
 }) => {
   const [devices, setDevices] = useState<Device[]>([]);
   const [social, setSocial] = useState<Social | null>(null);
@@ -111,6 +112,13 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   }, [onUserChange]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
+    if (!open || !user) return;
+    void load();
+    void fetch('/api/social/read', { method: 'POST', credentials: 'include' }).then((response) => {
+      if (response.ok) onUnreadChange(0);
+    });
+  }, [load, onUnreadChange, open, user?.id]);
+  useEffect(() => {
     const handler = (event: MessageEvent<{ ok?: boolean }>) => { if (event.origin === window.location.origin && event.data?.ok) void load(); };
     window.addEventListener('message', handler); return () => window.removeEventListener('message', handler);
   }, [load]);
@@ -120,17 +128,18 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   };
   const logout = async () => { const response = await fetch('/api/logout', { method: 'POST', credentials: 'include' }); if (response.ok) { onUserChange(null); setDevices([]); setSocial(null); onClose(); } };
   const accept = async (id: string) => { const response = await fetch(`/api/friend-requests/${encodeURIComponent(id)}/accept`, { method: 'POST', credentials: 'include' }); if (response.ok) await load(); };
+  const reject = async (id: string) => { const response = await fetch(`/api/friend-requests/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); };
   const providerButton = (provider: 'yandex' | 'google' | 'vk') => (
     <Button key={provider} aria-label={`Войти через ${provider}`} title={provider} onClick={() => login(provider)} sx={{ minWidth: 0, minHeight: 68, borderRadius: '16px', bgcolor: provider === 'yandex' ? '#ffdc00' : provider === 'vk' ? '#447bba' : '#fff', '&:hover': { bgcolor: provider === 'yandex' ? '#ffe43b' : provider === 'vk' ? '#5189c8' : '#f2f2f2', transform: 'translateY(-1px)' } }}><Box sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: '#fff', color: provider === 'vk' ? '#447bba' : '#111', display: 'grid', placeItems: 'center', '& svg': { width: 24, height: 24, fill: 'currentColor' } }}><ProviderIcon provider={provider}/></Box></Button>
   );
-  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: 'calc(100dvh - 32px)', borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.72)', backgroundImage: 'radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.12), rgba(10,13,19,.82))', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)', WebkitBackdropFilter: 'blur(9px)' } } }}>
+  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: 'calc(100dvh - 32px)', borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.72)', backgroundImage: 'radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.12), rgba(10,13,19,.82))', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,.22) transparent', '&::-webkit-scrollbar': { width: 8 }, '&::-webkit-scrollbar-track': { background: 'transparent', marginBlock: 12 }, '&::-webkit-scrollbar-thumb': { background: 'rgba(255,255,255,.2)', borderRadius: 999, border: '2px solid transparent', backgroundClip: 'padding-box' }, '&::-webkit-scrollbar-thumb:hover': { background: 'rgba(255,255,255,.34)', backgroundClip: 'padding-box' } } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)', WebkitBackdropFilter: 'blur(9px)' } } }}>
     <DialogContent sx={{ p: 2.5 }}><Stack spacing={2}>
       <Stack direction="row" alignItems="center"><Typography variant="h6" fontWeight={850}>{user ? 'Профиль' : 'Вход'}</Typography><IconButton onClick={onClose} sx={{ ml: 'auto', color: 'rgba(255,255,255,.75)' }}><CloseRoundedIcon/></IconButton></Stack>
       {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box></> : <>
         <Stack direction="row" spacing={1.5} alignItems="center"><Avatar src={user.avatarUrl ?? undefined} sx={{ width: 62, height: 62, borderRadius: '16px' }}/><Box minWidth={0}><Typography variant="h6" fontWeight={850} noWrap>{user.displayName || 'Пользователь Watch'}</Typography><Typography color="rgba(255,255,255,.58)" noWrap>{user.email || `watch/${user.shareId}`}</Typography></Box></Stack>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Stack key={device.id} direction="row" spacing={1.2} alignItems="center" mt={1}><DeviceIcon device={device}/><Box minWidth={0}><Typography variant="body2" color="rgba(255,255,255,.88)" noWrap>{device.name}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{device.formFactor || device.type}</Typography></Box></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Открытые комнаты</Typography>{social?.rooms.length ? social.rooms.map((room) => <Stack key={room.roomId} direction="row" alignItems="center" mt={1}><Box flex={1}><Typography variant="body2">{room.ownerDisplayName || 'Моя комната'} · {room.onlineMembers}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{{ mine: 'моя', friend: 'друг', following: 'подписка', visited: 'смотрели раньше' }[room.relationship]}</Typography></Box><Button size="small" disabled={!room.inviteToken} onClick={() => room.inviteToken && (onNavigate(`/join?token=${encodeURIComponent(room.inviteToken)}`), onClose())}>Войти</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}</Box>
-        {!!social?.incoming.length && <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social.incoming.map((person) => <Stack key={person.id} direction="row" alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 30, height: 30, mr: 1 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button></Stack>)}</Box>}
+        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social?.incoming.length ? social.incoming.map((person) => <Stack key={person.id} direction="row" spacing={1} alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 32, height: 32 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button><Button size="small" onClick={() => void reject(person.id)} sx={{ color: 'rgba(255,255,255,.58)' }}>Отклонить</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Новых заявок нет.</Typography>}</Box>
         <SocialPeople title="Друзья" people={social?.friends}/>
         <SocialPeople title="На меня подписаны" people={social?.followers}/>
         <SocialPeople title="Я подписан" people={social?.following}/>

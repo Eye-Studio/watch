@@ -2,6 +2,7 @@ import {
   AppBar,
   Box,
   ClickAwayListener,
+  Grow,
   IconButton,
   Stack,
   Tooltip,
@@ -126,6 +127,15 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
     transition: 'opacity 180ms ease, color 180ms ease', '& .MuiSvgIcon-root': { transition: 'filter 180ms ease' },
     '&:hover': { bgcolor: 'transparent', color: '#fff', '& .MuiSvgIcon-root': { filter: 'drop-shadow(0 0 6px rgba(255,255,255,.5))' } },
   } as const;
+  const popupPaperSx = {
+    p: .5,
+    borderRadius: '14px',
+    bgcolor: 'rgba(18,22,30,.82)',
+    border: '1px solid rgba(255,255,255,.12)',
+    boxShadow: '0 18px 48px rgba(0,0,0,.34)',
+    backdropFilter: 'blur(18px)',
+    WebkitBackdropFilter: 'blur(18px)',
+  } as const;
 
   return (
   <Box
@@ -219,7 +229,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
           </IconButton>
         </Stack>
-        <Stack direction="row" gap={{ xs: 0.5, sm: 2 }} alignItems="center" sx={{ width: '100%' }}>
+        <Stack direction="row" gap={0.5} alignItems="center" sx={{ width: '100%' }}>
         {(() => {
           return (
             <>
@@ -454,20 +464,20 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           {shouldShowSpeedDial ? (
             <ClickAwayListener onClickAway={() => onControlsFabOpenChange(false)}>
               <Box sx={{ order: 7, position: 'relative', width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 } }}>
-                <Tooltip title="Ещё" placement="top" arrow>
-                  <IconButton size="small" aria-label="Ещё" onClick={() => onControlsFabOpenChange(!controlsFabOpen)} sx={iconButtonSx}>
-                    <MoreHorizIcon />
-                  </IconButton>
-                </Tooltip>
-                {controlsFabOpen && (
-                  <Paper elevation={0} sx={{ position: 'absolute', right: 0, bottom: 'calc(100% + 8px)', p: .5, borderRadius: '14px', bgcolor: 'rgba(18,22,30,.82)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' }}>
-                    <Stack spacing={.25}>
-                      {hasQualitySelector && <Tooltip title="Quality" placement="left" arrow><IconButton size="small" onClick={(event) => { onQualityMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><HighQualityIcon /></IconButton></Tooltip>}
-                      {hasAudioSelector && <Tooltip title="Audio" placement="left" arrow><IconButton size="small" onClick={(event) => { onAudioMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><AudiotrackIcon /></IconButton></Tooltip>}
-                      {speedDialActions.map((action) => <Tooltip key={action.key} title={action.title} placement="left" arrow><IconButton size="small" onClick={() => { onSpeedDialAction(action.key); onControlsFabOpenChange(false); }} sx={iconButtonSx}>{action.icon}</IconButton></Tooltip>)}
-                    </Stack>
-                  </Paper>
-                )}
+                <IconButton size="small" aria-label="Ещё" onClick={() => onControlsFabOpenChange(!controlsFabOpen)} sx={iconButtonSx}>
+                  <MoreHorizIcon />
+                </IconButton>
+                <Box sx={{ position: 'absolute', right: 0, bottom: 'calc(100% + 8px)' }}>
+                  <Grow in={controlsFabOpen} mountOnEnter unmountOnExit timeout={180} style={{ transformOrigin: 'right bottom' }}>
+                    <Paper elevation={0} sx={popupPaperSx}>
+                      <Stack direction="row" spacing={.25}>
+                        {hasQualitySelector && <Tooltip title="Quality" placement="top" arrow><IconButton size="small" onClick={(event) => { onQualityMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><HighQualityIcon /></IconButton></Tooltip>}
+                        {hasAudioSelector && <Tooltip title="Audio" placement="top" arrow><IconButton size="small" onClick={(event) => { onAudioMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><AudiotrackIcon /></IconButton></Tooltip>}
+                        {speedDialActions.map((action) => <Tooltip key={action.key} title={action.title} placement="top" arrow><IconButton size="small" onClick={() => { onSpeedDialAction(action.key); onControlsFabOpenChange(false); }} sx={iconButtonSx}>{action.icon}</IconButton></Tooltip>)}
+                      </Stack>
+                    </Paper>
+                  </Grow>
+                </Box>
               </Box>
             </ClickAwayListener>
           ) : null}
@@ -483,15 +493,13 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               sx={{ order: 4, position: 'relative', width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 } }}
             >
               <IconButton size="small" aria-label="Реакции" onClick={() => setReactionPickerOpen((open) => !open)} sx={iconButtonSx}><AddReactionRoundedIcon /></IconButton>
-              {reactionPickerOpen && (
-                <Paper
-                  elevation={0}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  sx={{ position: 'absolute', left: '50%', bottom: 'calc(100% + 8px)', transform: 'translateX(-50%)', px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25, bgcolor: 'rgba(18,22,30,.82)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', overflow: 'visible', '&:after': { content: '""', position: 'absolute', left: 0, right: 0, bottom: -8, height: 8 } }}
-                >
-                  {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
-                </Paper>
-              )}
+              <Box sx={{ position: 'absolute', left: '50%', bottom: 'calc(100% + 8px)', transform: 'translateX(-50%)', '&:after': { content: '""', position: 'absolute', left: 0, right: 0, bottom: -8, height: 8 } }}>
+                <Grow in={reactionPickerOpen} mountOnEnter unmountOnExit timeout={180} style={{ transformOrigin: 'center bottom' }}>
+                  <Paper elevation={0} onPointerDown={(event) => event.stopPropagation()} sx={{ ...popupPaperSx, px: .75, display: 'flex', gap: .25 }}>
+                    {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
+                  </Paper>
+                </Grow>
+              </Box>
             </Box>
           )}
             </>

@@ -16,10 +16,18 @@ export class SocialController {
   async unfollow(@Param('shareId') shareId: string, @Req() req: Request) { await this.accounts.unfollow(await this.uid(req), shareId); return { ok: true }; }
   @Post('profiles/:shareId/friend-request')
   async request(@Param('shareId') shareId: string, @Req() req: Request) { return this.accounts.requestFriend(await this.uid(req), shareId); }
+  @Delete('profiles/:shareId/friend-request')
+  async rejectByProfile(@Param('shareId') shareId: string, @Req() req: Request) { await this.accounts.rejectFriendByShareId(await this.uid(req), shareId); return { ok: true }; }
   @Get('profiles/:shareId/relationship')
   async relationship(@Param('shareId') shareId: string, @Req() req: Request) { return this.accounts.relationship(await this.uid(req), shareId); }
   @Post('friend-requests/:senderId/accept')
   async accept(@Param('senderId') senderId: string, @Req() req: Request) { await this.accounts.acceptFriend(await this.uid(req), senderId); return { ok: true }; }
+  @Delete('friend-requests/:senderId')
+  async reject(@Param('senderId') senderId: string, @Req() req: Request) { await this.accounts.rejectFriend(await this.uid(req), senderId); return { ok: true }; }
+  @Get('social/unread')
+  async unread(@Req() req: Request) { return this.accounts.socialUnread(await this.uid(req)); }
+  @Post('social/read')
+  async read(@Req() req: Request) { await this.accounts.markSocialRead(await this.uid(req)); return { ok: true }; }
   @Get('social')
   async social(@Req() req: Request) { const userId = await this.uid(req); return { ...(await this.accounts.social(userId)), rooms: await this.rooms.listRoomsForUserNetwork(userId) }; }
 }

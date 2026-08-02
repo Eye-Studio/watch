@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { DialogContext } from 'avrora';
 import {
   AppBar,
+  Badge,
   Box,
   Button,
   CircularProgress,
@@ -138,6 +139,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomOwnerRelationship, setRoomOwnerRelationship] = useState<{ self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean } | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
+  const [socialUnread, setSocialUnread] = useState(0);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
   const [participantsVisible, setParticipantsVisible] = useState(false);
   const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
@@ -228,6 +230,27 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [roomId]);
 
   useEffect(() => {
+    if (!authUser || !socketRef.current?.connected) return;
+    socketRef.current.emit('device:register', {
+      deviceId,
+      deviceType,
+      userName: userName.trim() || initialUserName,
+    });
+  }, [authUser, deviceId, deviceType, initialUserName, userName]);
+
+  useEffect(() => {
+    if (!authUser) { setSocialUnread(0); return; }
+    let cancelled = false;
+    const refresh = () => void fetch('/api/social/unread', { credentials: 'include' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((payload) => { if (!cancelled && payload) setSocialUnread(Math.max(0, Number(payload.total) || 0)); });
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [authUser]);
+
+  useEffect(() => {
     sourceTypeRef.current = sourceType;
   }, [sourceType]);
 
@@ -264,6 +287,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     }
     setCopiedMessage(response.ok ? (kind === 'follow' ? 'Вы подписались' : 'Заявка отправлена') : 'Не удалось выполнить действие');
   }, [roomOwner, setCopiedMessage]);
+  const rejectRoomOwnerFriendRequest = useCallback(async () => {
+    if (!roomOwner) return;
+    const response = await fetch(`/api/profiles/${encodeURIComponent(roomOwner.shareId)}/friend-request`, { method: 'DELETE', credentials: 'include' });
+    if (response.ok) setRoomOwnerRelationship((current) => current ? { ...current, incoming: false } : current);
+    setCopiedMessage(response.ok ? 'Заявка отклонена' : 'Не удалось отклонить заявку');
+  }, [roomOwner, setCopiedMessage]);
   useEffect(() => {
     setRoomOwnerRelationship(null);
     if (!roomOwner || !authUser) return;
@@ -273,10 +302,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       .then((relationship) => { if (!cancelled && relationship) setRoomOwnerRelationship(relationship); });
     return () => { cancelled = true; };
   }, [authUser, roomOwner]);
-  const showRoomOwnerActions = Boolean(roomOwner && !roomOwnerRelationship?.self);
+  const showRoomOwnerActions = Boolean(roomOwner && roomOwner.shareId !== authUser?.shareId && !roomOwnerRelationship?.self);
   const roomOwnerActions = showRoomOwnerActions ? <>
-    {!roomOwnerRelationship?.following && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Follow</Button>}
-    {!roomOwnerRelationship?.friend && !roomOwnerRelationship?.outgoing && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>{roomOwnerRelationship?.incoming ? 'Принять дружбу' : 'В друзья'}</Button>}
+    <Typography variant="caption" sx={{ alignSelf: 'center', color: 'rgba(255,255,255,.68)', whiteSpace: 'nowrap' }}>Хозяин: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
+    {!roomOwnerRelationship?.following && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Подписаться</Button>}
+    {!roomOwnerRelationship?.friend && !roomOwnerRelationship?.outgoing && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>{roomOwnerRelationship?.incoming ? 'Принять' : 'В друзья'}</Button>}
+    {roomOwnerRelationship?.incoming && <Button size="small" color="inherit" onClick={() => void rejectRoomOwnerFriendRequest()}>Отклонить</Button>}
   </> : null;
   const hasPlayableSource = sourceType !== null && sourceType !== 'none';
   const canTransport = hasPlayableSource && sourceType !== 'webrtc_camera';
@@ -1385,23 +1416,23 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </Typography>
             </Stack>
             <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
-              {roomOwnerActions}
+              {!showPlayer && roomOwnerActions}
               {roomId && <IconButton color="inherit" onClick={() => setParticipantsVisible((visible) => !visible)} aria-label="Участники"><GroupsRoundedIcon /></IconButton>}
               {!showPlayer && <IconButton color="inherit" onClick={() => setAuthDialogOpen(true)} aria-label="Профиль">
-                {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
+                <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}</Badge>
               </IconButton>}
             </Stack>
           </Toolbar>
         </AppBar>
       </Box>
 
-      {isMobileClient && showPlayer && showRoomOwnerActions && (
+      {showPlayer && showRoomOwnerActions && (
         <Paper sx={{ position: 'fixed', top: 58, right: 10, zIndex: 1310, px: 1, py: .5, display: 'flex', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px' }}>
           {roomOwnerActions}
         </Paper>
       )}
       {showPlayer && <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 10, right: 10, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
-        {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}
+        <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
       </IconButton>}
 
       <Container
@@ -1864,6 +1895,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         user={authUser}
         onUserChange={setAuthUser}
         onNavigate={replaceBrowserUrl}
+        onUnreadChange={setSocialUnread}
       />
       <input ref={fileInputRef} hidden type="file" accept="video/*" onChange={onPickVideoFile} />
       {!showPlayer && (!roomId || roomPersistent) && (
