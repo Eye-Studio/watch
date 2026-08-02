@@ -10,6 +10,13 @@ const stunIceServers: RTCIceServer[] = [
   { urls: 'stun:global.stun.twilio.com:3478' },
 ];
 
+const mediaDirection = (sending: boolean, receiving: boolean): RTCRtpTransceiverDirection => {
+  if (sending && receiving) return 'sendrecv';
+  if (sending) return 'sendonly';
+  if (receiving) return 'recvonly';
+  return 'inactive';
+};
+
 type TurnCredentials = RTCIceServer & { ttlSec: number };
 
 export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, receiveAudio, onError }: {
@@ -188,8 +195,11 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const quality = peer.send.video.requested;
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
-    const addedTrack = !sender.track && Boolean(nextTrack);
+    const trackChanged = sender.track !== nextTrack;
+    const previousDirection = transceiver.direction;
     await sender.replaceTrack(nextTrack);
+    transceiver.direction = mediaDirection(Boolean(nextTrack), peer.receive.video.wanted !== 'off');
+    const directionChanged = previousDirection !== transceiver.direction;
     const effectiveQuality = cameraEnabledRef.current && track ? quality : 'off';
     const previousQuality = peer.send.video.enabled;
     if (previousQuality !== effectiveQuality) {
@@ -198,19 +208,20 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       if (effectiveQuality === 'off') peer.send.video.active = false;
       syncLocalVideoTransport();
     }
-    if (!track || quality === 'off') return;
-    const parameters = sender.getParameters();
-    if (!parameters.encodings?.length) parameters.encodings = [{}];
-    parameters.encodings[0].maxBitrate = quality === 'full' ? 1_500_000 : 110_000;
-    parameters.encodings[0].maxFramerate = quality === 'full' ? 30 : 10;
-    const { width = 640, height = 480 } = track.getSettings();
-    const landscape = width >= height;
-    const thumbnailScale = Math.max(width / (landscape ? 160 : 120), height / (landscape ? 120 : 160), 1);
-    parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
-    await sender.setParameters(parameters).catch(() => undefined);
-    // If the peer asked for video after the first SDP exchange, replacing a null
-    // sender track is not enough in every browser: negotiate the new send section.
-    if (addedTrack && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    if (track && quality !== 'off') {
+      const parameters = sender.getParameters();
+      if (!parameters.encodings?.length) parameters.encodings = [{}];
+      parameters.encodings[0].maxBitrate = quality === 'full' ? 1_500_000 : 110_000;
+      parameters.encodings[0].maxFramerate = quality === 'full' ? 30 : 10;
+      const { width = 640, height = 480 } = track.getSettings();
+      const landscape = width >= height;
+      const thumbnailScale = Math.max(width / (landscape ? 160 : 120), height / (landscape ? 120 : 160), 1);
+      parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
+      await sender.setParameters(parameters).catch(() => undefined);
+    }
+    // Track presence and receive intent are independent. Any change to either
+    // side must be reflected in SDP so one-way video can become two-way later.
+    if ((trackChanged || directionChanged) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor, syncLocalVideoTransport]);
@@ -222,8 +233,11 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (!pc || !transceiver || !sender) return;
     const peer = stateFor(peerId);
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
-    const addedTrack = !sender.track && Boolean(track);
+    const trackChanged = sender.track !== track;
+    const previousDirection = transceiver.direction;
     await sender.replaceTrack(track);
+    transceiver.direction = mediaDirection(Boolean(track), peer.receive.audio.wanted);
+    const directionChanged = previousDirection !== transceiver.direction;
     const sending = Boolean(track?.enabled);
     const wasSending = peer.send.audio.enabled;
     if (wasSending !== sending) {
@@ -231,7 +245,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       peer.send.audio.enabled = sending;
       if (!sending) peer.send.audio.active = false;
     }
-    if (addedTrack && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    if ((trackChanged || directionChanged) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor]);
@@ -560,9 +574,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       if (!peersRef.current.has(peerId)) {
         createPeer(peerId);
         if (negotiationOwner(socketRef.current?.id ?? '', peerId)) void offerTo(peerId);
+      } else {
+        void configureVideoSender(peerId);
+        void configureAudioSender(peerId);
       }
     });
-  }, [closePeer, conferenceLog, createPeer, emitSignal, fullVideoPeerId, offerTo, peerSocketIds, receiveAudio, socketRef, stateFor, visibleVideoPeerIds]);
+  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, fullVideoPeerId, offerTo, peerSocketIds, receiveAudio, socketRef, stateFor, visibleVideoPeerIds]);
 
   useEffect(() => {
     conferenceLog('members:conference-sync', { peers: peerSocketIds });

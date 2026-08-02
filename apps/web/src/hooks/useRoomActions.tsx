@@ -114,11 +114,7 @@ export const useRoomActions = ({
 
     try {
       if (navigator.share) {
-        await navigator.share({
-          title: 'Watch room',
-          text: 'Join my room',
-          url: shareUrl,
-        });
+        await navigator.share({ url: shareUrl });
         return;
       }
     } catch (error) {
