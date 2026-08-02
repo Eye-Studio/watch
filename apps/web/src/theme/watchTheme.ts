@@ -1,6 +1,9 @@
 import { createTheme } from '@mui/material/styles';
 
 export const lightTheme = createTheme({
+  zIndex: {
+    modal: 1400,
+  },
   palette: {
     mode: 'dark',
     background: {

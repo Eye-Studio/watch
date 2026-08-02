@@ -53,7 +53,14 @@ export class AccountsService {
     const client = this.redis.getClient();
     const existing = await client.hGet(this.deviceKey(userId), input.id);
     const old = existing ? JSON.parse(existing) as UserDevice : null;
-    const device: UserDevice = { ...old, ...input, createdAt: old?.createdAt ?? Date.now(), lastSeenAt: Date.now() };
+    const preserveClassifiedBrowserType = Boolean(old?.formFactor && !input.formFactor);
+    const device: UserDevice = {
+      ...old,
+      ...input,
+      type: preserveClassifiedBrowserType ? old!.type : input.type,
+      createdAt: old?.createdAt ?? Date.now(),
+      lastSeenAt: Date.now(),
+    };
     await client.hSet(this.deviceKey(userId), input.id, JSON.stringify(device));
     return device;
   }
