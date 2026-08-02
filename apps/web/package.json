@@ -14,6 +14,7 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^7.3.9",
     "@mui/material": "^7.3.9",
+    "@tabler/icons-react": "3.34.1",
     "@zxing/browser": "^0.1.5",
     "avrora": "^0.1.1",
     "hls.js": "^1.6.15",

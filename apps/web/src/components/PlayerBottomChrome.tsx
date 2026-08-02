@@ -165,7 +165,41 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
         overflow: 'visible',
       }}
     >
-      <Stack direction="row" gap={{ xs: 0.5, sm: 2 }} alignItems="center">
+      <Stack spacing={0.1}>
+        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: { xs: .5, sm: 1 } }}>
+          <Box
+            component="input"
+            type="range"
+            ref={playbackSliderRef}
+            min={0}
+            max={sliderMaxSeconds}
+            defaultValue={Math.max(0, Math.min(sliderMaxSeconds, Math.round(playbackPositionMs / 1000)))}
+            disabled={!canTransport}
+            onPointerDown={onSeekPointerDown}
+            onPointerUp={onSeekPointerUp}
+            onChange={onSeekChange}
+            onBlur={onSeekBlur}
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              height: 24,
+              appearance: 'none',
+              WebkitAppearance: 'none',
+              background: 'transparent',
+              cursor: canTransport ? 'pointer' : 'not-allowed',
+              '&::-webkit-slider-runnable-track': { height: '1px', borderRadius: 999, background: `linear-gradient(to right, rgba(255,255,255,1) 0%, rgba(255,255,255,1) var(--seek-fill, 0%), rgba(255,255,255,0.2) var(--seek-fill, 0%), rgba(255,255,255,0.2) 100%)` },
+              '&::-moz-range-track': { height: '1px', borderRadius: 999, background: 'rgba(255,255,255,0.2)' },
+              '&::-moz-range-progress': { height: '1px', borderRadius: 999, background: 'rgba(255,255,255,1)' },
+              '&::-webkit-slider-thumb': { WebkitAppearance: 'none', appearance: 'none', width: 14, height: 14, borderRadius: '50%', background: '#fff', border: 0, boxShadow: '0 0 0 1px rgba(255,255,255,0.22)', marginTop: '-6.5px' },
+              '&::-moz-range-thumb': { width: 14, height: 14, borderRadius: '50%', background: '#fff', border: 0, boxShadow: '0 0 0 1px rgba(255,255,255,0.22)' },
+            }}
+            style={{ ['--seek-fill' as string]: `${sliderMaxSeconds > 0 ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100)) : 0}%` }}
+          />
+          <Typography ref={playbackLabelRef} variant="caption" sx={{ minWidth: { xs: 82, sm: 128 }, textAlign: 'right', color: 'rgba(255,255,255,0.58)', fontVariantNumeric: 'tabular-nums', transition: 'color 180ms ease', '.desktop-hover-shell:hover &': { color: '#fff' } }}>
+            {playbackLabel}
+          </Typography>
+        </Stack>
+        <Stack direction="row" gap={{ xs: 0.5, sm: 2 }} alignItems="center">
         {(() => {
           const iconButtonSx = {
             width: { xs: 34, sm: 40 },
@@ -249,97 +283,6 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           >
             {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
           </IconButton>
-          <Box
-            flex={1}
-            gap={1.5}
-            display="flex"
-            alignItems="center"
-            sx={{
-              flexGrow: 1,
-              minWidth: { xs: 54, sm: 120 },
-            }}
-          >
-            <Box
-              component="input"
-              type="range"
-              ref={playbackSliderRef}
-              min={0}
-              max={sliderMaxSeconds}
-              defaultValue={Math.max(0, Math.min(sliderMaxSeconds, Math.round(playbackPositionMs / 1000)))}
-              disabled={!canTransport}
-              onPointerDown={onSeekPointerDown}
-              onPointerUp={onSeekPointerUp}
-              onChange={onSeekChange}
-              onBlur={onSeekBlur}
-              sx={{
-                width: '100%',
-                height: 32,
-                appearance: 'none',
-                WebkitAppearance: 'none',
-                background: 'transparent',
-                cursor: canTransport ? 'pointer' : 'not-allowed',
-                '&::-webkit-slider-runnable-track': {
-                  height: '1px',
-                  borderRadius: 999,
-                  background: `linear-gradient(to right,
-                    rgba(255,255,255,1) 0%,
-                    rgba(255,255,255,1) var(--seek-fill, 0%),
-                    rgba(255,255,255,0.2) var(--seek-fill, 0%),
-                    rgba(255,255,255,0.2) 100%)`,
-                },
-                '&::-moz-range-track': {
-                  height: '1px',
-                  borderRadius: 999,
-                  background: 'rgba(255,255,255,0.2)',
-                },
-                '&::-moz-range-progress': {
-                  height: '1px',
-                  borderRadius: 999,
-                  background: 'rgba(255,255,255,1)',
-                },
-                '&::-webkit-slider-thumb': {
-                  WebkitAppearance: 'none',
-                  appearance: 'none',
-                  width: 14,
-                  height: 14,
-                  borderRadius: '50%',
-                  background: '#fff',
-                  border: 0,
-                  boxShadow: '0 0 0 1px rgba(255,255,255,0.22)',
-                  marginTop: '-6.5px',
-                },
-                '&::-moz-range-thumb': {
-                  width: 14,
-                  height: 14,
-                  borderRadius: '50%',
-                  background: '#fff',
-                  border: 0,
-                  boxShadow: '0 0 0 1px rgba(255,255,255,0.22)',
-                },
-              }}
-              style={{
-                ['--seek-fill' as string]: `${sliderMaxSeconds > 0
-                  ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100))
-                  : 0}%`,
-              }}
-            />
-          </Box>
-          <Typography
-            ref={playbackLabelRef}
-            variant="body2"
-            sx={{
-              display: { xs: 'none', sm: 'block' },
-              minWidth: 128,
-              textAlign: 'center',
-              color: 'rgba(255,255,255,0.5)',
-              transition: 'opacity 180ms ease, color 180ms ease',
-              '.desktop-hover-shell:hover &': {
-                color: '#fff',
-              },
-            }}
-          >
-            {playbackLabel}
-          </Typography>
           <Box
             sx={{
               position: 'relative',
@@ -639,6 +582,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             </>
           );
         })()}
+        </Stack>
       </Stack>
     </AppBar>
   </Box>

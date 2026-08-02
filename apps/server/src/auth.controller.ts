@@ -30,13 +30,21 @@ export class AuthController {
   @Get('api/me')
   async me(@Req() req: Request) { const id = await this.userId(req); return { user: await this.accounts.getUser(id), devices: await this.accounts.listDevices(id) }; }
   @Post('api/devices/current')
-  async registerCurrentDevice(@Body() body: { deviceId?: string; name?: string; type?: 'pwa' | 'ios' | 'android' | 'tv' | 'unknown' }, @Req() req: Request) {
+  async registerCurrentDevice(@Body() body: {
+    deviceId?: string; name?: string; type?: 'pwa' | 'ios' | 'android' | 'tv' | 'unknown';
+    platform?: 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'unknown';
+    client?: 'app' | 'pwa' | 'chrome' | 'yandex' | 'safari' | 'firefox' | 'edge' | 'browser';
+    formFactor?: 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car';
+  }, @Req() req: Request) {
     if (!body.deviceId) throw new BadRequestException('deviceId is required');
     const userId = await this.userId(req);
     const device = await this.accounts.saveDevice(userId, {
       id: body.deviceId,
       name: body.name?.trim() || `browser-${body.deviceId.slice(-4)}`,
       type: body.type ?? 'unknown',
+      platform: body.platform,
+      client: body.client,
+      formFactor: body.formFactor,
     });
     await this.sessions.bindDevice(req, body.deviceId);
     return { device };
@@ -57,7 +65,10 @@ export class AuthController {
     const userId = await this.userId(req); const key = `cinema:v1:pair:${token}`; const raw = await this.redis.getClient().get(key);
     if (!raw) throw new BadRequestException('Pairing expired');
     const pairing = JSON.parse(raw); pairing.status = 'approved'; pairing.userId = userId;
-    await this.accounts.saveDevice(userId, { id: pairing.deviceId, name: pairing.name || pairing.deviceId, type: pairing.type || 'unknown' });
+    await this.accounts.saveDevice(userId, {
+      id: pairing.deviceId, name: pairing.name || pairing.deviceId, type: pairing.type || 'unknown',
+      platform: pairing.platform, client: pairing.client, formFactor: pairing.formFactor,
+    });
     await this.redis.getClient().set(key, JSON.stringify(pairing), { EX: 120 }); return { ok: true };
   }
   @Get('api/device-pairings/:token')

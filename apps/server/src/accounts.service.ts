@@ -53,7 +53,7 @@ export class AccountsService {
     const client = this.redis.getClient();
     const existing = await client.hGet(this.deviceKey(userId), input.id);
     const old = existing ? JSON.parse(existing) as UserDevice : null;
-    const device: UserDevice = { ...input, createdAt: old?.createdAt ?? Date.now(), lastSeenAt: Date.now() };
+    const device: UserDevice = { ...old, ...input, createdAt: old?.createdAt ?? Date.now(), lastSeenAt: Date.now() };
     await client.hSet(this.deviceKey(userId), input.id, JSON.stringify(device));
     return device;
   }

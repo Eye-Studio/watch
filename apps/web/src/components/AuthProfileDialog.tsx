@@ -10,6 +10,25 @@ import {
   Typography,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import {
+  IconApps,
+  IconBrandAndroid,
+  IconBrandApple,
+  IconBrandChrome,
+  IconBrandEdge,
+  IconBrandFirefox,
+  IconBrandSafari,
+  IconBrandUbuntu,
+  IconBrandWindows,
+  IconBrandYandex,
+  IconBrowser,
+  IconCar,
+  IconDeviceLaptop,
+  IconDeviceMobile,
+  IconDeviceProjector,
+  IconDeviceTablet,
+  IconDeviceTv,
+} from '@tabler/icons-react';
 import { getDeviceId } from '../utils/watch';
 
 export type WatchUser = {
@@ -20,7 +39,7 @@ export type WatchUser = {
   avatarUrl: string | null;
 };
 
-type Device = { id: string; name: string; type: string; lastSeenAt: number };
+type Device = { id: string; name: string; type: string; platform?: 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'unknown'; client?: 'app' | 'pwa' | 'chrome' | 'yandex' | 'safari' | 'firefox' | 'edge' | 'browser'; formFactor?: 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car'; lastSeenAt: number };
 type Room = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number };
 type Social = { following: WatchUser[]; followers: WatchUser[]; friends: WatchUser[]; incoming: WatchUser[]; outgoing: WatchUser[]; visited: WatchUser[]; visitors: WatchUser[]; rooms: Room[] };
 
@@ -33,11 +52,26 @@ const SocialPeople = ({ title, people }: { title: string; people?: WatchUser[] }
   <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.7}>{peopleNames(people)}</Typography>
 </Box>;
 
-const currentBrowserName = () => {
+const currentDeviceMetadata = () => {
   const ua = navigator.userAgent;
-  const browser = /YaBrowser/i.test(ua) ? 'Яндекс Браузер' : /Edg/i.test(ua) ? 'Edge' : /Firefox/i.test(ua) ? 'Firefox' : /Chrome|CriOS/i.test(ua) ? 'Chrome' : /Safari/i.test(ua) ? 'Safari' : 'Браузер';
-  const platform = /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : /Mac/i.test(ua) ? 'macOS' : /Windows/i.test(ua) ? 'Windows' : 'устройство';
-  return `${browser} · ${platform}`;
+  const client = /YaBrowser/i.test(ua) ? 'yandex' : /Edg/i.test(ua) ? 'edge' : /Firefox/i.test(ua) ? 'firefox' : /Chrome|CriOS/i.test(ua) ? 'chrome' : /Safari/i.test(ua) ? 'safari' : 'browser';
+  const platform = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) ? 'ios' : /Mac/i.test(ua) ? 'macos' : /Windows/i.test(ua) ? 'windows' : /Linux/i.test(ua) ? 'linux' : 'unknown';
+  const formFactor = /iPad|Tablet/i.test(ua) ? 'tablet' : /Android|iPhone|iPod/i.test(ua) ? 'phone' : 'desktop';
+  const standalone = window.matchMedia('(display-mode: standalone)').matches;
+  const labels = { yandex: 'Яндекс Браузер', edge: 'Edge', firefox: 'Firefox', chrome: 'Chrome', safari: 'Safari', browser: 'Браузер' } as const;
+  const platforms = { android: 'Android', ios: 'iOS', macos: 'macOS', windows: 'Windows', linux: 'Linux', unknown: 'устройство' } as const;
+  return { name: `${standalone ? 'Watch PWA' : labels[client]} · ${platforms[platform]}`, type: standalone ? 'pwa' : 'unknown', platform, client: standalone ? 'pwa' : client, formFactor } as const;
+};
+
+const DeviceIcon = ({ device }: { device: Device }) => {
+  const MainIcon = device.formFactor === 'projector' ? IconDeviceProjector : device.formFactor === 'car' ? IconCar : device.formFactor === 'tv' || device.type === 'tv' ? IconDeviceTv : device.formFactor === 'desktop' ? IconDeviceLaptop : device.formFactor === 'tablet' ? IconDeviceTablet : IconDeviceMobile;
+  const PlatformIcon = device.platform === 'android' ? IconBrandAndroid : device.platform === 'ios' || device.platform === 'macos' ? IconBrandApple : device.platform === 'windows' ? IconBrandWindows : device.platform === 'linux' ? IconBrandUbuntu : IconBrowser;
+  const ClientIcon = ({ chrome: IconBrandChrome, yandex: IconBrandYandex, safari: IconBrandSafari, firefox: IconBrandFirefox, edge: IconBrandEdge, pwa: IconBrowser, app: IconApps, browser: IconBrowser } as const)[device.client ?? 'browser'];
+  return <Box sx={{ width: 46, height: 42, position: 'relative', flex: '0 0 auto', display: 'grid', placeItems: 'center', borderRadius: '12px', bgcolor: 'rgba(255,255,255,.08)' }}>
+    <MainIcon size={27} stroke={1.7} color="rgba(255,255,255,.88)"/>
+    <Box sx={{ position: 'absolute', left: 1, bottom: 0, width: 17, height: 17, display: 'grid', placeItems: 'center', borderRadius: '50%', bgcolor: 'rgba(10,13,19,.92)' }}><PlatformIcon size={13} stroke={1.9}/></Box>
+    <Box sx={{ position: 'absolute', right: 1, bottom: 0, width: 17, height: 17, display: 'grid', placeItems: 'center', borderRadius: '50%', bgcolor: 'rgba(10,13,19,.92)' }}><ClientIcon size={13} stroke={1.9}/></Box>
+  </Box>;
 };
 
 const ProviderIcon = ({ provider }: { provider: 'google' | 'vk' | 'yandex' }) => {
@@ -64,9 +98,10 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
     if (!meResponse.ok) { onUserChange(null); setDevices([]); setSocial(null); return; }
     const me = await meResponse.json();
     onUserChange(me.user ?? null);
+    const metadata = currentDeviceMetadata();
     const deviceResponse = await fetch('/api/devices/current', {
       method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ deviceId: getDeviceId(), name: currentBrowserName(), type: window.matchMedia('(display-mode: standalone)').matches ? 'pwa' : 'unknown' }),
+      body: JSON.stringify({ deviceId: getDeviceId(), ...metadata }),
     });
     const registered = deviceResponse.ok ? await deviceResponse.json() : null;
     const knownDevices = (me.devices ?? []) as Device[];
@@ -93,7 +128,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
       <Stack direction="row" alignItems="center"><Typography variant="h6" fontWeight={850}>{user ? 'Профиль' : 'Вход'}</Typography><IconButton onClick={onClose} sx={{ ml: 'auto', color: 'rgba(255,255,255,.75)' }}><CloseRoundedIcon/></IconButton></Stack>
       {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box></> : <>
         <Stack direction="row" spacing={1.5} alignItems="center"><Avatar src={user.avatarUrl ?? undefined} sx={{ width: 62, height: 62, borderRadius: '16px' }}/><Box minWidth={0}><Typography variant="h6" fontWeight={850} noWrap>{user.displayName || 'Пользователь Watch'}</Typography><Typography color="rgba(255,255,255,.58)" noWrap>{user.email || `watch/${user.shareId}`}</Typography></Box></Stack>
-        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Typography key={device.id} variant="body2" color="rgba(255,255,255,.62)" mt={.7}>{device.name} · {device.type}</Typography>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
+        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Stack key={device.id} direction="row" spacing={1.2} alignItems="center" mt={1}><DeviceIcon device={device}/><Box minWidth={0}><Typography variant="body2" color="rgba(255,255,255,.88)" noWrap>{device.name}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{device.formFactor || device.type}</Typography></Box></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Открытые комнаты</Typography>{social?.rooms.length ? social.rooms.map((room) => <Stack key={room.roomId} direction="row" alignItems="center" mt={1}><Box flex={1}><Typography variant="body2">{room.ownerDisplayName || 'Моя комната'} · {room.onlineMembers}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{{ mine: 'моя', friend: 'друг', following: 'подписка', visited: 'смотрели раньше' }[room.relationship]}</Typography></Box><Button size="small" disabled={!room.inviteToken} onClick={() => room.inviteToken && (onNavigate(`/join?token=${encodeURIComponent(room.inviteToken)}`), onClose())}>Войти</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}</Box>
         {!!social?.incoming.length && <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social.incoming.map((person) => <Stack key={person.id} direction="row" alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 30, height: 30, mr: 1 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button></Stack>)}</Box>}
         <SocialPeople title="Друзья" people={social?.friends}/>

@@ -1301,6 +1301,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     peerSocketIds: roomMemberSocketIds,
     visibleVideoPeerIds: participantVisibleVideoPeerIds,
     fullVideoPeerId: participantFullVideoPeerId,
+    videoPanelVisible: participantsVisible,
     receiveAudio: !participantsMutedForMe,
     onError: setErrorText,
   });

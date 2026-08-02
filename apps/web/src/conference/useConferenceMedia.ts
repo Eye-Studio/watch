@@ -19,12 +19,13 @@ const mediaDirection = (sending: boolean, receiving: boolean): RTCRtpTransceiver
 
 type TurnCredentials = RTCIceServer & { ttlSec: number };
 
-export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, receiveAudio, onError }: {
+export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, receiveAudio, onError }: {
   socketRef: React.RefObject<Socket | null> | { current: Socket | null };
   roomId: string | null;
   peerSocketIds: string[];
   visibleVideoPeerIds: string[];
   fullVideoPeerId: string | null;
+  videoPanelVisible: boolean;
   receiveAudio: boolean;
   onError: (message: string | null) => void;
 }) => {
@@ -50,11 +51,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const remoteCameraEnabledRef = useRef(new Map<string, boolean>());
   const visibleVideoPeerIdsRef = useRef(visibleVideoPeerIds);
   const fullVideoPeerIdRef = useRef(fullVideoPeerId);
+  const videoPanelVisibleRef = useRef(videoPanelVisible);
   const receiveAudioRef = useRef(receiveAudio);
   const cameraEnabledRef = useRef(false);
   peerSocketIdsRef.current = peerSocketIds;
   visibleVideoPeerIdsRef.current = visibleVideoPeerIds;
   fullVideoPeerIdRef.current = fullVideoPeerId;
+  videoPanelVisibleRef.current = videoPanelVisible;
   receiveAudioRef.current = receiveAudio;
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
@@ -87,6 +90,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const created = createConferencePeerState(peerId);
     peerStatesRef.current.set(peerId, created);
     return created;
+  }, []);
+
+  const wantedVideoQuality = useCallback((peerId: string): 'off' | 'thumbnail' | 'full' => {
+    if (fullVideoPeerIdRef.current === peerId) return 'full';
+    if (visibleVideoPeerIdsRef.current.includes(peerId)) return 'thumbnail';
+    if (videoPanelVisibleRef.current && peerSocketIdsRef.current.slice(0, 3).includes(peerId)) return 'thumbnail';
+    return 'off';
   }, []);
 
   const syncLocalVideoTransport = useCallback(() => {
@@ -193,11 +203,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (!pc || !transceiver || !sender) return;
     const peer = stateFor(peerId);
     const quality = peer.send.video.requested;
-    const receiveQuality = fullVideoPeerIdRef.current === peerId
-      ? 'full'
-      : visibleVideoPeerIdsRef.current.includes(peerId)
-        ? 'thumbnail'
-        : 'off';
+    const receiveQuality = wantedVideoQuality(peerId);
     peer.receive.video.wanted = receiveQuality;
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
@@ -230,7 +236,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if ((trackChanged || directionChanged) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
-  }, [conferenceLog, stateFor, syncLocalVideoTransport]);
+  }, [conferenceLog, stateFor, syncLocalVideoTransport, wantedVideoQuality]);
 
   const configureAudioSender = useCallback(async (peerId: string) => {
     const pc = peersRef.current.get(peerId);
@@ -301,7 +307,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         const retryTimer = reconnectTimersRef.current.get(peerId);
         if (retryTimer != null) window.clearTimeout(retryTimer);
         reconnectTimersRef.current.delete(peerId); reconnectAttemptsRef.current.delete(peerId);
-        const requested = fullVideoPeerIdRef.current === peerId ? 'full' : visibleVideoPeerIdsRef.current.includes(peerId) ? 'thumbnail' : 'off';
+        const requested = wantedVideoQuality(peerId);
         emitSignal(peerId, { type: 'media-preferences', video: requested, audio: receiveAudioRef.current });
         emitSignal(peerId, { type: 'media-state', camera: cameraEnabledRef.current });
         void configureVideoSender(peerId);
@@ -344,11 +350,11 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       })();
     }, 12000);
     connectionWatchdogsRef.current.set(peerId, watchdog);
-    const requested = fullVideoPeerIdRef.current === peerId ? 'full' : visibleVideoPeerIdsRef.current.includes(peerId) ? 'thumbnail' : 'off';
+    const requested = wantedVideoQuality(peerId);
     emitSignal(peerId, { type: 'media-preferences', video: requested, audio: receiveAudioRef.current });
     emitSignal(peerId, { type: 'media-state', camera: cameraEnabledRef.current });
     return pc;
-  }, [conferenceLog, configureAudioSender, configureVideoSender, emitSignal, monitorInboundRtp, monitorPeerTransport, publishPeerTransport, recordConnectionFailure, stateFor]);
+  }, [conferenceLog, configureAudioSender, configureVideoSender, emitSignal, monitorInboundRtp, monitorPeerTransport, publishPeerTransport, recordConnectionFailure, stateFor, wantedVideoQuality]);
 
   const offerTo = useCallback(async (peerId: string) => {
     if (makingOfferRef.current.has(peerId)) return;
@@ -427,7 +433,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
 
   reconcilePeerRef.current = (peerId: string) => {
     if (!roomId || !peerSocketIdsRef.current.includes(peerId) || peersRef.current.has(peerId)) return;
-    const video = fullVideoPeerIdRef.current === peerId ? 'full' : visibleVideoPeerIdsRef.current.includes(peerId) ? 'thumbnail' : 'off';
+    const video = wantedVideoQuality(peerId);
     const peer = stateFor(peerId);
     peer.visible = true; peer.receive.audio.wanted = receiveAudioRef.current; peer.receive.video.wanted = video;
     if (!peerNeedsConnection(peer)) return;
@@ -475,7 +481,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       peer.send.video.requested = data.video;
       peer.send.audio.requested = data.audio;
       peer.receive.audio.wanted = receiveAudioRef.current;
-      peer.receive.video.wanted = fullVideoPeerIdRef.current === from ? 'full' : visibleVideoPeerIdsRef.current.includes(from) ? 'thumbnail' : 'off';
+      peer.receive.video.wanted = wantedVideoQuality(from);
       if (!peerNeedsConnection(peer)) {
         closePeer(from);
         return;
@@ -507,6 +513,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (data.type === 'media-state') {
       remoteCameraEnabledRef.current.set(from, data.camera);
       setRemoteCameraEnabled((current) => ({ ...current, [from]: data.camera }));
+      const wanted = wantedVideoQuality(from);
+      if (data.camera && wanted !== 'off') {
+        const peer = stateFor(from);
+        peer.receive.video.wanted = wanted;
+        emitSignal(from, { type: 'media-preferences', video: wanted, audio: receiveAudioRef.current });
+        void configureVideoSender(from);
+      }
       return;
     }
     if (data.type === 'media-receipt') {
@@ -554,7 +567,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       closePeer(from);
       window.setTimeout(() => reconcilePeerRef.current(from), 400);
     }
-  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, offerTo, socketRef, stateFor]);
+  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, offerTo, socketRef, stateFor, wantedVideoQuality]);
 
   const removePeer = useCallback((peerId: string) => {
     closePeer(peerId, true);
@@ -571,9 +584,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
 
   useEffect(() => {
     conferenceLog('subscriptions:local-change', { peers: peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, receiveAudio });
-    const visible = new Set(visibleVideoPeerIds);
     peerSocketIds.forEach((peerId) => {
-      const video = fullVideoPeerId === peerId ? 'full' : visible.has(peerId) ? 'thumbnail' : 'off';
+      const video = wantedVideoQuality(peerId);
       const peer = stateFor(peerId);
       peer.visible = true; peer.receive.audio.wanted = receiveAudio; peer.receive.video.wanted = video;
       emitSignal(peerId, { type: 'media-preferences', video, audio: receiveAudio });
@@ -586,7 +598,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         void configureAudioSender(peerId);
       }
     });
-  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, fullVideoPeerId, offerTo, peerSocketIds, receiveAudio, socketRef, stateFor, visibleVideoPeerIds]);
+  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, fullVideoPeerId, offerTo, peerSocketIds, receiveAudio, socketRef, stateFor, videoPanelVisible, visibleVideoPeerIds, wantedVideoQuality]);
 
   useEffect(() => {
     conferenceLog('members:conference-sync', { peers: peerSocketIds });
