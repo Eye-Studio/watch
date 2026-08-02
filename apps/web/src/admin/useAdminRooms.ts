@@ -25,7 +25,7 @@ export const useAdminRooms = (isAdminRoute: boolean): UseAdminRoomsResult => {
     if (!isAdminRoute) return false;
     return !window.sessionStorage.getItem('watch.adminAuth');
   });
-  const [adminLogin, setAdminLogin] = useState('admin');
+  const [adminLogin, setAdminLogin] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminAuthHeader, setAdminAuthHeader] = useState<string | null>(
     () => window.sessionStorage.getItem('watch.adminAuth'),
