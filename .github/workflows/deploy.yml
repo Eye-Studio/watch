@@ -54,7 +54,7 @@ jobs:
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
 
-          response="$(curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+          response="$(curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "parse_mode=HTML" \
             --data-urlencode "text=${text}" \
@@ -108,7 +108,7 @@ jobs:
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
 
-          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+          curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "message_id=${MESSAGE_ID}" \
             -d "parse_mode=HTML" \
@@ -136,7 +136,7 @@ jobs:
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
 
-          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+          curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "message_id=${MESSAGE_ID}" \
             -d "parse_mode=HTML" \
@@ -169,7 +169,7 @@ jobs:
             "<b>Started:</b> ${STARTED_AT}" \
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
-          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+          curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "message_id=${MESSAGE_ID}" \
             -d "parse_mode=HTML" \
@@ -251,7 +251,7 @@ jobs:
             "<b>Started:</b> ${STARTED_AT}" \
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
-          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+          curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "message_id=${MESSAGE_ID}" \
             -d "parse_mode=HTML" \
@@ -279,7 +279,7 @@ jobs:
             "<b>Started:</b> ${STARTED_AT}" \
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
-          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+          curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "message_id=${MESSAGE_ID}" \
             -d "parse_mode=HTML" \
@@ -307,7 +307,7 @@ jobs:
             "<b>Started:</b> ${STARTED_AT}" \
             "<b>Commit:</b> <a href=\"${COMMIT_URL}\">${commit_label}</a>" \
             "<b>Pipeline:</b> <a href=\"${RUN_URL}\">open</a>")"
-          curl -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
+          curl --max-time 10 -sS -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/editMessageText" \
             -d "chat_id=${TG_CHAT_ID}" \
             -d "message_id=${MESSAGE_ID}" \
             -d "parse_mode=HTML" \
