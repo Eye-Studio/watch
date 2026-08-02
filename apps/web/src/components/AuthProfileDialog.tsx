@@ -79,7 +79,8 @@ const DeviceIcon = ({ device }: { device: Device }) => {
   const MainIcon = device.formFactor === 'projector' ? IconDeviceProjector : device.formFactor === 'car' ? IconCar : device.formFactor === 'tv' ? IconDeviceTv : device.formFactor === 'desktop' ? IconDeviceLaptop : device.formFactor === 'tablet' ? IconDeviceTablet : device.formFactor === 'phone' ? IconDeviceMobile : device.type === 'tv' ? IconDeviceTv : IconDeviceMobile;
   const PlatformIcon = device.platform === 'android' ? IconBrandAndroid : device.platform === 'ios' || device.platform === 'macos' ? IconBrandApple : device.platform === 'windows' ? IconBrandWindows : device.platform === 'linux' ? IconBrandUbuntu : IconBrowser;
   const ClientIcon = ({ chrome: IconBrandChrome, yandex: IconBrandYandex, safari: IconBrandSafari, firefox: IconBrandFirefox, edge: IconBrandEdge, pwa: IconBrowser, app: IconApps, browser: IconBrowser } as const)[device.client ?? 'browser'];
-  const native = device.client === 'app' || device.type === 'ios' || device.type === 'android' || device.type === 'tv';
+  const webClient = device.client && device.client !== 'app';
+  const native = device.client === 'app' || (!webClient && (device.type === 'ios' || device.type === 'android' || device.type === 'tv'));
   return <Box sx={{ width: 48, height: 48, position: 'relative', flex: '0 0 auto', borderRadius: '50%', bgcolor: 'rgba(255,255,255,.09)', border: '1px solid rgba(255,255,255,.08)' }}>
     {native ? <>
       <Box sx={{ position: 'absolute', left: 6, top: 0, bottom: 0, display: 'grid', placeItems: 'center' }}><MainIcon size={20} stroke={1.7}/></Box>
