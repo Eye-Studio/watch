@@ -159,6 +159,15 @@ export class AccountsService {
     await this.rejectFriend(userId, target.id);
   }
 
+  async removeFriend(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    await this.redis.getClient().multi()
+      .sRem(`cinema:v1:user:${userId}:friends`, target.id)
+      .sRem(`cinema:v1:user:${target.id}:friends`, userId)
+      .exec();
+  }
+
   async socialUnread(userId: string) {
     const client = this.redis.getClient();
     const hasViewedSocial = Boolean(await client.get(`cinema:v1:user:${userId}:social-viewed`));

@@ -18,6 +18,8 @@ export class SocialController {
   async request(@Param('shareId') shareId: string, @Req() req: Request) { return this.accounts.requestFriend(await this.uid(req), shareId); }
   @Delete('profiles/:shareId/friend-request')
   async rejectByProfile(@Param('shareId') shareId: string, @Req() req: Request) { await this.accounts.rejectFriendByShareId(await this.uid(req), shareId); return { ok: true }; }
+  @Delete('profiles/:shareId/friend')
+  async removeFriend(@Param('shareId') shareId: string, @Req() req: Request) { await this.accounts.removeFriend(await this.uid(req), shareId); return { ok: true }; }
   @Get('profiles/:shareId/relationship')
   async relationship(@Param('shareId') shareId: string, @Req() req: Request) { return this.accounts.relationship(await this.uid(req), shareId); }
   @Post('friend-requests/:senderId/accept')

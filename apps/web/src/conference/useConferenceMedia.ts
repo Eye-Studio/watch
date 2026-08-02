@@ -217,7 +217,6 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     peer.receive.video.wanted = receiveQuality;
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
-    const trackChanged = sender.track !== nextTrack;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(nextTrack);
     // Keep the negotiated lane bidirectional. Actual traffic is controlled by
@@ -244,9 +243,10 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
       await sender.setParameters(parameters).catch(() => undefined);
     }
-    // Track presence and receive intent are independent. Any change to either
-    // side must be reflected in SDP so one-way video can become two-way later.
-    if ((trackChanged || directionChanged) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    // A negotiated sendrecv lane accepts a new camera via replaceTrack without
+    // another offer/answer cycle. Renegotiating here used to break the already
+    // working first direction exactly when the second participant enabled video.
+    if (directionChanged && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor, syncLocalVideoTransport, wantedVideoQuality]);
@@ -259,7 +259,6 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const peer = stateFor(peerId);
     peer.receive.audio.wanted = receiveAudioRef.current;
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
-    const trackChanged = sender.track !== track;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(track);
     transceiver.direction = 'sendrecv';
@@ -271,7 +270,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       peer.send.audio.enabled = sending;
       if (!sending) peer.send.audio.active = false;
     }
-    if ((trackChanged || directionChanged) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    if (directionChanged && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor]);
@@ -532,7 +531,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       const hadPeer = peersRef.current.has(from);
       createPeer(from);
       if (!hadPeer && negotiationOwner(socketRef.current?.id ?? '', from)) void offerTo(from);
-      else if (negotiationOwner(socketRef.current?.id ?? '', from)) requestRenegotiationRef.current(from);
+      else if (!peersRef.current.get(from)?.currentRemoteDescription && negotiationOwner(socketRef.current?.id ?? '', from)) requestRenegotiationRef.current(from);
       void configureAudioSender(from);
       const pendingVideoDisable = videoDisableTimersRef.current.get(from);
       if (pendingVideoDisable != null) window.clearTimeout(pendingVideoDisable);
