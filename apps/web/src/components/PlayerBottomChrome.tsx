@@ -113,6 +113,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
   const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
   const reactionCloseTimerRef = useRef<number | null>(null);
+  const overflowCloseTimerRef = useRef<number | null>(null);
   const keepReactionPickerOpen = () => {
     if (reactionCloseTimerRef.current != null) window.clearTimeout(reactionCloseTimerRef.current);
     reactionCloseTimerRef.current = null;
@@ -120,6 +121,15 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   const scheduleReactionPickerClose = () => {
     keepReactionPickerOpen();
     reactionCloseTimerRef.current = window.setTimeout(() => setReactionPickerOpen(false), 180);
+  };
+  const keepOverflowOpen = () => {
+    if (overflowCloseTimerRef.current != null) window.clearTimeout(overflowCloseTimerRef.current);
+    overflowCloseTimerRef.current = null;
+    onControlsFabOpenChange(true);
+  };
+  const scheduleOverflowClose = () => {
+    if (overflowCloseTimerRef.current != null) window.clearTimeout(overflowCloseTimerRef.current);
+    overflowCloseTimerRef.current = window.setTimeout(() => onControlsFabOpenChange(false), 180);
   };
   const shouldShowSpeedDial = speedDialActions.length > 0 || hasQualitySelector || hasAudioSelector;
   const iconButtonSx = {
@@ -463,7 +473,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           </Box>
           {shouldShowSpeedDial ? (
             <ClickAwayListener onClickAway={() => onControlsFabOpenChange(false)}>
-              <Box sx={{ order: 7, position: 'relative', width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 } }}>
+              <Box onMouseEnter={keepOverflowOpen} onMouseLeave={scheduleOverflowClose} sx={{ order: 7, position: 'relative', width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 } }}>
                 <IconButton size="small" aria-label="Ещё" onClick={() => onControlsFabOpenChange(!controlsFabOpen)} sx={iconButtonSx}>
                   <MoreHorizIcon />
                 </IconButton>
