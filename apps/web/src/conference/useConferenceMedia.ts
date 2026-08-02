@@ -10,13 +10,6 @@ const stunIceServers: RTCIceServer[] = [
   { urls: 'stun:global.stun.twilio.com:3478' },
 ];
 
-const mediaDirection = (sending: boolean, receiving: boolean): RTCRtpTransceiverDirection => {
-  if (sending && receiving) return 'sendrecv';
-  if (sending) return 'sendonly';
-  if (receiving) return 'recvonly';
-  return 'inactive';
-};
-
 type TurnCredentials = RTCIceServer & { ttlSec: number };
 
 export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, receiveAudio, onError }: {
@@ -210,7 +203,10 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const trackChanged = sender.track !== nextTrack;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(nextTrack);
-    transceiver.direction = mediaDirection(Boolean(nextTrack), receiveQuality !== 'off');
+    // Keep the negotiated lane bidirectional. Actual traffic is controlled by
+    // per-peer media preferences and replaceTrack(track/null); changing SDP
+    // direction here can accidentally close the opposite side of the same lane.
+    transceiver.direction = 'sendrecv';
     const directionChanged = previousDirection !== transceiver.direction;
     const effectiveQuality = cameraEnabledRef.current && track ? quality : 'off';
     const previousQuality = peer.send.video.enabled;
@@ -249,7 +245,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const trackChanged = sender.track !== track;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(track);
-    transceiver.direction = mediaDirection(Boolean(track), receiveAudioRef.current);
+    transceiver.direction = 'sendrecv';
     const directionChanged = previousDirection !== transceiver.direction;
     const sending = Boolean(track?.enabled);
     const wasSending = peer.send.audio.enabled;
