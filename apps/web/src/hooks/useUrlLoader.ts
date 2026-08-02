@@ -75,13 +75,13 @@ export const useUrlLoader = ({
   const hideUrlLoaderIfPlaybackAlive = useCallback(() => {
     const video = urlVideoRef.current;
     if (video) {
-      if (video.paused) {
-        return;
-      }
       const hasCurrentData = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+      const hasRenderedFrame = video.videoWidth > 0 && video.videoHeight > 0;
       const hasDuration = Number.isFinite(video.duration) && video.duration > 0;
       const hasBuffered = video.buffered.length > 0;
-      if (!hasCurrentData && !hasDuration && !hasBuffered) {
+      // A joined room may intentionally be paused. In that state currentTime
+      // never advances, but loadeddata already proves the poster frame is ready.
+      if (!hasCurrentData && !hasRenderedFrame && !hasDuration && !hasBuffered) {
         return;
       }
     }

@@ -1507,12 +1507,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:loadeddata');
                   urlHasOpenedRef.current = true;
+                  hideUrlLoaderIfPlaybackAlive();
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
                   }
                 }}
                 onCanPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:canplay');
+                  hideUrlLoaderIfPlaybackAlive();
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
                   }

@@ -181,12 +181,15 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
 
   const configureVideoSender = useCallback(async (peerId: string) => {
     const pc = peersRef.current.get(peerId);
-    const sender = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'video')?.sender;
-    if (!sender) return;
+    const transceiver = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'video');
+    const sender = transceiver?.sender;
+    if (!pc || !transceiver || !sender) return;
     const peer = stateFor(peerId);
     const quality = peer.send.video.requested;
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
-    await sender.replaceTrack(cameraEnabledRef.current && quality !== 'off' ? track : null);
+    const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
+    const addedTrack = !sender.track && Boolean(nextTrack);
+    await sender.replaceTrack(nextTrack);
     const effectiveQuality = cameraEnabledRef.current && track ? quality : 'off';
     const previousQuality = peer.send.video.enabled;
     if (previousQuality !== effectiveQuality) {
@@ -205,14 +208,21 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const thumbnailScale = Math.max(width / (landscape ? 160 : 120), height / (landscape ? 120 : 160), 1);
     parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
     await sender.setParameters(parameters).catch(() => undefined);
+    // If the peer asked for video after the first SDP exchange, replacing a null
+    // sender track is not enough in every browser: negotiate the new send section.
+    if (addedTrack && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+      requestRenegotiationRef.current(peerId);
+    }
   }, [conferenceLog, stateFor, syncLocalVideoTransport]);
 
   const configureAudioSender = useCallback(async (peerId: string) => {
     const pc = peersRef.current.get(peerId);
-    const sender = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'audio')?.sender;
-    if (!sender) return;
+    const transceiver = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'audio');
+    const sender = transceiver?.sender;
+    if (!pc || !transceiver || !sender) return;
     const peer = stateFor(peerId);
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
+    const addedTrack = !sender.track && Boolean(track);
     await sender.replaceTrack(track);
     const sending = Boolean(track?.enabled);
     const wasSending = peer.send.audio.enabled;
@@ -220,6 +230,9 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       conferenceLog(sending ? 'audio:send-enabled' : 'audio:send-disabled', { peerId, trackId: track?.id ?? null, enabled: track?.enabled ?? false });
       peer.send.audio.enabled = sending;
       if (!sending) peer.send.audio.active = false;
+    }
+    if (addedTrack && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+      requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor]);
 
@@ -526,6 +539,15 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     closePeer(peerId, true);
   }, [closePeer]);
 
+  // Subscribe before the first local reconciliation emits preferences/offers.
+  // Otherwise a freshly joined client can miss the existing peer's immediate
+  // preferences and answer without attaching its camera/microphone tracks.
+  useEffect(() => {
+    const socket = socketRef.current; if (!socket) return;
+    socket.on('participant:signal', handleSignal);
+    return () => { socket.off('participant:signal', handleSignal); };
+  }, [handleSignal, roomId, socketRef]);
+
   useEffect(() => {
     conferenceLog('subscriptions:local-change', { peers: peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, receiveAudio });
     const visible = new Set(visibleVideoPeerIds);
@@ -545,12 +567,6 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   useEffect(() => {
     conferenceLog('members:conference-sync', { peers: peerSocketIds });
   }, [conferenceLog, peerSocketIds]);
-
-  useEffect(() => {
-    const socket = socketRef.current; if (!socket) return;
-    socket.on('participant:signal', handleSignal);
-    return () => { socket.off('participant:signal', handleSignal); };
-  }, [handleSignal, roomId, socketRef]);
 
   useEffect(() => {
     if (!roomId) {
