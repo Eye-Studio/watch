@@ -135,12 +135,12 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       right: 12,
       bottom: 12,
       zIndex: 1305,
-      transform: visible || reactionPickerOpen ? 'translateY(4px)' : 'translateY(130%)',
+      transform: visible || reactionPickerOpen ? 'translateY(0)' : 'translateY(130%)',
       transition: 'transform 220ms ease',
       ...(desktopHoverEnabled
         ? {
             '.desktop-hover-shell:hover &': {
-              transform: 'translateY(4px)',
+              transform: 'translateY(0)',
             },
           }
         : null),

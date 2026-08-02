@@ -1335,7 +1335,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   return (
     <ThemeProvider theme={lightTheme}>
-      <Box sx={{ minHeight: '100vh', background: appBackdropGradient }}>
+      <Box sx={{ minHeight: showPlayer ? '100dvh' : '100vh', height: showPlayer ? '100dvh' : 'auto', overflow: showPlayer ? 'hidden' : 'visible', background: appBackdropGradient }}>
       <Box
         className="top-chrome-shell"
         sx={{
@@ -1409,7 +1409,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         sx={{
           py: 0,
           px: { xs: 2, md: 3 },
-          minHeight: '100vh',
+          minHeight: showPlayer ? '100%' : '100vh',
         }}
       >
         <Stack spacing={2.5} sx={{ minHeight: '100%' }}>
