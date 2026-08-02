@@ -29,6 +29,18 @@ export class AuthController {
   }
   @Get('api/me')
   async me(@Req() req: Request) { const id = await this.userId(req); return { user: await this.accounts.getUser(id), devices: await this.accounts.listDevices(id) }; }
+  @Post('api/devices/current')
+  async registerCurrentDevice(@Body() body: { deviceId?: string; name?: string; type?: 'pwa' | 'ios' | 'android' | 'tv' | 'unknown' }, @Req() req: Request) {
+    if (!body.deviceId) throw new BadRequestException('deviceId is required');
+    const userId = await this.userId(req);
+    const device = await this.accounts.saveDevice(userId, {
+      id: body.deviceId,
+      name: body.name?.trim() || `browser-${body.deviceId.slice(-4)}`,
+      type: body.type ?? 'unknown',
+    });
+    await this.sessions.bindDevice(req, body.deviceId);
+    return { device };
+  }
   @Post('api/logout')
   async logout(@Req() req: Request, @Res() res: Response) { await this.sessions.destroy(req); this.sessions.clearCookie(res); return res.json({ ok: true }); }
 

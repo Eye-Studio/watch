@@ -1420,8 +1420,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 spacing={2}
                 alignItems="center"
                 sx={{
-                  width: 'fit-content',
-                  maxWidth: 'min(100%, 420px)',
+                  width: { xs: 'min(calc(100vw - 40px), 360px)', sm: 'fit-content' },
+                  maxWidth: '420px',
                   mx: 'auto',
                   px: { xs: 1.5, md: 2 },
                   py: { xs: 1.5, md: 2 },

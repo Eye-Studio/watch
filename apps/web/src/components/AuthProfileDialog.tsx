@@ -10,6 +10,7 @@ import {
   Typography,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import { getDeviceId } from '../utils/watch';
 
 export type WatchUser = {
   id: string;
@@ -31,6 +32,13 @@ const SocialPeople = ({ title, people }: { title: string; people?: WatchUser[] }
   <Typography fontWeight={750}>{title}</Typography>
   <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.7}>{peopleNames(people)}</Typography>
 </Box>;
+
+const currentBrowserName = () => {
+  const ua = navigator.userAgent;
+  const browser = /YaBrowser/i.test(ua) ? 'Яндекс Браузер' : /Edg/i.test(ua) ? 'Edge' : /Firefox/i.test(ua) ? 'Firefox' : /Chrome|CriOS/i.test(ua) ? 'Chrome' : /Safari/i.test(ua) ? 'Safari' : 'Браузер';
+  const platform = /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : /Mac/i.test(ua) ? 'macOS' : /Windows/i.test(ua) ? 'Windows' : 'устройство';
+  return `${browser} · ${platform}`;
+};
 
 const ProviderIcon = ({ provider }: { provider: 'google' | 'vk' | 'yandex' }) => {
   if (provider === 'google') return (
@@ -55,7 +63,14 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
     const meResponse = await fetch('/api/me', { credentials: 'include' });
     if (!meResponse.ok) { onUserChange(null); setDevices([]); setSocial(null); return; }
     const me = await meResponse.json();
-    onUserChange(me.user ?? null); setDevices(me.devices ?? []);
+    onUserChange(me.user ?? null);
+    const deviceResponse = await fetch('/api/devices/current', {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: getDeviceId(), name: currentBrowserName(), type: window.matchMedia('(display-mode: standalone)').matches ? 'pwa' : 'unknown' }),
+    });
+    const registered = deviceResponse.ok ? await deviceResponse.json() : null;
+    const knownDevices = (me.devices ?? []) as Device[];
+    setDevices(registered?.device ? [registered.device, ...knownDevices.filter((device) => device.id !== registered.device.id)] : knownDevices);
     const socialResponse = await fetch('/api/social', { credentials: 'include' });
     if (socialResponse.ok) setSocial(await socialResponse.json());
   }, [onUserChange]);

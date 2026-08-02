@@ -66,6 +66,17 @@ export class SessionService {
     return (await this.resolve(this.getSessionId(req)))?.userId ?? null;
   }
 
+  async bindDevice(req: Pick<Request, 'headers'>, deviceId: string) {
+    const sid = this.getSessionId(req);
+    const session = await this.resolve(sid);
+    if (!sid || !session) return false;
+    await this.redis.getClient().multi()
+      .set(`cinema:v1:session:${sid}`, JSON.stringify({ ...session, deviceId }), { EX: this.ttlSec })
+      .sAdd(`cinema:v1:user:${session.userId}:device:${deviceId}:sessions`, sid)
+      .exec();
+    return true;
+  }
+
   async destroy(req: Pick<Request, 'headers'>) {
     const sid = this.getSessionId(req);
     if (sid) await this.redis.getClient().del(`cinema:v1:session:${sid}`);
