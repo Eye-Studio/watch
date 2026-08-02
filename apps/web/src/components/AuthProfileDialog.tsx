@@ -20,8 +20,17 @@ export type WatchUser = {
 };
 
 type Device = { id: string; name: string; type: string; lastSeenAt: number };
-type Room = { roomId: string; inviteToken?: string; ownerDisplayName?: string; sourceType: string; onlineMembers: number };
-type Social = { following: WatchUser[]; friends: WatchUser[]; incoming: WatchUser[]; rooms: Room[] };
+type Room = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number };
+type Social = { following: WatchUser[]; followers: WatchUser[]; friends: WatchUser[]; incoming: WatchUser[]; outgoing: WatchUser[]; visited: WatchUser[]; visitors: WatchUser[]; rooms: Room[] };
+
+const peopleNames = (people?: WatchUser[]) => people?.length
+  ? people.map((person) => person.displayName || person.email || `watch/${person.shareId}`).join(', ')
+  : 'Пока никого';
+
+const SocialPeople = ({ title, people }: { title: string; people?: WatchUser[] }) => <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}>
+  <Typography fontWeight={750}>{title}</Typography>
+  <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.7}>{peopleNames(people)}</Typography>
+</Box>;
 
 const ProviderIcon = ({ provider }: { provider: 'google' | 'vk' | 'yandex' }) => {
   if (provider === 'google') return (
@@ -70,9 +79,14 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
       {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box></> : <>
         <Stack direction="row" spacing={1.5} alignItems="center"><Avatar src={user.avatarUrl ?? undefined} sx={{ width: 62, height: 62, borderRadius: '16px' }}/><Box minWidth={0}><Typography variant="h6" fontWeight={850} noWrap>{user.displayName || 'Пользователь Watch'}</Typography><Typography color="rgba(255,255,255,.58)" noWrap>{user.email || `watch/${user.shareId}`}</Typography></Box></Stack>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Typography key={device.id} variant="body2" color="rgba(255,255,255,.62)" mt={.7}>{device.name} · {device.type}</Typography>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
-        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Комнаты</Typography>{social?.rooms.length ? social.rooms.map((room) => <Stack key={room.roomId} direction="row" alignItems="center" mt={1}><Typography variant="body2" flex={1}>{room.ownerDisplayName || 'Моя комната'} · {room.onlineMembers}</Typography><Button size="small" disabled={!room.inviteToken} onClick={() => room.inviteToken && (onNavigate(`/join?token=${encodeURIComponent(room.inviteToken)}`), onClose())}>Войти</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}</Box>
+        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Открытые комнаты</Typography>{social?.rooms.length ? social.rooms.map((room) => <Stack key={room.roomId} direction="row" alignItems="center" mt={1}><Box flex={1}><Typography variant="body2">{room.ownerDisplayName || 'Моя комната'} · {room.onlineMembers}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{{ mine: 'моя', friend: 'друг', following: 'подписка', visited: 'смотрели раньше' }[room.relationship]}</Typography></Box><Button size="small" disabled={!room.inviteToken} onClick={() => room.inviteToken && (onNavigate(`/join?token=${encodeURIComponent(room.inviteToken)}`), onClose())}>Войти</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}</Box>
         {!!social?.incoming.length && <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social.incoming.map((person) => <Stack key={person.id} direction="row" alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 30, height: 30, mr: 1 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button></Stack>)}</Box>}
-        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)' }}><Typography fontWeight={750}>Друзья</Typography><Typography variant="body2" color="rgba(255,255,255,.56)" mt={.7}>{social?.friends.length ? social.friends.map((friend) => friend.displayName || friend.email || 'Пользователь').join(', ') : 'Пока никого'}</Typography></Box>
+        <SocialPeople title="Друзья" people={social?.friends}/>
+        <SocialPeople title="На меня подписаны" people={social?.followers}/>
+        <SocialPeople title="Я подписан" people={social?.following}/>
+        <SocialPeople title="Мои исходящие заявки" people={social?.outgoing}/>
+        <SocialPeople title="Ко мне приходили смотреть" people={social?.visitors}/>
+        <SocialPeople title="Я приходил смотреть" people={social?.visited}/>
         <Button fullWidth onClick={() => void logout()} sx={{ color: '#ff8994', bgcolor: 'rgba(255,80,100,.12)', border: '1px solid rgba(255,100,120,.25)', borderRadius: '14px' }}>Выйти</Button>
       </>}
     </Stack></DialogContent>

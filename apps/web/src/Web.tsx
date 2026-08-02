@@ -135,6 +135,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomInviteLink, setRoomInviteLink] = useState<string | null>(null);
   const [roomPersistent, setRoomPersistent] = useState(false);
   const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null } | null>(null);
+  const [roomOwnerRelationship, setRoomOwnerRelationship] = useState<{ self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean } | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
@@ -255,8 +256,28 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       setAuthDialogOpen(true);
       return;
     }
+    if (response.ok) {
+      setRoomOwnerRelationship((current) => current ? {
+        ...current,
+        ...(kind === 'follow' ? { following: true } : current.incoming ? { friend: true, incoming: false } : { outgoing: true }),
+      } : current);
+    }
     setCopiedMessage(response.ok ? (kind === 'follow' ? 'Вы подписались' : 'Заявка отправлена') : 'Не удалось выполнить действие');
   }, [roomOwner, setCopiedMessage]);
+  useEffect(() => {
+    setRoomOwnerRelationship(null);
+    if (!roomOwner || !authUser) return;
+    let cancelled = false;
+    void fetch(`/api/profiles/${encodeURIComponent(roomOwner.shareId)}/relationship`, { credentials: 'include' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((relationship) => { if (!cancelled && relationship) setRoomOwnerRelationship(relationship); });
+    return () => { cancelled = true; };
+  }, [authUser, roomOwner]);
+  const showRoomOwnerActions = Boolean(roomOwner && !roomOwnerRelationship?.self);
+  const roomOwnerActions = showRoomOwnerActions ? <>
+    {!roomOwnerRelationship?.following && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Follow</Button>}
+    {!roomOwnerRelationship?.friend && !roomOwnerRelationship?.outgoing && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>{roomOwnerRelationship?.incoming ? 'Принять дружбу' : 'В друзья'}</Button>}
+  </> : null;
   const hasPlayableSource = sourceType !== null && sourceType !== 'none';
   const canTransport = hasPlayableSource && sourceType !== 'webrtc_camera';
   const firstRemoteEntry = Object.entries(remoteStreams)[0] ?? null;
@@ -1362,8 +1383,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </Typography>
             </Stack>
             <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
-              {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Follow</Button>}
-              {roomOwner && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>В друзья</Button>}
+              {roomOwnerActions}
               {roomId && <IconButton color="inherit" onClick={() => setParticipantsVisible((visible) => !visible)} aria-label="Участники"><GroupsRoundedIcon /></IconButton>}
               <IconButton color="inherit" onClick={() => setAuthDialogOpen(true)} aria-label="Профиль">
                 {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
@@ -1372,6 +1392,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           </Toolbar>
         </AppBar>
       </Box>
+
+      {isMobileClient && showPlayer && showRoomOwnerActions && (
+        <Paper sx={{ position: 'fixed', top: 10, right: 10, zIndex: 1310, px: 1, py: .5, display: 'flex', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px' }}>
+          {roomOwnerActions}
+        </Paper>
+      )}
 
       <Container
         maxWidth={false}

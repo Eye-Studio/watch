@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react';
 import {
   Box,
+  Button,
   Container,
   Paper,
   Stack,
@@ -29,6 +31,8 @@ interface LandingCardProps {
     onClick?: () => void;
   }>;
 }
+
+type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number };
 
 const StoreBadgeIconBox: React.FC<React.PropsWithChildren<{ scale?: number }>> = ({ children, scale = 1 }) => (
   <Box
@@ -218,7 +222,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   ruStoreUrl,
   siteUrl,
   onSiteNavigate,
-}) => (
+}) => {
+  const [rooms, setRooms] = useState<DiscoveryRoom[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/social', { credentials: 'include' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((social) => { if (!cancelled) setRooms(social?.rooms ?? []); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  return (
   <Box sx={{ minHeight: '100vh', background: appBackdropGradient }}>
     <Container maxWidth="lg" sx={{ py: { xs: 4, md: 7 } }}>
       <Stack spacing={5}>
@@ -294,7 +308,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ]}
           />
         </Box>
+        {!!rooms.length && <Stack spacing={2}>
+          <Typography variant="h5" fontWeight={850} color="#fff">Открытые комнаты</Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: 1.5 }}>
+            {rooms.map((room) => <Paper key={room.roomId} sx={{ p: 2, borderRadius: 2, color: '#fff', bgcolor: 'rgba(10,14,20,.72)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)' }}>
+              <Typography fontWeight={800}>{room.ownerDisplayName || 'Моя комната'}</Typography>
+              <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.5}>{({ mine: 'На моём устройстве', friend: 'Комната друга', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]} · {room.onlineMembers} онлайн</Typography>
+              <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>
+            </Paper>)}
+          </Box>
+        </Stack>}
       </Stack>
     </Container>
   </Box>
-);
+  );
+};

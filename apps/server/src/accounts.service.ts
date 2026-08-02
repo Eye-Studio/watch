@@ -71,13 +71,42 @@ export class AccountsService {
     const target = await this.getByShareId(shareId);
     if (!target) throw new NotFoundException('User not found');
     if (target.id === userId) throw new BadRequestException('Cannot follow yourself');
-    await this.redis.getClient().sAdd(`cinema:v1:user:${userId}:following`, target.id);
+    const client = this.redis.getClient();
+    await client.multi()
+      .sAdd(`cinema:v1:user:${userId}:following`, target.id)
+      .sAdd(`cinema:v1:user:${target.id}:followers`, userId)
+      .exec();
     return target;
   }
 
   async unfollow(userId: string, shareId: string) {
     const target = await this.getByShareId(shareId);
-    if (target) await this.redis.getClient().sRem(`cinema:v1:user:${userId}:following`, target.id);
+    if (target) await this.redis.getClient().multi()
+      .sRem(`cinema:v1:user:${userId}:following`, target.id)
+      .sRem(`cinema:v1:user:${target.id}:followers`, userId)
+      .exec();
+  }
+
+  async recordRoomVisit(visitorUserId: string, ownerUserId?: string) {
+    if (!ownerUserId || ownerUserId === visitorUserId) return;
+    const now = Date.now();
+    await this.redis.getClient().multi()
+      .zAdd(`cinema:v1:user:${visitorUserId}:visited`, [{ score: now, value: ownerUserId }])
+      .zAdd(`cinema:v1:user:${ownerUserId}:visitors`, [{ score: now, value: visitorUserId }])
+      .exec();
+  }
+
+  async relationship(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    const client = this.redis.getClient();
+    const [following, friend, incoming, outgoing] = await Promise.all([
+      client.sIsMember(`cinema:v1:user:${userId}:following`, target.id),
+      client.sIsMember(`cinema:v1:user:${userId}:friends`, target.id),
+      client.sIsMember(`cinema:v1:user:${userId}:friend-incoming`, target.id),
+      client.sIsMember(`cinema:v1:user:${userId}:friend-outgoing`, target.id),
+    ]);
+    return { self: target.id === userId, following, friend, incoming, outgoing };
   }
 
   async requestFriend(userId: string, shareId: string) {
@@ -105,11 +134,19 @@ export class AccountsService {
 
   async social(userId: string) {
     const client = this.redis.getClient();
-    const [followingIds, friendIds, incomingIds, outgoingIds] = await Promise.all([
-      client.sMembers(`cinema:v1:user:${userId}:following`), client.sMembers(`cinema:v1:user:${userId}:friends`),
+    const [followingIds, followerIds, friendIds, incomingIds, outgoingIds, visitedIds, visitorIds] = await Promise.all([
+      client.sMembers(`cinema:v1:user:${userId}:following`),
+      client.sMembers(`cinema:v1:user:${userId}:followers`),
+      client.sMembers(`cinema:v1:user:${userId}:friends`),
       client.sMembers(`cinema:v1:user:${userId}:friend-incoming`), client.sMembers(`cinema:v1:user:${userId}:friend-outgoing`),
+      client.zRange(`cinema:v1:user:${userId}:visited`, 0, 99, { REV: true }),
+      client.zRange(`cinema:v1:user:${userId}:visitors`, 0, 99, { REV: true }),
     ]);
     const load = (ids: string[]) => Promise.all(ids.map((id) => this.getUser(id))).then((v) => v.filter(Boolean));
-    return { following: await load(followingIds), friends: await load(friendIds), incoming: await load(incomingIds), outgoing: await load(outgoingIds) };
+    return {
+      following: await load(followingIds), followers: await load(followerIds), friends: await load(friendIds),
+      incoming: await load(incomingIds), outgoing: await load(outgoingIds),
+      visited: await load(visitedIds), visitors: await load(visitorIds),
+    };
   }
 }

@@ -193,12 +193,18 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (!pc || !transceiver || !sender) return;
     const peer = stateFor(peerId);
     const quality = peer.send.video.requested;
+    const receiveQuality = fullVideoPeerIdRef.current === peerId
+      ? 'full'
+      : visibleVideoPeerIdsRef.current.includes(peerId)
+        ? 'thumbnail'
+        : 'off';
+    peer.receive.video.wanted = receiveQuality;
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
     const trackChanged = sender.track !== nextTrack;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(nextTrack);
-    transceiver.direction = mediaDirection(Boolean(nextTrack), peer.receive.video.wanted !== 'off');
+    transceiver.direction = mediaDirection(Boolean(nextTrack), receiveQuality !== 'off');
     const directionChanged = previousDirection !== transceiver.direction;
     const effectiveQuality = cameraEnabledRef.current && track ? quality : 'off';
     const previousQuality = peer.send.video.enabled;
@@ -232,11 +238,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const sender = transceiver?.sender;
     if (!pc || !transceiver || !sender) return;
     const peer = stateFor(peerId);
+    peer.receive.audio.wanted = receiveAudioRef.current;
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
     const trackChanged = sender.track !== track;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(track);
-    transceiver.direction = mediaDirection(Boolean(track), peer.receive.audio.wanted);
+    transceiver.direction = mediaDirection(Boolean(track), receiveAudioRef.current);
     const directionChanged = previousDirection !== transceiver.direction;
     const sending = Boolean(track?.enabled);
     const wasSending = peer.send.audio.enabled;

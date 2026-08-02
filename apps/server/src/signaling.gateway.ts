@@ -531,7 +531,9 @@ export class SignalingGateway {
       return;
     }
 
-    this.sessions.set(client.id, { ...this.sessions.get(client.id), deviceId, deviceType, userName, roomId });
+    const session = this.sessions.get(client.id);
+    this.sessions.set(client.id, { ...session, deviceId, deviceType, userName, roomId });
+    if (session?.userId) await this.accounts.recordRoomVisit(session.userId, updatedRoom.ownerUserId);
     await this.cinemaRooms.upsertDevice(deviceId, {
       deviceType,
       state: 'in_room',
@@ -773,7 +775,9 @@ export class SignalingGateway {
         deviceType: claimedWaiter.deviceType,
         userName: waiterSession?.userName,
         roomId,
+        userId: waiterSession?.userId,
       });
+      if (waiterSession?.userId) await this.accounts.recordRoomVisit(waiterSession.userId, room.ownerUserId);
 
       waiterSocket.emit('waiter:claimed', {
         roomId,

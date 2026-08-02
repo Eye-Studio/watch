@@ -16,6 +16,8 @@ export class SocialController {
   async unfollow(@Param('shareId') shareId: string, @Req() req: Request) { await this.accounts.unfollow(await this.uid(req), shareId); return { ok: true }; }
   @Post('profiles/:shareId/friend-request')
   async request(@Param('shareId') shareId: string, @Req() req: Request) { return this.accounts.requestFriend(await this.uid(req), shareId); }
+  @Get('profiles/:shareId/relationship')
+  async relationship(@Param('shareId') shareId: string, @Req() req: Request) { return this.accounts.relationship(await this.uid(req), shareId); }
   @Post('friend-requests/:senderId/accept')
   async accept(@Param('senderId') senderId: string, @Req() req: Request) { await this.accounts.acceptFriend(await this.uid(req), senderId); return { ok: true }; }
   @Get('social')

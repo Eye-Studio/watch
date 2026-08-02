@@ -215,23 +215,27 @@ export class CinemaRoomService {
 
   async listRoomsForUserNetwork(userId: string) {
     const client = this.redisService.getClient();
-    const [following, friends] = await Promise.all([
+    const [following, friends, visited] = await Promise.all([
       client.sMembers(`cinema:v1:user:${userId}:following`),
       client.sMembers(`cinema:v1:user:${userId}:friends`),
+      client.zRange(`cinema:v1:user:${userId}:visited`, 0, 99, { REV: true }),
     ]);
-    const visibleOwners = new Set([userId, ...following, ...friends]);
+    const visibleOwners = new Set([userId, ...following, ...friends, ...visited]);
     const rooms = await this.listRooms();
-    return rooms
+    return Promise.all(rooms
       .filter((room) => room.ownerUserId && visibleOwners.has(room.ownerUserId))
-      .map((room) => ({
+      .map(async (room) => ({
         roomId: room.roomId,
-        inviteToken: room.inviteToken,
+        // Refresh the room's stable discovery invite even when ordinary join
+        // links rotate or expire.
+        inviteToken: await this.getOrCreateRoomInviteToken(room.roomId),
         ownerShareId: room.ownerShareId,
         ownerDisplayName: room.ownerDisplayName,
+        relationship: room.ownerUserId === userId ? 'mine' : friends.includes(room.ownerUserId!) ? 'friend' : following.includes(room.ownerUserId!) ? 'following' : 'visited',
         sourceType: room.source.sourceType,
         onlineMembers: room.members.length,
         updatedAt: room.updatedAt,
-      }));
+      })));
   }
 
   async saveRoom(room: CinemaRoom) {
