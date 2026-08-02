@@ -364,7 +364,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [clearMobileChromeHideTimer, isMobileClient, setBottomChromeVisible, showPlayer]);
   const effectiveDurationMs = playbackDurationMs > 0 ? playbackDurationMs : playbackPositionMs;
   const useHoursClock = effectiveDurationMs >= 3600000;
-  const playbackLabel = `${formatPlaybackClock(playbackPositionMs, useHoursClock)} / ${formatPlaybackClock(effectiveDurationMs, useHoursClock)}`;
+  const playbackPositionLabel = formatPlaybackClock(playbackPositionMs, useHoursClock);
+  const playbackDurationLabel = formatPlaybackClock(effectiveDurationMs, useHoursClock);
   const hasQualitySelector = qualityOptions.length > 0;
   const hasAudioSelector = audioTrackOptions.length > 1;
   const sliderMaxSeconds = Math.max(
@@ -473,7 +474,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       : Math.max(0, positionMs);
     const withHours = durationMs >= 3600000;
     if (playbackLabelRef.current) {
-      playbackLabelRef.current.textContent = `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}`;
+      playbackLabelRef.current.textContent = formatPlaybackClock(positionMs, withHours);
     }
     const slider = playbackSliderRef.current;
     if (!slider) return;
@@ -1386,19 +1387,22 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
               {roomOwnerActions}
               {roomId && <IconButton color="inherit" onClick={() => setParticipantsVisible((visible) => !visible)} aria-label="Участники"><GroupsRoundedIcon /></IconButton>}
-              <IconButton color="inherit" onClick={() => setAuthDialogOpen(true)} aria-label="Профиль">
+              {!showPlayer && <IconButton color="inherit" onClick={() => setAuthDialogOpen(true)} aria-label="Профиль">
                 {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
-              </IconButton>
+              </IconButton>}
             </Stack>
           </Toolbar>
         </AppBar>
       </Box>
 
       {isMobileClient && showPlayer && showRoomOwnerActions && (
-        <Paper sx={{ position: 'fixed', top: 10, right: 10, zIndex: 1310, px: 1, py: .5, display: 'flex', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px' }}>
+        <Paper sx={{ position: 'fixed', top: 58, right: 10, zIndex: 1310, px: 1, py: .5, display: 'flex', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px' }}>
           {roomOwnerActions}
         </Paper>
       )}
+      {showPlayer && <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 10, right: 10, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
+        {authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}
+      </IconButton>}
 
       <Container
         maxWidth={false}
@@ -1767,7 +1771,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             isPlaybackPaused={isPlaybackPaused}
             sliderMaxSeconds={sliderMaxSeconds}
             playbackPositionMs={playbackPositionMs}
-            playbackLabel={playbackLabel}
+            playbackPositionLabel={playbackPositionLabel}
+            playbackDurationLabel={playbackDurationLabel}
             isMuted={isMuted}
             playbackVolume={playbackVolume}
             hasQualitySelector={hasQualitySelector}
@@ -1821,8 +1826,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onFullscreenToggle={() => {
               void togglePlayerFullscreen();
             }}
-            onProfileClick={() => setAuthDialogOpen(true)}
-            profileAvatarUrl={authUser?.avatarUrl}
             onParticipantsToggle={() => setParticipantsVisible((visible) => !visible)}
             participantsVisible={participantsVisible}
             reactionsEnabled={Boolean(roomId)}

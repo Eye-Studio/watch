@@ -21,7 +21,6 @@ import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import QrCode2Icon from '@mui/icons-material/QrCode2';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { FitScreen } from '@mui/icons-material';
-import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import AddReactionRoundedIcon from '@mui/icons-material/AddReactionRounded';
 import { useRef, useState } from 'react';
@@ -43,7 +42,8 @@ interface PlayerBottomChromeProps {
   isPlaybackPaused: boolean;
   sliderMaxSeconds: number;
   playbackPositionMs: number;
-  playbackLabel: string;
+  playbackPositionLabel: string;
+  playbackDurationLabel: string;
   isMuted: boolean;
   playbackVolume: number;
   hasQualitySelector: boolean;
@@ -65,8 +65,6 @@ interface PlayerBottomChromeProps {
   onQualityMenuOpen: (event: React.MouseEvent<HTMLElement>) => void;
   onAudioMenuOpen: (event: React.MouseEvent<HTMLElement>) => void;
   onFullscreenToggle: () => void;
-  onProfileClick: () => void;
-  profileAvatarUrl?: string | null;
   onParticipantsToggle: () => void;
   participantsVisible: boolean;
   reactionsEnabled: boolean;
@@ -84,7 +82,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   isPlaybackPaused,
   sliderMaxSeconds,
   playbackPositionMs,
-  playbackLabel,
+  playbackPositionLabel,
+  playbackDurationLabel,
   isMuted,
   playbackVolume,
   hasQualitySelector,
@@ -106,8 +105,6 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   onQualityMenuOpen,
   onAudioMenuOpen,
   onFullscreenToggle,
-  onProfileClick,
-  profileAvatarUrl,
   onParticipantsToggle,
   participantsVisible,
   reactionsEnabled,
@@ -123,10 +120,14 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   };
   const scheduleReactionPickerClose = () => {
     keepReactionPickerOpen();
-    reactionCloseTimerRef.current = window.setTimeout(() => setReactionAnchor(null), 180);
+    reactionCloseTimerRef.current = window.setTimeout(() => setReactionAnchor(null), 480);
   };
-  const hasMobileOverflowActions = isMobile && (hasQualitySelector || hasAudioSelector);
-  const shouldShowSpeedDial = speedDialActions.length > 0 || hasMobileOverflowActions;
+  const shouldShowSpeedDial = speedDialActions.length > 0 || hasQualitySelector || hasAudioSelector;
+  const iconButtonSx = {
+    width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 }, color: 'rgba(255,255,255,0.5)', bgcolor: 'transparent', border: 0,
+    transition: 'opacity 180ms ease, color 180ms ease', '& .MuiSvgIcon-root': { transition: 'filter 180ms ease' },
+    '&:hover': { bgcolor: 'transparent', color: '#fff', '& .MuiSvgIcon-root': { filter: 'drop-shadow(0 0 6px rgba(255,255,255,.5))' } },
+  } as const;
 
   return (
   <Box
@@ -136,7 +137,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       right: { xs: 12, sm: 20, md: 28 },
       bottom: 16,
       zIndex: 1305,
-      transform: visible ? 'translateY(4px)' : 'translateY(130%)',
+      transform: visible || reactionAnchor ? 'translateY(4px)' : 'translateY(130%)',
       transition: 'transform 220ms ease',
       ...(desktopHoverEnabled
         ? {
@@ -156,7 +157,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       sx={{
         px: { xs: 1, sm: 1.5 },
         py: 1.2,
-        borderRadius: 999,
+        borderRadius: '22px',
         bgcolor: 'rgba(18, 22, 30, 0.52)',
         backdropFilter: 'blur(16px)',
         WebkitBackdropFilter: 'blur(16px)',
@@ -167,6 +168,12 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
     >
       <Stack spacing={0.1}>
         <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: { xs: .5, sm: 1 } }}>
+          <IconButton size="small" disabled={!canTransport} onClick={onTransportToggle} sx={iconButtonSx}>
+            {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
+          </IconButton>
+          <Typography ref={playbackLabelRef} variant="caption" sx={{ color: 'rgba(255,255,255,.64)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            {playbackPositionLabel}
+          </Typography>
           <Box
             component="input"
             type="range"
@@ -195,31 +202,15 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             }}
             style={{ ['--seek-fill' as string]: `${sliderMaxSeconds > 0 ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100)) : 0}%` }}
           />
-          <Typography ref={playbackLabelRef} variant="caption" sx={{ minWidth: { xs: 82, sm: 128 }, textAlign: 'right', color: 'rgba(255,255,255,0.58)', fontVariantNumeric: 'tabular-nums', transition: 'color 180ms ease', '.desktop-hover-shell:hover &': { color: '#fff' } }}>
-            {playbackLabel}
+          <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.64)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+            {playbackDurationLabel}
           </Typography>
+          <IconButton size="small" onClick={onFullscreenToggle} sx={iconButtonSx}>
+            {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
+          </IconButton>
         </Stack>
-        <Stack direction="row" gap={{ xs: 0.5, sm: 2 }} alignItems="center">
+        <Stack direction="row" gap={{ xs: 0.5, sm: 2 }} alignItems="center" sx={{ width: '100%' }}>
         {(() => {
-          const iconButtonSx = {
-            width: { xs: 34, sm: 40 },
-            height: { xs: 34, sm: 40 },
-            color: 'rgba(255,255,255,0.5)',
-            bgcolor: 'transparent',
-            border: 0,
-            transition: 'opacity 180ms ease, color 180ms ease',
-            '& .MuiSvgIcon-root': {
-              transition: 'filter 180ms ease',
-            },
-            '&:hover': {
-              bgcolor: 'transparent',
-              color: '#fff',
-              '& .MuiSvgIcon-root': {
-                filter: 'drop-shadow(0 0 6px rgba(255, 255, 255, 0.5))',
-              },
-            },
-          } as const;
-
           return (
             <>
           {qrImageSrc ? (
@@ -270,21 +261,16 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 </Stack>
               )}
             >
-              <IconButton size="small" onClick={onQrClick} sx={iconButtonSx}>
+              <IconButton size="small" onClick={onQrClick} sx={{ ...iconButtonSx, order: 1 }}>
                 <QrCode2Icon />
               </IconButton>
             </Tooltip>
           ) : null}
-          <IconButton
-            size="small"
-            disabled={!canTransport}
-            onClick={onTransportToggle}
-            sx={iconButtonSx}
-          >
-            {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
-          </IconButton>
+          <Box sx={{ order: 2, flex: 1 }}/>
+          <Box sx={{ order: 5, flex: 1 }}/>
           <Box
             sx={{
+              order: 6,
               position: 'relative',
               display: 'flex',
               alignItems: 'center',
@@ -449,34 +435,10 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               {isMuted ? <VolumeOffIcon /> : <VolumeUpIcon />}
             </IconButton>
           </Box>
-          {hasQualitySelector && (
-            <IconButton
-              size="small"
-              onClick={onQualityMenuOpen}
-              sx={{ ...iconButtonSx, display: { xs: 'none', sm: 'inline-flex' } }}
-            >
-              <HighQualityIcon />
-            </IconButton>
-          )}
-          {hasAudioSelector && (
-            <IconButton
-              size="small"
-              onClick={onAudioMenuOpen}
-              sx={{ ...iconButtonSx, display: { xs: 'none', sm: 'inline-flex' } }}
-            >
-              <AudiotrackIcon />
-            </IconButton>
-          )}
-          <IconButton
-            size="small"
-            onClick={onFullscreenToggle}
-            sx={iconButtonSx}
-          >
-            {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
-          </IconButton>
           {shouldShowSpeedDial ? (
             <Box
               sx={{
+                order: 7,
                 position: 'relative',
                 width: { xs: 34, sm: 40 },
                 height: { xs: 34, sm: 40 },
@@ -530,7 +492,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                   },
                 }}
               >
-                {isMobile && hasQualitySelector ? (
+                {hasQualitySelector ? (
                   <SpeedDialAction
                     icon={<HighQualityIcon />}
                     tooltipTitle="Quality"
@@ -540,7 +502,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                     }}
                   />
                 ) : null}
-                {isMobile && hasAudioSelector ? (
+                {hasAudioSelector ? (
                   <SpeedDialAction
                     icon={<AudiotrackIcon />}
                     tooltipTitle="Audio"
@@ -561,21 +523,16 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               </SpeedDial>
             </Box>
           ) : null}
-          <Tooltip title="Профиль" placement="top" arrow>
-            <IconButton size="small" onClick={onProfileClick} sx={iconButtonSx}>
-              {profileAvatarUrl ? <Box component="img" src={profileAvatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }} /> : <AccountCircleRoundedIcon />}
-            </IconButton>
-          </Tooltip>
           <Tooltip title={participantsVisible ? 'Скрыть участников' : 'Показать участников'} placement="top" arrow>
-            <IconButton size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
+            <IconButton size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, order: 3, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
               <GroupsRoundedIcon />
             </IconButton>
           </Tooltip>
           {reactionsEnabled && <>
             <Tooltip title="Реакция" placement="top" arrow>
-              <IconButton size="small" onMouseEnter={(event) => { keepReactionPickerOpen(); setReactionAnchor(event.currentTarget); }} onMouseLeave={scheduleReactionPickerClose} onClick={(event) => setReactionAnchor(event.currentTarget)} sx={iconButtonSx}><AddReactionRoundedIcon /></IconButton>
+              <IconButton size="small" onMouseEnter={(event) => { keepReactionPickerOpen(); setReactionAnchor(event.currentTarget); }} onMouseLeave={scheduleReactionPickerClose} onClick={(event) => setReactionAnchor(event.currentTarget)} sx={{ ...iconButtonSx, order: 4 }}><AddReactionRoundedIcon /></IconButton>
             </Tooltip>
-            <Popover open={Boolean(reactionAnchor)} anchorEl={reactionAnchor} onClose={() => setReactionAnchor(null)} disableRestoreFocus anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }} slotProps={{ paper: { onMouseEnter: keepReactionPickerOpen, onMouseLeave: scheduleReactionPickerClose, sx: { mb: 1, px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25 } } }}>
+            <Popover open={Boolean(reactionAnchor)} anchorEl={reactionAnchor} onClose={() => setReactionAnchor(null)} disableRestoreFocus anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }} slotProps={{ paper: { onMouseEnter: keepReactionPickerOpen, onMouseLeave: scheduleReactionPickerClose, sx: { mb: .25, px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25, overflow: 'visible', '&:after': { content: '""', position: 'absolute', left: 0, right: 0, bottom: -14, height: 14 } } } }}>
               {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => { onReaction(reaction); setReactionAnchor(null); }} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
             </Popover>
           </>}
