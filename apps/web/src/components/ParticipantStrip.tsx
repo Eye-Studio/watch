@@ -47,7 +47,7 @@ export const ParticipantAudio = ({ peerIds, remoteStreams, muted }: { peerIds: s
   {peerIds.map((id) => <RemoteAudio key={`audio-${id}`} stream={remoteStreams[id] ?? null} muted={muted}/>)}
 </>;
 
-export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCameraEnabled, peerTransports, localVideoTransport, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, mutedForMe, fullVideoPeerId, onVisibleVideoPeersChange, onFullVideoPeerChange, onCameraToggle, onMicrophoneToggle, onMuteAllToggle }: {
+export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCameraEnabled, peerTransports, localVideoTransport, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, mutedForMe, fullVideoPeerId, controlsVisible, desktopHoverEnabled, onVisibleVideoPeersChange, onFullVideoPeerChange, onCameraToggle, onMicrophoneToggle, onMuteAllToggle }: {
   peerIds: string[];
   localStream: MediaStream | null;
   remoteStreams: Record<string, MediaStream>;
@@ -60,6 +60,8 @@ export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCa
   pushToTalkActive: boolean;
   mutedForMe: boolean;
   fullVideoPeerId: string | null;
+  controlsVisible: boolean;
+  desktopHoverEnabled: boolean;
   onVisibleVideoPeersChange: (peerIds: string[]) => void;
   onFullVideoPeerChange: (peerId: string | null) => void;
   onCameraToggle: () => void;
@@ -78,7 +80,7 @@ export const ParticipantStrip = ({ peerIds, localStream, remoteStreams, remoteCa
   {fullVideoPeerId && <Box onClick={() => onFullVideoPeerChange(null)} sx={{ position: 'fixed', inset: 0, zIndex: 1302, display: 'grid', placeItems: 'center', bgcolor: 'rgba(0,0,0,.34)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
     <Box onClick={(event) => event.stopPropagation()}><FaceVideo large stream={remoteStreams[fullVideoPeerId] ?? null} muted cameraOn={remoteCameraEnabled[fullVideoPeerId] ?? false} transport={peerTransports[fullVideoPeerId] ?? null} label={`Зритель ${fullVideoPeerId.slice(-4)}`} onClick={() => onFullVideoPeerChange(null)}/></Box>
   </Box>}
-  <Box sx={{ position: 'fixed', left: '50%', bottom: 92, zIndex: 1303, transform: 'translateX(-50%)', maxWidth: 'calc(100vw - 24px)', p: 1, borderRadius: '16px', bgcolor: 'rgba(18,22,30,.58)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 16px 50px rgba(0,0,0,.34)' }} onPointerDown={(event) => event.stopPropagation()}>
+  <Box sx={{ position: 'fixed', left: '50%', bottom: controlsVisible ? 134 : 16, zIndex: 1303, transform: 'translateX(-50%)', transition: 'bottom 220ms ease', maxWidth: 'calc(100vw - 24px)', p: 1, borderRadius: '16px', bgcolor: 'rgba(18,22,30,.58)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 16px 50px rgba(0,0,0,.34)', ...(desktopHoverEnabled ? { '.desktop-hover-shell:hover &': { bottom: 134 } } : null) }} onPointerDown={(event) => event.stopPropagation()}>
     <Stack direction="row" spacing={1} alignItems="center">
       <FaceVideo stream={localStream} muted mirror cameraOn={cameraEnabled} transport={localVideoTransport} label="Вы"/>
       {pageCount > 1 && <IconButton onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={safePage === 0} sx={controlSx}><ChevronLeftRoundedIcon/></IconButton>}

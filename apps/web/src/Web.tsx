@@ -1760,6 +1760,29 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </Paper>
             )}
           </Box>
+          {participantsVisible && roomId && (
+            <ParticipantStrip
+              peerIds={roomMemberSocketIds}
+              localStream={participantMedia.localStream}
+              remoteStreams={participantMedia.remoteStreams}
+              remoteCameraEnabled={participantMedia.remoteCameraEnabled}
+              peerTransports={participantMedia.peerTransports}
+              localVideoTransport={participantMedia.localVideoTransport}
+              cameraEnabled={participantMedia.cameraEnabled}
+              microphoneEnabled={participantMedia.microphoneEnabled}
+              microphonePermissionGranted={participantMedia.microphonePermissionGranted}
+              pushToTalkActive={participantMedia.pushToTalkActive}
+              mutedForMe={participantsMutedForMe}
+              fullVideoPeerId={participantFullVideoPeerId}
+              controlsVisible={isMobileClient ? bottomChromeVisible : false}
+              desktopHoverEnabled={!isMobileClient}
+              onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
+              onFullVideoPeerChange={setParticipantFullVideoPeerId}
+              onCameraToggle={() => void participantMedia.setCamera(!participantMedia.cameraEnabled)}
+              onMicrophoneToggle={() => void participantMedia.setMicrophone(!participantMedia.microphoneEnabled)}
+              onMuteAllToggle={() => setParticipantsMutedForMe((muted) => !muted)}
+            />
+          )}
           <PlayerBottomChrome
             visible={isMobileClient ? bottomChromeVisible : false}
             controlsFabOpen={controlsFabOpen}
@@ -1832,27 +1855,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onReaction={sendReaction}
           />
         </Box>
-      )}
-      {participantsVisible && roomId && (
-        <ParticipantStrip
-          peerIds={roomMemberSocketIds}
-          localStream={participantMedia.localStream}
-          remoteStreams={participantMedia.remoteStreams}
-          remoteCameraEnabled={participantMedia.remoteCameraEnabled}
-          peerTransports={participantMedia.peerTransports}
-          localVideoTransport={participantMedia.localVideoTransport}
-          cameraEnabled={participantMedia.cameraEnabled}
-          microphoneEnabled={participantMedia.microphoneEnabled}
-          microphonePermissionGranted={participantMedia.microphonePermissionGranted}
-          pushToTalkActive={participantMedia.pushToTalkActive}
-          mutedForMe={participantsMutedForMe}
-          fullVideoPeerId={participantFullVideoPeerId}
-          onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
-          onFullVideoPeerChange={setParticipantFullVideoPeerId}
-          onCameraToggle={() => void participantMedia.setCamera(!participantMedia.cameraEnabled)}
-          onMicrophoneToggle={() => void participantMedia.setMicrophone(!participantMedia.microphoneEnabled)}
-          onMuteAllToggle={() => setParticipantsMutedForMe((muted) => !muted)}
-        />
       )}
       {roomId && <ParticipantAudio peerIds={roomMemberSocketIds} remoteStreams={participantMedia.remoteStreams} muted={participantsMutedForMe}/>}
       <RoomReactions items={flyingReactions}/>

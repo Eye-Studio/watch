@@ -9,7 +9,7 @@ import {
   Tooltip,
   Typography,
   useMediaQuery,
-  Popover,
+  Paper,
 } from '@mui/material';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -112,7 +112,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
 }) => {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
-  const [reactionAnchor, setReactionAnchor] = useState<HTMLElement | null>(null);
+  const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
   const reactionCloseTimerRef = useRef<number | null>(null);
   const keepReactionPickerOpen = () => {
     if (reactionCloseTimerRef.current != null) window.clearTimeout(reactionCloseTimerRef.current);
@@ -120,7 +120,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   };
   const scheduleReactionPickerClose = () => {
     keepReactionPickerOpen();
-    reactionCloseTimerRef.current = window.setTimeout(() => setReactionAnchor(null), 480);
+    reactionCloseTimerRef.current = window.setTimeout(() => setReactionPickerOpen(false), 180);
   };
   const shouldShowSpeedDial = speedDialActions.length > 0 || hasQualitySelector || hasAudioSelector;
   const iconButtonSx = {
@@ -133,11 +133,11 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   <Box
     sx={{
       position: 'fixed',
-      left: { xs: 12, sm: 20, md: 28 },
-      right: { xs: 12, sm: 20, md: 28 },
-      bottom: 16,
+      left: 12,
+      right: 12,
+      bottom: 12,
       zIndex: 1305,
-      transform: visible || reactionAnchor ? 'translateY(4px)' : 'translateY(130%)',
+      transform: visible || reactionPickerOpen ? 'translateY(4px)' : 'translateY(130%)',
       transition: 'transform 220ms ease',
       ...(desktopHoverEnabled
         ? {
@@ -164,10 +164,17 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
         border: '1px solid rgba(255, 255, 255, 0.08)',
         backgroundImage: 'none',
         overflow: 'visible',
+        '& .MuiIconButton-root, & .MuiFab-root': {
+          transition: 'color 180ms ease, filter 180ms ease, opacity 180ms ease',
+        },
+        '& .MuiIconButton-root:not(.Mui-disabled):hover, & .MuiFab-root:not(.Mui-disabled):hover': {
+          color: '#fff',
+          filter: 'drop-shadow(0 0 7px rgba(255,255,255,.58))',
+        },
       }}
     >
       <Stack spacing={0.1}>
-        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ px: { xs: .5, sm: 1 } }}>
+        <Stack direction="row" spacing={1.5} alignItems="center">
           <IconButton size="small" disabled={!canTransport} onClick={onTransportToggle} sx={iconButtonSx}>
             {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
           </IconButton>
@@ -199,6 +206,11 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               '&::-moz-range-progress': { height: '1px', borderRadius: 999, background: 'rgba(255,255,255,1)' },
               '&::-webkit-slider-thumb': { WebkitAppearance: 'none', appearance: 'none', width: 14, height: 14, borderRadius: '50%', background: '#fff', border: 0, boxShadow: '0 0 0 1px rgba(255,255,255,0.22)', marginTop: '-6.5px' },
               '&::-moz-range-thumb': { width: 14, height: 14, borderRadius: '50%', background: '#fff', border: 0, boxShadow: '0 0 0 1px rgba(255,255,255,0.22)' },
+              '&:hover::-webkit-slider-runnable-track': { filter: 'drop-shadow(0 0 5px rgba(255,255,255,.75))' },
+              '&:hover::-moz-range-track': { filter: 'drop-shadow(0 0 5px rgba(255,255,255,.75))' },
+              '&:hover::-moz-range-progress': { filter: 'drop-shadow(0 0 5px rgba(255,255,255,.75))' },
+              '&:hover::-webkit-slider-thumb': { boxShadow: '0 0 10px rgba(255,255,255,.9)' },
+              '&:hover::-moz-range-thumb': { boxShadow: '0 0 10px rgba(255,255,255,.9)' },
             }}
             style={{ ['--seek-fill' as string]: `${sliderMaxSeconds > 0 ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100)) : 0}%` }}
           />
@@ -217,7 +229,13 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             <Tooltip
               arrow
               placement="top"
-              componentsProps={{
+              slotProps={{
+                popper: {
+                  modifiers: [
+                    { name: 'preventOverflow', options: { boundary: 'viewport', padding: 12 } },
+                    { name: 'flip', options: { boundary: 'viewport', padding: 12 } },
+                  ],
+                },
                 tooltip: {
                   sx: {
                     bgcolor: '#ffffff',
@@ -266,7 +284,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               </IconButton>
             </Tooltip>
           ) : null}
-          <Box sx={{ order: 2, flex: 1 }}/>
+          <Box sx={{ order: 3, flex: 1 }}/>
           <Box sx={{ order: 5, flex: 1 }}/>
           <Box
             sx={{
@@ -524,18 +542,30 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             </Box>
           ) : null}
           <Tooltip title={participantsVisible ? 'Скрыть участников' : 'Показать участников'} placement="top" arrow>
-            <IconButton size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, order: 3, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
+            <IconButton size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, order: 2, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
               <GroupsRoundedIcon />
             </IconButton>
           </Tooltip>
-          {reactionsEnabled && <>
-            <Tooltip title="Реакция" placement="top" arrow>
-              <IconButton size="small" onMouseEnter={(event) => { keepReactionPickerOpen(); setReactionAnchor(event.currentTarget); }} onMouseLeave={scheduleReactionPickerClose} onClick={(event) => setReactionAnchor(event.currentTarget)} sx={{ ...iconButtonSx, order: 4 }}><AddReactionRoundedIcon /></IconButton>
-            </Tooltip>
-            <Popover open={Boolean(reactionAnchor)} anchorEl={reactionAnchor} onClose={() => setReactionAnchor(null)} disableRestoreFocus anchorOrigin={{ vertical: 'top', horizontal: 'center' }} transformOrigin={{ vertical: 'bottom', horizontal: 'center' }} slotProps={{ paper: { onMouseEnter: keepReactionPickerOpen, onMouseLeave: scheduleReactionPickerClose, sx: { mb: .25, px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25, overflow: 'visible', '&:after': { content: '""', position: 'absolute', left: 0, right: 0, bottom: -14, height: 14 } } } }}>
-              {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => { onReaction(reaction); setReactionAnchor(null); }} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
-            </Popover>
-          </>}
+          {reactionsEnabled && (
+            <Box
+              onMouseEnter={() => { keepReactionPickerOpen(); setReactionPickerOpen(true); }}
+              onMouseLeave={scheduleReactionPickerClose}
+              sx={{ order: 4, position: 'relative', width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 } }}
+            >
+              <Tooltip title="Реакция" placement="top" arrow disableHoverListener={reactionPickerOpen}>
+                <IconButton size="small" onClick={() => setReactionPickerOpen((open) => !open)} sx={iconButtonSx}><AddReactionRoundedIcon /></IconButton>
+              </Tooltip>
+              {reactionPickerOpen && (
+                <Paper
+                  elevation={0}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  sx={{ position: 'absolute', left: '50%', bottom: 'calc(100% + 8px)', transform: 'translateX(-50%)', px: .75, py: .5, borderRadius: '14px', display: 'flex', gap: .25, bgcolor: 'rgba(18,22,30,.82)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', overflow: 'visible', '&:after': { content: '""', position: 'absolute', left: 0, right: 0, bottom: -8, height: 8 } }}
+                >
+                  {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => { onReaction(reaction); setReactionPickerOpen(false); }} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
+                </Paper>
+              )}
+            </Box>
+          )}
             </>
           );
         })()}

@@ -303,13 +303,6 @@ export const AppDialogs: React.FC<AppDialogsProps> = ({
       }}
       fullWidth
       maxWidth="sm"
-      PaperProps={{
-        sx: {
-          bgcolor: '#ffffff',
-          color: '#111827',
-          borderRadius: 1,
-        },
-      }}
     >
       <DialogTitle sx={{ textAlign: 'center', color: 'inherit' }}>{qrTitle}</DialogTitle>
       <DialogContent>
@@ -328,13 +321,13 @@ export const AppDialogs: React.FC<AppDialogsProps> = ({
               }}
             />
           )}
-          <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
+          <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(255,255,255,.72)' }}>
             {qrHint}
           </Typography>
           <Button
             variant="outlined"
             onClick={() => void copyText(qrLink)}
-            sx={{ color: '#111827', borderColor: 'rgba(17, 24, 39, 0.2)' }}
+            sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.2)' }}
           >
             Copy link
           </Button>
@@ -346,7 +339,7 @@ export const AppDialogs: React.FC<AppDialogsProps> = ({
             setQrDialogOpen(false);
             closeControlsFab();
           }}
-          sx={{ color: '#111827' }}
+          sx={{ color: '#fff' }}
         >
           Close
         </Button>

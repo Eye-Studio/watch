@@ -15,6 +15,17 @@ export const lightTheme = createTheme({
     borderRadius: 14,
   },
   components: {
+    MuiIconButton: {
+      styleOverrides: {
+        root: {
+          transition: 'color 180ms ease, filter 180ms ease, opacity 180ms ease, background-color 180ms ease',
+          '&:not(.Mui-disabled):hover': {
+            color: '#fff',
+            filter: 'drop-shadow(0 0 7px rgba(255,255,255,.58))',
+          },
+        },
+      },
+    },
     MuiButton: {
       styleOverrides: {
         root: {

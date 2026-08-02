@@ -115,7 +115,7 @@ export const QrDialogBody: React.FC<QrDialogBodyProps> = ({
   onCopy,
 }) => (
   <Stack spacing={2} alignItems="center">
-    <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
+    <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(255,255,255,.72)' }}>
       {hint}
     </Typography>
     {imageSrc ? (
@@ -141,7 +141,7 @@ export const QrDialogBody: React.FC<QrDialogBodyProps> = ({
         sx={{
           border: 0,
           background: 'transparent',
-          color: '#1976d2',
+          color: '#8fc7ff',
           cursor: 'pointer',
           font: 'inherit',
           p: 0,
@@ -183,7 +183,7 @@ export const ScannerDialogBody: React.FC<ScannerDialogBodyProps> = ({
 
   return (
     <Stack spacing={2}>
-      <Typography variant="body2" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
+      <Typography variant="body2" sx={{ color: 'rgba(255,255,255,.72)' }}>
         Point the camera at a room or waiter QR code.
       </Typography>
       <Paper
@@ -191,8 +191,9 @@ export const ScannerDialogBody: React.FC<ScannerDialogBodyProps> = ({
         sx={{
           p: 2,
           borderStyle: 'dashed',
-          borderColor: 'rgba(17, 24, 39, 0.18)',
-          bgcolor: '#f8fafc',
+          color: '#fff',
+          borderColor: 'rgba(255,255,255,.18)',
+          bgcolor: 'rgba(255,255,255,.06)',
         }}
       >
         <Stack spacing={1.5} alignItems="center">
