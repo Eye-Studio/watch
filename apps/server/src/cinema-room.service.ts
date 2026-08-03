@@ -388,6 +388,26 @@ export class CinemaRoomService {
     return room;
   }
 
+  async updateMemberProfileBySocket(
+    roomId: string,
+    socketId: string,
+    profile: Pick<RoomMember, 'userId' | 'shareId' | 'displayName' | 'avatarUrl'>,
+  ) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const member = room.members.find((item) => item.socketId === socketId);
+    if (!member) return room;
+    const changed = member.userId !== profile.userId
+      || member.shareId !== profile.shareId
+      || member.displayName !== profile.displayName
+      || member.avatarUrl !== profile.avatarUrl;
+    if (!changed) return room;
+    Object.assign(member, profile);
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
+    return room;
+  }
+
   async pruneMembers(roomId: string, activeSocketIds: Set<string>) {
     const room = await this.getRoom(roomId);
     if (!room) return null;

@@ -451,7 +451,20 @@ export class SignalingGateway {
         formFactor: deviceType,
       });
       if (owner && previousSession?.roomId) {
-        const existingRoom = await this.cinemaRooms.getRoom(previousSession.roomId);
+        const existingRoom = await this.cinemaRooms.updateMemberProfileBySocket(
+          previousSession.roomId,
+          client.id,
+          {
+            userId: owner.id,
+            shareId: owner.shareId,
+            displayName: owner.displayName,
+            avatarUrl: owner.avatarUrl ?? null,
+          },
+        );
+        if (existingRoom) {
+          this.emitRoomMembers(previousSession.roomId, existingRoom);
+          this.emitRoomsChanged('member-profile-updated', previousSession.roomId);
+        }
         if (existingRoom?.ownerUserId) await this.accounts.recordRoomVisit(owner.id, existingRoom.ownerUserId);
         const isRoomCreator = existingRoom?.source.publisherSocketId === client.id || existingRoom?.members[0]?.socketId === client.id;
         if (isRoomCreator) {
@@ -468,8 +481,8 @@ export class SignalingGateway {
     }
     await this.cinemaRooms.upsertDevice(deviceId, {
       deviceType,
-      state: 'idle',
-      roomId: null,
+      state: previousSession?.roomId ? 'in_room' : 'idle',
+      roomId: previousSession?.roomId ?? null,
       socketId: client.id,
     });
 

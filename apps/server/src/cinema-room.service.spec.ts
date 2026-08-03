@@ -66,4 +66,37 @@ describe('CinemaRoomService member pruning', () => {
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({ roomId: room.roomId, relationship: 'friend' });
   });
+
+  it('attaches an authenticated profile to a member already in the room', async () => {
+    const service = new CinemaRoomService({} as never);
+    const room = {
+      roomId: 'room-1',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'none' },
+      playback: { positionMs: 0, paused: true, updatedAt: 1 },
+      members: [
+        { deviceId: 'device-1', socketId: 'socket-1', deviceType: 'desktop', userName: 'desktop-abcd', joinedAt: 123 },
+      ],
+    } satisfies CinemaRoom;
+    jest.spyOn(service, 'getRoom').mockResolvedValue(room);
+    const save = jest.spyOn(service, 'saveRoom').mockResolvedValue();
+
+    const result = await service.updateMemberProfileBySocket('room-1', 'socket-1', {
+      userId: 'user-1',
+      shareId: 'andrey',
+      displayName: 'Андрей',
+      avatarUrl: '/avatar.jpg',
+    });
+
+    expect(result?.members[0]).toMatchObject({
+      socketId: 'socket-1',
+      userId: 'user-1',
+      shareId: 'andrey',
+      displayName: 'Андрей',
+      avatarUrl: '/avatar.jpg',
+      joinedAt: 123,
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+  });
 });
