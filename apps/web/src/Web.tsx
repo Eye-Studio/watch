@@ -1448,6 +1448,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     fullVideoPeerId: participantFullVideoPeerId,
     videoPanelVisible: participantsVisible,
     receiveAudio: !participantsMutedForMe,
+    pushToTalkEnabled: deviceType === 'desktop',
     onError: setErrorText,
   });
 
@@ -1945,6 +1946,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               microphoneEnabled={participantMedia.microphoneEnabled}
               microphonePermissionGranted={participantMedia.microphonePermissionGranted}
               pushToTalkActive={participantMedia.pushToTalkActive}
+              showPushToTalkHint={deviceType === 'desktop'}
               mutedForMe={participantsMutedForMe}
               fullVideoPeerId={participantFullVideoPeerId}
               controlsVisible={isMobileClient ? bottomChromeVisible : false}

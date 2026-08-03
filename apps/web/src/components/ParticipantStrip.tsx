@@ -51,7 +51,7 @@ export const ParticipantAudio = ({ peerIds, remoteStreams, muted }: { peerIds: s
   {peerIds.map((id) => <RemoteAudio key={`audio-${id}`} stream={remoteStreams[id] ?? null} muted={muted}/>)}
 </>;
 
-export const ParticipantStrip = ({ peerIds, members, localAvatarUrl, localStream, remoteStreams, remoteCameraEnabled, peerTransports, localVideoTransport, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, mutedForMe, fullVideoPeerId, controlsVisible, desktopHoverEnabled, onVisibleVideoPeersChange, onFullVideoPeerChange, onCameraToggle, onMicrophoneToggle, onMuteAllToggle }: {
+export const ParticipantStrip = ({ peerIds, members, localAvatarUrl, localStream, remoteStreams, remoteCameraEnabled, peerTransports, localVideoTransport, cameraEnabled, microphoneEnabled, microphonePermissionGranted, pushToTalkActive, showPushToTalkHint, mutedForMe, fullVideoPeerId, controlsVisible, desktopHoverEnabled, onVisibleVideoPeersChange, onFullVideoPeerChange, onCameraToggle, onMicrophoneToggle, onMuteAllToggle }: {
   peerIds: string[];
   members: RoomMember[];
   localAvatarUrl?: string | null;
@@ -64,6 +64,7 @@ export const ParticipantStrip = ({ peerIds, members, localAvatarUrl, localStream
   microphoneEnabled: boolean;
   microphonePermissionGranted: boolean;
   pushToTalkActive: boolean;
+  showPushToTalkHint: boolean;
   mutedForMe: boolean;
   fullVideoPeerId: string | null;
   controlsVisible: boolean;
@@ -83,6 +84,19 @@ export const ParticipantStrip = ({ peerIds, members, localAvatarUrl, localStream
   useEffect(() => { if (page !== safePage) setPage(safePage); }, [page, safePage]);
   useEffect(() => { onVisibleVideoPeersChange(visiblePeerIds); }, [onVisibleVideoPeersChange, visiblePeerIds]);
   const controlSx = { width: 36, height: 36, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', '&:hover': { bgcolor: 'rgba(255,255,255,.17)' } } as const;
+  const mediaControlSx = (enabled: boolean) => ({
+    width: 26,
+    height: 26,
+    minWidth: 26,
+    color: enabled ? '#fff' : '#ff5d67',
+    bgcolor: enabled ? 'rgba(255,255,255,.09)' : 'rgba(255,55,68,.12)',
+    '& .MuiSvgIcon-root': { fontSize: 17 },
+    '&:hover': { bgcolor: enabled ? 'rgba(255,255,255,.17)' : 'rgba(255,55,68,.2)' },
+  } as const);
+  const microphoneTooltip = <Stack spacing={.15}>
+    <Typography variant="caption">{microphoneEnabled ? 'Выключить микрофон' : microphonePermissionGranted ? 'Включить микрофон' : 'Разрешить и включить микрофон'}</Typography>
+    {showPushToTalkHint && microphonePermissionGranted && <Typography variant="caption" color="rgba(255,255,255,.62)">PTT: удерживай V — временно {microphoneEnabled ? 'выключить' : 'включить'}</Typography>}
+  </Stack>;
   return <>
   {fullVideoPeerId && <Box onClick={() => onFullVideoPeerChange(null)} sx={{ position: 'fixed', inset: 0, zIndex: 1302, display: 'grid', placeItems: 'center', bgcolor: 'rgba(0,0,0,.34)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
     <Box onClick={(event) => event.stopPropagation()}><FaceVideo large stream={remoteStreams[fullVideoPeerId] ?? null} muted cameraOn={remoteCameraEnabled[fullVideoPeerId] ?? false} avatarUrl={memberBySocketId.get(fullVideoPeerId)?.avatarUrl} transport={peerTransports[fullVideoPeerId] ?? null} label={memberBySocketId.get(fullVideoPeerId)?.displayName || memberBySocketId.get(fullVideoPeerId)?.userName || `Зритель ${fullVideoPeerId.slice(-4)}`} onClick={() => onFullVideoPeerChange(null)}/></Box>
@@ -93,13 +107,10 @@ export const ParticipantStrip = ({ peerIds, members, localAvatarUrl, localStream
       {pageCount > 1 && <IconButton onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={safePage === 0} sx={controlSx}><ChevronLeftRoundedIcon/></IconButton>}
       {visiblePeerIds.map((id) => <FaceVideo key={id} stream={remoteStreams[id] ?? null} muted cameraOn={remoteCameraEnabled[id] ?? false} avatarUrl={memberBySocketId.get(id)?.avatarUrl} transport={peerTransports[id] ?? null} label={memberBySocketId.get(id)?.displayName || memberBySocketId.get(id)?.userName || `Зритель ${id.slice(-4)}`} onClick={() => onFullVideoPeerChange(id)}/>)}
       {pageCount > 1 && <IconButton onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))} disabled={safePage === pageCount - 1} sx={controlSx}><ChevronRightRoundedIcon/></IconButton>}
-      <Stack spacing={.5} sx={{ ml: .5 }}>
-        <Stack direction="row" spacing={.5}>
-          <Tooltip title={cameraEnabled ? 'Выключить камеру' : 'Включить камеру'}><IconButton onClick={onCameraToggle} sx={controlSx}>{cameraEnabled ? <VideocamRoundedIcon/> : <VideocamOffRoundedIcon/>}</IconButton></Tooltip>
-          <Tooltip title={microphoneEnabled ? 'Выключить микрофон' : 'Включить микрофон'}><IconButton onClick={onMicrophoneToggle} sx={controlSx}>{microphoneEnabled ? <MicRoundedIcon/> : <MicOffRoundedIcon/>}</IconButton></Tooltip>
-          <Tooltip title={mutedForMe ? 'Слышать участников' : 'Заглушить всех для себя'}><IconButton onClick={onMuteAllToggle} sx={controlSx}>{mutedForMe ? <VolumeOffRoundedIcon/> : <VolumeUpRoundedIcon/>}</IconButton></Tooltip>
-        </Stack>
-        <Typography variant="caption" textAlign="center" color={pushToTalkActive ? '#7dffb3' : 'rgba(255,255,255,.52)'}>{microphonePermissionGranted ? 'PTT · удерживай V' : 'Сначала разреши микрофон'}</Typography>
+      <Stack spacing="2px" sx={{ ml: .25, height: { xs: 72, sm: 88 }, justifyContent: 'center' }}>
+        <Tooltip title={cameraEnabled ? 'Выключить камеру' : 'Включить камеру'} placement="right"><IconButton onClick={onCameraToggle} sx={mediaControlSx(cameraEnabled)}>{cameraEnabled ? <VideocamRoundedIcon/> : <VideocamOffRoundedIcon/>}</IconButton></Tooltip>
+        <Tooltip title={microphoneTooltip} placement="right"><IconButton onClick={onMicrophoneToggle} sx={{ ...mediaControlSx(microphoneEnabled), ...(pushToTalkActive ? { boxShadow: '0 0 10px rgba(125,255,179,.55)' } : null) }}>{microphoneEnabled ? <MicRoundedIcon/> : <MicOffRoundedIcon/>}</IconButton></Tooltip>
+        <Tooltip title={mutedForMe ? 'Слышать участников' : 'Заглушить всех для себя'} placement="right"><IconButton onClick={onMuteAllToggle} sx={mediaControlSx(!mutedForMe)}>{mutedForMe ? <VolumeOffRoundedIcon/> : <VolumeUpRoundedIcon/>}</IconButton></Tooltip>
       </Stack>
     </Stack>
   </Box></>;

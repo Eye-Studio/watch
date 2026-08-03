@@ -19,7 +19,7 @@ const negotiatedTransceiver = (pc: RTCPeerConnection, kind: MediaKind) => {
     ?? matching[0];
 };
 
-export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, receiveAudio, onError }: {
+export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, receiveAudio, pushToTalkEnabled, onError }: {
   socketRef: React.RefObject<Socket | null> | { current: Socket | null };
   roomId: string | null;
   peerSocketIds: string[];
@@ -27,6 +27,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   fullVideoPeerId: string | null;
   videoPanelVisible: boolean;
   receiveAudio: boolean;
+  pushToTalkEnabled: boolean;
   onError: (message: string | null) => void;
 }) => {
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -57,6 +58,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const videoPanelVisibleRef = useRef(videoPanelVisible);
   const receiveAudioRef = useRef(receiveAudio);
   const cameraEnabledRef = useRef(false);
+  const pushToTalkRestoreRef = useRef<boolean | null>(null);
   peerSocketIdsRef.current = peerSocketIds;
   visibleVideoPeerIdsRef.current = visibleVideoPeerIds;
   fullVideoPeerIdRef.current = fullVideoPeerId;
@@ -721,16 +723,28 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
 
   useEffect(() => {
     const onDown = (event: KeyboardEvent) => {
-      if (!roomId || !microphonePermissionGranted || event.code !== 'KeyV' || event.repeat || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || microphoneEnabled) return;
-      event.preventDefault(); setPushToTalkActive(true); void setMicrophone(true);
+      if (!pushToTalkEnabled || !roomId || !microphonePermissionGranted || event.code !== 'KeyV' || event.repeat || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      event.preventDefault();
+      pushToTalkRestoreRef.current = microphoneEnabled;
+      setPushToTalkActive(true);
+      void setMicrophone(!microphoneEnabled);
+    };
+    const restore = () => {
+      const restoreTo = pushToTalkRestoreRef.current;
+      if (restoreTo == null) return;
+      pushToTalkRestoreRef.current = null;
+      setPushToTalkActive(false);
+      void setMicrophone(restoreTo);
     };
     const onUp = (event: KeyboardEvent) => {
-      if (event.code !== 'KeyV' || !pushToTalkActive) return;
-      event.preventDefault(); setPushToTalkActive(false); void setMicrophone(false);
+      if (event.code !== 'KeyV' || pushToTalkRestoreRef.current == null) return;
+      event.preventDefault();
+      restore();
     };
     window.addEventListener('keydown', onDown); window.addEventListener('keyup', onUp);
-    return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); };
-  }, [microphoneEnabled, microphonePermissionGranted, pushToTalkActive, roomId, setMicrophone]);
+    window.addEventListener('blur', restore);
+    return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); window.removeEventListener('blur', restore); };
+  }, [microphoneEnabled, microphonePermissionGranted, pushToTalkEnabled, roomId, setMicrophone]);
 
   useEffect(() => () => {
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
