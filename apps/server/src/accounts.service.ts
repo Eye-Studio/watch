@@ -1,14 +1,31 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'crypto';
 import { RedisService } from './redis.service';
 import { UserDevice, UserProfile } from './auth.types';
 
 @Injectable()
-export class AccountsService {
+export class AccountsService implements OnModuleInit {
   constructor(private readonly redis: RedisService) {}
   private userKey(id: string) { return `cinema:v1:user:${id}`; }
   private deviceKey(userId: string) { return `cinema:v1:user:${userId}:devices`; }
   private notificationsKey(userId: string) { return `cinema:v1:user:${userId}:notifications-unread`; }
+
+  async onModuleInit() {
+    const client = this.redis.getClient();
+    let cursor = '0';
+    do {
+      const result = await client.scan(cursor, { MATCH: 'cinema:v1:user:*:devices', COUNT: 200 });
+      cursor = result.cursor;
+      for (const key of result.keys) {
+        const userId = key.slice('cinema:v1:user:'.length, -':devices'.length);
+        const deviceIds = await client.hKeys(key);
+        if (!deviceIds.length) continue;
+        const transaction = client.multi();
+        for (const deviceId of deviceIds) transaction.set(`cinema:v1:device-owner:${deviceId}`, userId, { NX: true });
+        await transaction.exec();
+      }
+    } while (cursor !== '0');
+  }
 
   private async notify(userId: string, type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected', actorId: string) {
     const client = this.redis.getClient();
@@ -69,6 +86,7 @@ export class AccountsService {
       lastSeenAt: Date.now(),
     };
     await client.hSet(this.deviceKey(userId), input.id, JSON.stringify(device));
+    await client.set(`cinema:v1:device-owner:${input.id}`, userId);
     return device;
   }
 
@@ -78,7 +96,9 @@ export class AccountsService {
   }
 
   async removeDevice(userId: string, deviceId: string) {
-    await this.redis.getClient().hDel(this.deviceKey(userId), deviceId);
+    const client = this.redis.getClient();
+    await client.hDel(this.deviceKey(userId), deviceId);
+    if (await client.get(`cinema:v1:device-owner:${deviceId}`) === userId) await client.del(`cinema:v1:device-owner:${deviceId}`);
   }
 
   async follow(userId: string, shareId: string) {

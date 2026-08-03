@@ -94,6 +94,10 @@ export class CinemaRoomService {
     return `cinema:v1:device:${deviceId}`;
   }
 
+  private userKey(userId: string) {
+    return `cinema:v1:user:${userId}`;
+  }
+
   private roomToken() {
     return randomBytes(6).toString('base64url');
   }
@@ -247,25 +251,34 @@ export class CinemaRoomService {
     ]);
     const visibleOwners = new Set([userId, ...following, ...friends, ...visited]);
     const friendSet = new Set(friends);
+    const followingSet = new Set(following);
+    const ownDeviceIds = new Set(await client.hKeys(`cinema:v1:user:${userId}:devices`));
     const rooms = new Map((await this.listRooms()).map((room) => [room.roomId, room]));
     const visibleRooms = await Promise.all([...rooms.values()].map(async (room) => {
       const presenceRows = room.members.length
         ? await client.mGet(room.members.map((member) => this.deviceKey(member.deviceId)))
         : [];
-      const onlineMembers = room.members.filter((member, index) => {
+      const deviceOwnerRows = room.members.length
+        ? await client.mGet(room.members.map((member) => `cinema:v1:device-owner:${member.deviceId}`))
+        : [];
+      const onlineMembers = room.members.flatMap((member, index) => {
         const presence = this.parseJson<DevicePresence>(presenceRows[index]);
-        return presence?.state === 'in_room' && presence.roomId === room.roomId && presence.socketId === member.socketId;
+        if (presence?.state !== 'in_room' || presence.roomId !== room.roomId || presence.socketId !== member.socketId) return [];
+        return [{ ...member, resolvedUserId: member.userId ?? deviceOwnerRows[index] ?? undefined }];
       });
-      const friendPresent = onlineMembers.some((member) => member.userId && friendSet.has(member.userId));
-      if (!(room.ownerUserId && visibleOwners.has(room.ownerUserId)) && !friendPresent) return null;
+      const relatedMember = onlineMembers.find((member) => member.resolvedUserId && visibleOwners.has(member.resolvedUserId));
+      const ownDevicePresent = onlineMembers.some((member) => ownDeviceIds.has(member.deviceId));
+      const effectiveOwnerUserId = room.ownerUserId ?? relatedMember?.resolvedUserId;
+      if (!(effectiveOwnerUserId && visibleOwners.has(effectiveOwnerUserId)) && !ownDevicePresent) return null;
+      const effectiveOwner = effectiveOwnerUserId ? this.parseJson<{ displayName?: string | null }>(await client.get(this.userKey(effectiveOwnerUserId))) : null;
       return {
         roomId: room.roomId,
         // Refresh the room's stable discovery invite even when ordinary join
         // links rotate or expire.
         inviteToken: await this.getOrCreateRoomInviteToken(room.roomId),
         ownerShareId: room.ownerShareId,
-        ownerDisplayName: room.ownerDisplayName,
-        relationship: room.ownerUserId === userId ? 'mine' : friends.includes(room.ownerUserId!) || friendPresent ? 'friend' : following.includes(room.ownerUserId!) ? 'following' : 'visited',
+        ownerDisplayName: room.ownerDisplayName ?? effectiveOwner?.displayName,
+        relationship: effectiveOwnerUserId === userId || ownDevicePresent ? 'mine' : effectiveOwnerUserId && friendSet.has(effectiveOwnerUserId) ? 'friend' : effectiveOwnerUserId && followingSet.has(effectiveOwnerUserId) ? 'following' : 'visited',
         sourceType: room.source.sourceType,
         durationMs: room.source.durationMs ?? 0,
         playback: room.playback,
