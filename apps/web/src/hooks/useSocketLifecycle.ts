@@ -142,14 +142,18 @@ export const useSocketLifecycle = ({
 
     socket.on('disconnect', () => {
       setStatus('Disconnected');
-      replaceBrowserUrl('/join');
     });
 
     socket.on('device:registered', () => {
-      if (roomIdRef.current) return;
       const inviteToken = getInviteTokenFromUrl();
       if (inviteToken) {
         joinByInviteToken(inviteToken);
+        return;
+      }
+      if (roomIdRef.current) {
+        setRoomMemberSocketIds([]);
+        setRoomMembers([]);
+        setErrorText('Не удалось восстановить комнату: ссылка приглашения потеряна');
         return;
       }
 
