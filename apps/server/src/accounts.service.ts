@@ -99,12 +99,15 @@ export class AccountsService {
     if (!ownerUserId || ownerUserId === visitorUserId) return;
     const now = Date.now();
     const client = this.redis.getClient();
-    const previousVisit = await client.zScore(`cinema:v1:user:${visitorUserId}:visited`, ownerUserId);
-    const isNewViewingSession = previousVisit == null || now - previousVisit > 5 * 60_000;
+    const visitSessionKey = `cinema:v1:visit-session:${visitorUserId}:${ownerUserId}`;
+    const [newSession, readGrace] = await Promise.all([
+      client.set(visitSessionKey, String(now), { EX: 30 * 60, NX: true }),
+      client.exists(`cinema:v1:user:${ownerUserId}:social-read-grace`),
+    ]);
     const transaction = client.multi()
       .zAdd(`cinema:v1:user:${visitorUserId}:visited`, [{ score: now, value: ownerUserId }])
       .zAdd(`cinema:v1:user:${ownerUserId}:visitors`, [{ score: now, value: visitorUserId }]);
-    if (isNewViewingSession) transaction.sAdd(`cinema:v1:user:${ownerUserId}:unread-visitors`, visitorUserId);
+    if (newSession === 'OK' && !readGrace) transaction.sAdd(`cinema:v1:user:${ownerUserId}:unread-visitors`, visitorUserId);
     await transaction.exec();
   }
 
@@ -190,6 +193,7 @@ export class AccountsService {
       `cinema:v1:user:${userId}:unread-visitors`,
     ]);
     await client.set(`cinema:v1:user:${userId}:social-viewed`, String(Date.now()));
+    await client.set(`cinema:v1:user:${userId}:social-read-grace`, '1', { EX: 2 * 60 });
   }
 
   async social(userId: string) {

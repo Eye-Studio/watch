@@ -157,6 +157,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [playbackAnchorPositionMs, setPlaybackAnchorPositionMs] = useState<number | null>(null);
   const [, setStatus] = useState('Idle');
   const [playbackPositionMs, setPlaybackPositionMs] = useState(0);
+  const [playbackBufferedMs, setPlaybackBufferedMs] = useState(0);
   const [isPlaybackPaused, setIsPlaybackPaused] = useState(true);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [playbackVolume, setPlaybackVolume] = useState(1);
@@ -425,8 +426,20 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     return streamVideoRef.current;
   }, [sourceType]);
 
+  const updateBufferedPlayback = useCallback((video: HTMLVideoElement) => {
+    let bufferedEndSeconds = 0;
+    for (let index = 0; index < video.buffered.length; index += 1) {
+      bufferedEndSeconds = Math.max(bufferedEndSeconds, video.buffered.end(index));
+    }
+    setPlaybackBufferedMs(Math.max(0, Math.round(bufferedEndSeconds * 1000)));
+  }, []);
+
   useEffect(() => {
-    if (!roomId || roomMembers[0]?.socketId !== socketRef.current?.id) return;
+    setPlaybackBufferedMs(0);
+  }, [sourceMediaUrl, sourceType]);
+
+  useEffect(() => {
+    if (!roomId) return;
     let published = false;
     const publishPreview = (force = false) => {
       const video = sourceType === 'url'
@@ -472,7 +485,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [roomId, roomMembers, sourcePublisherSocketId, sourceType]);
+  }, [roomId, sourcePublisherSocketId, sourceType]);
 
   const showVideoAdjustOsd = useCallback((kind: 'brightness' | 'contrast' | 'volume', value: number) => {
     const rawLevel = Math.round(value * 100);
@@ -1597,12 +1610,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             <SvgLogo invert size={34}/><Typography fontWeight={800}>Watch</Typography>
           </Stack>
           {showRoomOwnerActions && (
-            <Paper title={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, maxWidth: 'min(360px, calc(100vw - 120px))', px: .65, display: 'flex', flexDirection: 'row-reverse', alignItems: 'center', gap: .65, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, max-width 220ms ease', '&:hover .room-owner-label': { maxWidth: 280, opacity: 1, ml: .25 }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+            <Paper title={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, width: 40, height: 40, boxSizing: 'border-box', p: '6px', display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .75, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, width 220ms ease', '&:hover': { width: 'min(320px, calc(100vw - 120px))' }, '&:hover .room-owner-label': { opacity: 1 }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
               {roomOwner?.avatarUrl
                 ? <Box component="img" src={roomOwner.avatarUrl} alt="" sx={{ width: 26, height: 26, flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' }}/>
                 : <AccountCircleRoundedIcon sx={{ width: 26, height: 26, flex: '0 0 auto', color: 'rgba(255,255,255,.65)' }}/>
               }
-              <Typography className="room-owner-label" variant="caption" noWrap sx={{ maxWidth: 0, opacity: 0, overflow: 'hidden', transition: 'max-width 220ms ease, opacity 160ms ease, margin 220ms ease', color: 'rgba(255,255,255,.76)' }}>Комната: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
+              <Typography className="room-owner-label" variant="caption" noWrap sx={{ minWidth: 0, opacity: 0, overflow: 'hidden', transition: 'opacity 160ms ease', color: 'rgba(255,255,255,.76)' }}>Комната: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
             </Paper>
           )}
           <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
@@ -1631,6 +1644,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
+                  updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
                   }
@@ -1645,6 +1659,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   logUrlPlaybackDebug('video:event:loadeddata');
                   urlHasOpenedRef.current = true;
                   hideUrlLoaderIfPlaybackAlive();
+                  updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
                   }
@@ -1683,8 +1698,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 onPause={() => {
                   logUrlPlaybackDebug('video:event:pause');
                 }}
-                onProgress={() => {
+                onProgress={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:progress');
+                  updateBufferedPlayback(event.currentTarget);
                 }}
                 onTimeUpdate={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:timeupdate');
@@ -1900,6 +1916,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             isPlaybackPaused={isPlaybackPaused}
             sliderMaxSeconds={sliderMaxSeconds}
             playbackPositionMs={playbackPositionMs}
+            playbackBufferedMs={playbackBufferedMs}
             playbackPositionLabel={playbackPositionLabel}
             playbackDurationLabel={playbackDurationLabel}
             isMuted={isMuted}

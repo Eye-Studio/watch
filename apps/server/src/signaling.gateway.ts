@@ -150,6 +150,7 @@ export class SignalingGateway {
     source: unknown;
     playback: unknown;
     members: CinemaRoom['members'];
+    ownerUserId?: string;
     ownerShareId?: string;
     ownerDisplayName?: string | null;
     ownerAvatarUrl?: string | null;
@@ -163,7 +164,13 @@ export class SignalingGateway {
       source: room.source,
       playback: room.playback,
       members: activeMembers.map(({ userId: _userId, ...member }) => member),
-      owner: room.ownerShareId ? { shareId: room.ownerShareId, displayName: room.ownerDisplayName ?? null, avatarUrl: room.ownerAvatarUrl ?? null } : null,
+      owner: room.ownerShareId ? {
+        shareId: room.ownerShareId,
+        displayName: room.ownerDisplayName ?? null,
+        avatarUrl: room.ownerAvatarUrl
+          ?? activeMembers.find((member) => member.userId === room.ownerUserId)?.avatarUrl
+          ?? null,
+      } : null,
     };
   }
 
@@ -1143,9 +1150,12 @@ export class SignalingGateway {
     if (!session?.roomId || !dataUrl) return;
     if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 100_000) return;
     const room = await this.cinemaRooms.getRoom(session.roomId);
-    const previewPublisher = room?.members.find((member) => this.server.sockets.sockets.has(member.socketId));
-    if (!previewPublisher || previewPublisher.socketId !== client.id) return;
-    await this.cinemaRooms.updatePreview(session.roomId, dataUrl);
+    if (!room) return;
+    const currentPublisherId = room.preview?.publisherSocketId;
+    const currentPublisherAlive = Boolean(currentPublisherId && this.server.sockets.sockets.has(currentPublisherId));
+    const leaseActive = currentPublisherAlive && Date.now() - (room.preview?.updatedAt ?? 0) < 7_000;
+    if (leaseActive && currentPublisherId !== client.id) return;
+    await this.cinemaRooms.updatePreview(session.roomId, dataUrl, client.id);
   }
 
   @SubscribeMessage('room:members_request')

@@ -41,6 +41,7 @@ interface PlayerBottomChromeProps {
   isPlaybackPaused: boolean;
   sliderMaxSeconds: number;
   playbackPositionMs: number;
+  playbackBufferedMs: number;
   playbackPositionLabel: string;
   playbackDurationLabel: string;
   isMuted: boolean;
@@ -81,6 +82,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   isPlaybackPaused,
   sliderMaxSeconds,
   playbackPositionMs,
+  playbackBufferedMs,
   playbackPositionLabel,
   playbackDurationLabel,
   isMuted,
@@ -219,9 +221,9 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               WebkitAppearance: 'none',
               background: 'transparent',
               cursor: canTransport ? 'pointer' : 'not-allowed',
-              '&::-webkit-slider-runnable-track': { height: '1px', borderRadius: 999, background: `linear-gradient(to right, rgba(255,255,255,1) 0%, rgba(255,255,255,1) var(--seek-fill, 0%), rgba(255,255,255,0.2) var(--seek-fill, 0%), rgba(255,255,255,0.2) 100%)` },
-              '&::-moz-range-track': { height: '1px', borderRadius: 999, background: 'rgba(255,255,255,0.2)' },
-              '&::-moz-range-progress': { height: '1px', borderRadius: 999, background: 'rgba(255,255,255,1)' },
+              '&::-webkit-slider-runnable-track': { height: '1px', borderRadius: 999, background: `linear-gradient(to right, rgba(255,255,255,1) 0%, rgba(255,255,255,1) var(--seek-fill, 0%), rgba(255,255,255,.34) var(--seek-fill, 0%), rgba(255,255,255,.34) var(--buffer-fill, 0%), rgba(255,255,255,.08) var(--buffer-fill, 0%), rgba(255,255,255,.08) 100%)` },
+              '&::-moz-range-track': { height: '1px', borderRadius: 999, background: `linear-gradient(to right, rgba(255,255,255,1) 0%, rgba(255,255,255,1) var(--seek-fill, 0%), rgba(255,255,255,.34) var(--seek-fill, 0%), rgba(255,255,255,.34) var(--buffer-fill, 0%), rgba(255,255,255,.08) var(--buffer-fill, 0%), rgba(255,255,255,.08) 100%)` },
+              '&::-moz-range-progress': { height: '1px', borderRadius: 999, background: 'transparent' },
               '&::-webkit-slider-thumb': { WebkitAppearance: 'none', appearance: 'none', width: 14, height: 14, borderRadius: '50%', background: '#fff', border: 0, boxShadow: '0 0 0 1px rgba(255,255,255,0.22)', marginTop: '-6.5px' },
               '&::-moz-range-thumb': { width: 14, height: 14, borderRadius: '50%', background: '#fff', border: 0, boxShadow: '0 0 0 1px rgba(255,255,255,0.22)' },
               '&:hover::-webkit-slider-runnable-track': { filter: 'drop-shadow(0 0 5px rgba(255,255,255,.75))' },
@@ -230,7 +232,10 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               '&:hover::-webkit-slider-thumb': { boxShadow: '0 0 10px rgba(255,255,255,.9)' },
               '&:hover::-moz-range-thumb': { boxShadow: '0 0 10px rgba(255,255,255,.9)' },
             }}
-            style={{ ['--seek-fill' as string]: `${sliderMaxSeconds > 0 ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100)) : 0}%` }}
+            style={{
+              ['--seek-fill' as string]: `${sliderMaxSeconds > 0 ? Math.max(0, Math.min(100, (Math.round(playbackPositionMs / 1000) / sliderMaxSeconds) * 100)) : 0}%`,
+              ['--buffer-fill' as string]: `${sliderMaxSeconds > 0 ? Math.max(0, Math.min(100, (Math.max(playbackPositionMs, playbackBufferedMs) / 1000 / sliderMaxSeconds) * 100)) : 0}%`,
+            }}
           />
           <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.64)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             {playbackDurationLabel}

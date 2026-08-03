@@ -43,7 +43,7 @@ export interface CinemaRoom {
   ownerShareId?: string;
   ownerDisplayName?: string | null;
   ownerAvatarUrl?: string | null;
-  preview?: { dataUrl: string; updatedAt: number };
+  preview?: { dataUrl: string; updatedAt: number; publisherSocketId?: string };
   source: RoomSourceState;
   playback: RoomPlaybackState;
   members: RoomMember[];
@@ -195,7 +195,12 @@ export class CinemaRoomService {
 
   async claimOwnerIfMissing(roomId: string, owner: { id: string; shareId: string; displayName: string | null; avatarUrl?: string | null }) {
     const room = await this.getRoom(roomId);
-    if (!room || room.ownerUserId) return room;
+    if (!room || (room.ownerUserId && room.ownerUserId !== owner.id)) return room;
+    const changed = !room.ownerUserId
+      || room.ownerShareId !== owner.shareId
+      || room.ownerDisplayName !== owner.displayName
+      || room.ownerAvatarUrl !== (owner.avatarUrl ?? null);
+    if (!changed) return room;
     room.ownerUserId = owner.id;
     room.ownerShareId = owner.shareId;
     room.ownerDisplayName = owner.displayName;
@@ -270,10 +275,10 @@ export class CinemaRoomService {
     return visibleRooms.filter((room): room is NonNullable<typeof room> => room !== null);
   }
 
-  async updatePreview(roomId: string, dataUrl: string) {
+  async updatePreview(roomId: string, dataUrl: string, publisherSocketId?: string) {
     const room = await this.getRoom(roomId);
     if (!room) return null;
-    room.preview = { dataUrl, updatedAt: Date.now() };
+    room.preview = { dataUrl, updatedAt: Date.now(), publisherSocketId };
     await this.saveRoomState(room);
     return room.preview;
   }
