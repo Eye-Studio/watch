@@ -1485,15 +1485,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         </AppBar>
       </Box>
 
-      {showPlayer && showRoomOwnerActions && (
-        <Paper sx={{ position: 'fixed', top: 58, right: 10, zIndex: 1310, px: 1, py: .5, display: 'flex', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px' }}>
-          {roomOwnerActions}
-        </Paper>
-      )}
-      {showPlayer && <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 10, right: 10, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
-        <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
-      </IconButton>}
-
       <Container
         maxWidth={false}
         sx={{
@@ -1565,6 +1556,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             playsInline
             muted
             autoPlay
+            disablePictureInPicture
+            disableRemotePlayback
             preload="auto"
             onLoadedMetadata={(event) => {
               const nextMs = Number.isFinite(event.currentTarget.duration)
@@ -1596,6 +1589,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           className={!isMobileClient ? 'desktop-hover-shell' : undefined}
           sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201 }}
         >
+          {showRoomOwnerActions && (
+            <Paper sx={{ position: 'fixed', top: 62, right: 12, zIndex: 1310, maxWidth: 'min(420px, calc(100vw - 24px))', px: 1, py: .75, display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateX(0)' : 'translateX(calc(100% + 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateX(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+              {roomOwnerActions}
+            </Paper>
+          )}
+          <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+            <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
+          </IconButton>
           <Box
             sx={{ position: 'absolute', inset: 0 }}
           >
@@ -1606,6 +1607,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 muted={safariUrlAutoplayMuted || isMuted}
                 playsInline
                 autoPlay={urlAutoplayOnMount}
+                disablePictureInPicture
+                disableRemotePlayback
                 preload="auto"
                 onClick={() => {
                   logUrlPlaybackDebug('video:event:click');

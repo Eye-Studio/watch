@@ -98,11 +98,14 @@ export class AccountsService {
   async recordRoomVisit(visitorUserId: string, ownerUserId?: string) {
     if (!ownerUserId || ownerUserId === visitorUserId) return;
     const now = Date.now();
-    await this.redis.getClient().multi()
+    const client = this.redis.getClient();
+    const previousVisit = await client.zScore(`cinema:v1:user:${visitorUserId}:visited`, ownerUserId);
+    const isNewViewingSession = previousVisit == null || now - previousVisit > 5 * 60_000;
+    const transaction = client.multi()
       .zAdd(`cinema:v1:user:${visitorUserId}:visited`, [{ score: now, value: ownerUserId }])
-      .zAdd(`cinema:v1:user:${ownerUserId}:visitors`, [{ score: now, value: visitorUserId }])
-      .sAdd(`cinema:v1:user:${ownerUserId}:unread-visitors`, visitorUserId)
-      .exec();
+      .zAdd(`cinema:v1:user:${ownerUserId}:visitors`, [{ score: now, value: visitorUserId }]);
+    if (isNewViewingSession) transaction.sAdd(`cinema:v1:user:${ownerUserId}:unread-visitors`, visitorUserId);
+    await transaction.exec();
   }
 
   async relationship(userId: string, shareId: string) {

@@ -41,6 +41,8 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
       playsInline
       autoPlay
       muted={muted}
+      disablePictureInPicture
+      disableRemotePlayback
       onClick={onClick}
       style={{
         width: '100%',
