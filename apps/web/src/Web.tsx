@@ -447,8 +447,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         : socketRef.current?.id === sourcePublisherSocketId
           ? localVideoRef.current
           : streamVideoRef.current;
-      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth < 1 || video.videoHeight < 1) return;
-      if (!force && video.paused) return;
+      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth < 1 || video.videoHeight < 1) {
+        console.info('[RoomPreview] capture:skip', { roomId, reason: 'video-not-ready', sourceType, hasVideo: Boolean(video), readyState: video?.readyState ?? null, size: video ? `${video.videoWidth}x${video.videoHeight}` : null });
+        return;
+      }
+      if (!force && video.paused) {
+        console.info('[RoomPreview] capture:skip', { roomId, reason: 'paused', sourceType, currentTime: video.currentTime });
+        return;
+      }
       const width = Math.min(320, video.videoWidth);
       const height = Math.max(1, Math.round(width * video.videoHeight / video.videoWidth));
       const canvas = document.createElement('canvas');
@@ -458,11 +464,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         canvas.getContext('2d')?.drawImage(video, 0, 0, width, height);
         const dataUrl = canvas.toDataURL('image/jpeg', .55);
         if (dataUrl.length <= 100_000) {
-          socketRef.current?.emit('room:preview', { dataUrl });
+          const frameTimeMs = Math.round(video.currentTime * 1000);
+          console.info('[RoomPreview] capture:send', { roomId, socketId: socketRef.current?.id ?? null, sourceType, frameTimeMs, paused: video.paused, size: `${width}x${height}`, bytes: dataUrl.length });
+          socketRef.current?.emit('room:preview', { dataUrl, frameTimeMs });
           published = true;
+        } else {
+          console.info('[RoomPreview] capture:skip', { roomId, reason: 'jpeg-too-large', bytes: dataUrl.length });
         }
-      } catch {
-        // Cross-origin URL video can remain playable while canvas capture is forbidden.
+      } catch (error) {
+        console.warn('[RoomPreview] capture:failed', { roomId, sourceType, currentTime: video.currentTime, error: error instanceof Error ? error.message : String(error) });
       }
     };
     const video = sourceType === 'url'
@@ -471,6 +481,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         ? localVideoRef.current
         : streamVideoRef.current;
     const handleFrameReady = () => publishPreview(true);
+    const handlePreviewResult = (result: { accepted?: boolean; reason?: string; publisherSocketId?: string | null; frameTimeMs?: number | null; updatedAt?: number }) => {
+      console.info('[RoomPreview] server:result', { roomId, ...result });
+    };
+    socketRef.current?.on('room:preview_result', handlePreviewResult);
     video?.addEventListener('loadeddata', handleFrameReady);
     video?.addEventListener('seeked', handleFrameReady);
     video?.addEventListener('play', handleFrameReady);
@@ -482,6 +496,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       video?.removeEventListener('seeked', handleFrameReady);
       video?.removeEventListener('play', handleFrameReady);
       video?.removeEventListener('pause', handleFrameReady);
+      socketRef.current?.off('room:preview_result', handlePreviewResult);
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };

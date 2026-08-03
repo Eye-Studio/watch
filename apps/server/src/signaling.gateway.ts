@@ -1143,19 +1143,30 @@ export class SignalingGateway {
   @SubscribeMessage('room:preview')
   async handleRoomPreview(
     @ConnectedSocket() client: Socket,
-    @MessageBody() payload: { dataUrl?: string },
+    @MessageBody() payload: { dataUrl?: string; frameTimeMs?: number },
   ) {
     const session = this.sessions.get(client.id);
     const dataUrl = payload?.dataUrl;
+    const frameTimeMs = Number.isFinite(payload?.frameTimeMs) ? Math.max(0, Math.round(payload.frameTimeMs!)) : null;
     if (!session?.roomId || !dataUrl) return;
-    if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 100_000) return;
+    if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 100_000) {
+      console.warn('[RoomPreview] rejected', { roomId: session.roomId, socketId: client.id, reason: 'invalid-image', frameTimeMs, bytes: dataUrl.length });
+      client.emit('room:preview_result', { accepted: false, reason: 'invalid-image', frameTimeMs });
+      return;
+    }
     const room = await this.cinemaRooms.getRoom(session.roomId);
     if (!room) return;
     const currentPublisherId = room.preview?.publisherSocketId;
     const currentPublisherAlive = Boolean(currentPublisherId && this.server.sockets.sockets.has(currentPublisherId));
     const leaseActive = currentPublisherAlive && Date.now() - (room.preview?.updatedAt ?? 0) < 7_000;
-    if (leaseActive && currentPublisherId !== client.id) return;
-    await this.cinemaRooms.updatePreview(session.roomId, dataUrl, client.id);
+    if (leaseActive && currentPublisherId !== client.id) {
+      console.info('[RoomPreview] rejected', { roomId: session.roomId, socketId: client.id, reason: 'publisher-lease', publisherSocketId: currentPublisherId, frameTimeMs });
+      client.emit('room:preview_result', { accepted: false, reason: 'publisher-lease', publisherSocketId: currentPublisherId, frameTimeMs });
+      return;
+    }
+    const preview = await this.cinemaRooms.updatePreview(session.roomId, dataUrl, client.id);
+    console.info('[RoomPreview] accepted', { roomId: session.roomId, socketId: client.id, previousPublisherSocketId: currentPublisherId ?? null, frameTimeMs, bytes: dataUrl.length, updatedAt: preview?.updatedAt ?? null });
+    client.emit('room:preview_result', { accepted: true, publisherSocketId: client.id, frameTimeMs, updatedAt: preview?.updatedAt });
   }
 
   @SubscribeMessage('room:members_request')
