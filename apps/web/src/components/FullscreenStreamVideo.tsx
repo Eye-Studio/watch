@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface FullscreenStreamVideoProps {
   stream: MediaStream;
@@ -8,6 +8,7 @@ interface FullscreenStreamVideoProps {
   contrast: number;
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onClick?: () => void;
+  onFrameReady?: () => void;
 }
 
 export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
@@ -18,9 +19,11 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
   contrast,
   videoRef,
   onClick,
+  onFrameReady,
 }) => {
   const fallbackRef = useRef<HTMLVideoElement | null>(null);
   const ref = videoRef ?? fallbackRef;
+  const [frameVisible, setFrameVisible] = useState(false);
 
   useEffect(() => {
     const video = ref.current;
@@ -29,6 +32,7 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
     video.muted = muted;
     video.volume = Math.max(0, Math.min(1, volume));
     video.srcObject = stream;
+    setFrameVisible(false);
     void video.play().catch(() => {
       video.muted = true;
       void video.play().catch(() => undefined);
@@ -44,6 +48,8 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
       disablePictureInPicture
       disableRemotePlayback
       onClick={onClick}
+      onLoadedData={() => { setFrameVisible(true); onFrameReady?.(); }}
+      onPlaying={() => { setFrameVisible(true); onFrameReady?.(); }}
       style={{
         width: '100%',
         height: '100%',
@@ -51,6 +57,8 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
         background: '#000',
         filter: `brightness(${brightness}) contrast(${contrast})`,
         cursor: 'pointer',
+        opacity: frameVisible ? 1 : 0,
+        transition: 'opacity 320ms ease',
       }}
     />
   );

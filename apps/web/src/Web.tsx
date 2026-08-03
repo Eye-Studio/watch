@@ -200,6 +200,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [showOtherReactions, setShowOtherReactions] = useState(initialViewerPreferences.showOtherReactions);
   const [availableRooms, setAvailableRooms] = useState<DiscoveryRoom[]>([]);
   const [discoveryClock, setDiscoveryClock] = useState(() => Date.now());
+  const [urlVideoFrameVisible, setUrlVideoFrameVisible] = useState(false);
+  const [streamVideoFrameVisible, setStreamVideoFrameVisible] = useState(false);
   const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
@@ -315,6 +317,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   useEffect(() => {
     sourceMediaUrlRef.current = sourceMediaUrl;
   }, [sourceMediaUrl]);
+
+  useEffect(() => {
+    setUrlVideoFrameVisible(false);
+  }, [sourceMediaUrl, sourceType]);
 
   useEffect(() => {
     sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
@@ -1085,6 +1091,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     pendingLocalFileStartupSyncRef,
   });
 
+  useEffect(() => {
+    setStreamVideoFrameVisible(false);
+  }, [activeRemoteStream, localPreviewStream, sourceType]);
+
   const handlePlayUrl = useCallback((rawUrl: string) => {
     const nextUrl = rawUrl.trim();
     if (!nextUrl) return;
@@ -1625,7 +1635,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               sx={{
                 position: 'absolute',
                 inset: 0,
-                zIndex: 5,
+                zIndex: showPlayer ? 1400 : 5,
                 minHeight: '100vh',
                 display: 'flex',
                 alignItems: 'center',
@@ -1831,6 +1841,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:loadeddata');
                   urlHasOpenedRef.current = true;
+                  setUrlVideoFrameVisible(true);
                   hideUrlLoaderIfPlaybackAlive();
                   updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
@@ -1839,6 +1850,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 }}
                 onCanPlay={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:canplay');
+                  if (event.currentTarget.videoWidth > 0 && event.currentTarget.videoHeight > 0) setUrlVideoFrameVisible(true);
                   hideUrlLoaderIfPlaybackAlive();
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
@@ -1846,6 +1858,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 }}
                 onPlaying={() => {
                   logUrlPlaybackDebug('video:event:playing');
+                  setUrlVideoFrameVisible(true);
                   pendingUrlAutoplayRef.current = false;
                   setUrlAutoplayOnMount(false);
                   hideUrlLoaderIfPlaybackAlive();
@@ -1894,6 +1907,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   bgcolor: '#000',
                   filter: `brightness(${playerBrightness}) contrast(${playerContrast})`,
                   cursor: canTogglePlayback ? 'pointer' : 'default',
+                  opacity: urlVideoFrameVisible ? 1 : 0,
+                  transition: 'opacity 320ms ease',
                 }}
               />
             )}
@@ -1944,6 +1959,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 contrast={playerContrast}
                 videoRef={streamVideoRef}
                 onClick={handlePlayerSurfaceTap}
+                onFrameReady={() => setStreamVideoFrameVisible(true)}
               />
             )}
             {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
@@ -1955,7 +1971,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 contrast={playerContrast}
                 videoRef={streamVideoRef}
                 onClick={handlePlayerSurfaceTap}
+                onFrameReady={() => setStreamVideoFrameVisible(true)}
               />
+            )}
+            {sourceType !== 'url' && (localPreviewStream || activeRemoteStream) && !streamVideoFrameVisible && (
+              <Box sx={{ position: 'absolute', inset: 0, zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'rgba(0,0,0,.42)', animation: 'streamLoaderFadeIn 220ms ease both', '@keyframes streamLoaderFadeIn': { from: { opacity: 0 }, to: { opacity: 1 } } }}>
+                <WatchLoader label="Preparing video..." logoSize={92} />
+              </Box>
             )}
             {sourceType !== 'url' && !localPreviewStream && !activeRemoteStream && (
               <Stack
