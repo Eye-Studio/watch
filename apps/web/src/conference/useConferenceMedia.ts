@@ -252,9 +252,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     // A negotiated sendrecv lane accepts a new camera via replaceTrack without
     // another offer/answer cycle. Renegotiating here used to break the already
     // working first direction exactly when the second participant enabled video.
-    const negotiatedCanSend = transceiver.currentDirection === 'sendrecv' || transceiver.currentDirection === 'sendonly';
-    const addedTrackToReceiveOnlyLane = !previousTrack && Boolean(nextTrack) && !negotiatedCanSend;
-    if ((directionChanged || addedTrackToReceiveOnlyLane) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    // A newly attached source must be advertised even when currentDirection
+    // claims that sending is allowed. Chromium can keep the old no-source SDP
+    // lane alive after replaceTrack(null -> track), producing zero outbound RTP
+    // until the next offer/answer cycle.
+    const addedTrack = !previousTrack && Boolean(nextTrack);
+    if ((directionChanged || addedTrack) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor, syncLocalVideoTransport, wantedVideoQuality]);
@@ -282,9 +285,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       peer.send.audio.enabled = sending;
       if (!sending) peer.send.audio.active = false;
     }
-    const negotiatedCanSend = transceiver.currentDirection === 'sendrecv' || transceiver.currentDirection === 'sendonly';
-    const addedTrackToReceiveOnlyLane = !previousTrack && Boolean(track) && !negotiatedCanSend;
-    if ((directionChanged || addedTrackToReceiveOnlyLane) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    const addedTrack = !previousTrack && Boolean(track);
+    if ((directionChanged || addedTrack) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor]);
@@ -615,7 +617,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         pendingCandidatesRef.current.delete(from);
         const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
         const video = pc.getTransceivers().find((item) => item.receiver.track.kind === 'video');
-        conferenceLog('peer:negotiated', { peerId: from, role: 'answerer', videoDirection: video?.direction, videoTrack: Boolean(video?.sender.track) });
+        conferenceLog('peer:negotiated', { peerId: from, role: 'answerer', videoDirection: video?.currentDirection, requestedVideoDirection: video?.direction, videoTrack: Boolean(video?.sender.track) });
         emitSignal(from, { type: 'answer', sdp: answer }); return;
       }
       if (data.type === 'answer' && data.sdp) {
