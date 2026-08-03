@@ -1429,7 +1429,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       <Box
         className="top-chrome-shell"
         sx={{
-          display: isMobileClient && showPlayer ? 'none' : 'block',
+          // The player has its own synchronized overlay layer. Keeping this
+          // invisible 72px shell above it stole hover while the pointer moved
+          // toward the profile button, making the top and bottom chrome flicker
+          // in mutually exclusive states.
+          display: showPlayer ? 'none' : 'block',
           position: 'fixed',
           top: 0,
           left: 0,
