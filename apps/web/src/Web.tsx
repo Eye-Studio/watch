@@ -1774,9 +1774,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                       </Stack>
                       {room.currentDevicePresent
                         ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
-                        : closing ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: 'rgba(255,255,255,.58)', fontWeight: 800 }}>Закрывается…</Typography> : null}
+                        : null}
                     </Box>
-                    {!room.currentDevicePresent && <Button
+                    {!room.currentDevicePresent && (closing
+                      ? <Typography variant="caption" sx={{ gridColumn: { xs: '2', sm: 'auto' }, justifySelf: 'end', color: 'rgba(255,255,255,.58)', fontWeight: 800 }}>Закрывается…</Typography>
+                      : <Button
                       disabled={!room.inviteToken || closing}
                       size="small"
                       onClick={() => {
@@ -1785,7 +1787,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                         joinByInviteToken(room.inviteToken);
                       }}
                       sx={{ gridColumn: { xs: '2', sm: 'auto' }, justifySelf: 'end', minWidth: 0, px: 1.25, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', borderRadius: '9px' }}
-                    >Войти</Button>}
+                    >Войти</Button>)}
                     {!isLive && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: 'rgba(255,255,255,.08)' }}><Box sx={{ width: `${progress}%`, height: '100%', bgcolor: playing ? '#42d98b' : 'rgba(255,255,255,.9)', boxShadow: playing ? '0 0 9px rgba(66,217,139,.65)' : 'none', transition: playing ? 'width 1s linear' : 'width 180ms ease' }}/></Box>}
                   </Paper>})}
                 </Stack> : <Typography variant="body2" sx={{ px: .5, color: 'rgba(255,255,255,.5)' }}>Сейчас доступных комнат нет</Typography>}

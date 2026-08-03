@@ -172,7 +172,7 @@ export class SignalingGateway {
         }
         const emptySince = this.emptyRoomSince.get(room.roomId) ?? this.roomCloseRequestedAt.get(room.roomId) ?? Date.now();
         this.emptyRoomSince.set(room.roomId, emptySince);
-        if (Date.now() - emptySince < 3_000) continue;
+        if (Date.now() - emptySince < 5_000) continue;
         console.info('[RoomLifecycle] close:empty-timeout', { roomId: room.roomId, emptyForMs: Date.now() - emptySince });
         await this.cinemaRooms.closeRoom(room.roomId);
         this.emitRoomsChanged('room-closed', room.roomId);
