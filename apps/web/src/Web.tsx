@@ -1073,8 +1073,20 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setStatus('Waiter mode');
   }, [deviceId, deviceType, getInviteTokenFromUrl, getJoinMediaUrlFromUrl, roomId]);
 
+  const getRoomActionAuthToken = useCallback(async () => {
+    const response = await fetch('/api/socket-ticket', {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (response.status === 401) return undefined;
+    if (!response.ok) throw new Error(`Не удалось подтвердить авторизацию (${response.status})`);
+    const ticket = (await response.json() as { ticket?: string }).ticket;
+    if (!ticket) throw new Error('Сервер не выдал ключ авторизации');
+    return ticket;
+  }, []);
+
   const joinByInviteToken = useCallback(
-    (token: string) => {
+    async (token: string) => {
       if (!token.trim()) return;
       pendingJoinTokenRef.current = token.trim();
       const socket = socketRef.current;
@@ -1082,19 +1094,27 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         setStatus('Waiting for socket registration...');
         return;
       }
+      let authToken: string | undefined;
+      try {
+        authToken = await getRoomActionAuthToken();
+      } catch (error) {
+        setErrorText(error instanceof Error ? error.message : 'Не удалось подтвердить авторизацию');
+        return;
+      }
       socket.emit('room:join', {
         deviceId,
         deviceType,
         userName: userName.trim() || initialUserName,
         inviteToken: token.trim(),
+        authToken,
       });
       setStatus('Joining room by invite token...');
     },
-    [deviceId, deviceType, initialUserName, userName],
+    [deviceId, deviceType, getRoomActionAuthToken, initialUserName, setErrorText, userName],
   );
 
   const createRoomForSource = useCallback(
-    (
+    async (
       nextSourceType: SourceType,
       mediaUrl?: string,
       durationMs?: number,
@@ -1103,6 +1123,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         deleteCode?: string;
       },
     ) => {
+      let authToken: string | undefined;
+      try {
+        authToken = await getRoomActionAuthToken();
+      } catch (error) {
+        setErrorText(error instanceof Error ? error.message : 'Не удалось подтвердить авторизацию');
+        return;
+      }
       socketRef.current?.emit('room:create', {
         deviceId,
         deviceType,
@@ -1112,10 +1139,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         durationMs,
         persistent: options?.persistent,
         deleteCode: options?.deleteCode,
+        authToken,
       });
       setStatus(`Creating room (${nextSourceType})...`);
     },
-    [deviceId, deviceType, initialUserName, userName],
+    [deviceId, deviceType, getRoomActionAuthToken, initialUserName, setErrorText, userName],
   );
 
   const updateRoomSource = useCallback(

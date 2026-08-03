@@ -38,6 +38,7 @@ interface RoomCreatePayload {
   durationMs?: number;
   persistent?: boolean;
   deleteCode?: string;
+  authToken?: string;
 }
 
 interface RoomJoinByInvitePayload {
@@ -45,6 +46,7 @@ interface RoomJoinByInvitePayload {
   deviceType: DeviceType;
   userName?: string;
   inviteToken: string;
+  authToken?: string;
 }
 
 interface RoomLeavePayload {
@@ -524,7 +526,9 @@ export class SignalingGateway {
     }
 
     const session = this.sessions.get(client.id);
-    const owner = session?.userId ? await this.accounts.getUser(session.userId) : null;
+    const actionAuthorization = await this.sessionsService.resolveSocketAuthorization(payload.authToken);
+    const ownerUserId = actionAuthorization?.userId ?? session?.userId;
+    const owner = ownerUserId ? await this.accounts.getUser(ownerUserId) : null;
     const { room, inviteToken } = await this.cinemaRooms.createRoom({
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
@@ -615,7 +619,9 @@ export class SignalingGateway {
     );
 
     const session = this.sessions.get(client.id);
-    const memberProfile = session?.userId ? await this.accounts.getUser(session.userId) : null;
+    const actionAuthorization = await this.sessionsService.resolveSocketAuthorization(payload.authToken);
+    const memberUserId = actionAuthorization?.userId ?? session?.userId;
+    const memberProfile = memberUserId ? await this.accounts.getUser(memberUserId) : null;
     let updatedRoom = await this.cinemaRooms.addMember(roomId, {
       deviceId,
       socketId: client.id,
