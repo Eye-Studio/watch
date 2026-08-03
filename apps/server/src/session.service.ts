@@ -89,6 +89,24 @@ export class SessionService {
     return (await this.resolve(this.getSessionId(req)))?.userId ?? null;
   }
 
+  async createSocketTicket(userId: string) {
+    const ticket = randomBytes(32).toString('base64url');
+    await this.redis.getClient().set(
+      `cinema:v1:socket-ticket:${ticket}`,
+      userId,
+      { EX: 60 },
+    );
+    return ticket;
+  }
+
+  async resolveSocketAuthorization(value: string | null | undefined) {
+    const session = await this.resolve(value);
+    if (session) return session;
+    if (!value) return null;
+    const userId = await this.redis.getClient().get(`cinema:v1:socket-ticket:${value}`);
+    return userId ? { userId } : null;
+  }
+
   async bindDevice(req: Pick<Request, 'headers'>, deviceId: string) {
     const sid = this.getSessionId(req);
     const session = await this.resolve(sid);

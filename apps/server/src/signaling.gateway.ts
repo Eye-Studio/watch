@@ -439,7 +439,7 @@ export class SignalingGateway {
     const authorization = typeof client.handshake.auth?.token === 'string'
       ? client.handshake.auth.token
       : this.sessionsService.getSessionIdFromCookie(client.handshake.headers.cookie);
-    const authSession = await this.sessionsService.resolve(authorization);
+    const authSession = await this.sessionsService.resolveSocketAuthorization(authorization);
     const previousSession = this.sessions.get(client.id);
     this.sessions.set(client.id, { ...previousSession, deviceId, deviceType, userName, userId: authSession?.userId });
     if (authSession?.userId) {

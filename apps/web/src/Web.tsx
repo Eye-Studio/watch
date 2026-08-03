@@ -204,7 +204,25 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     socketAuthUserIdRef.current = nextUserId;
     const socket = socketRef.current;
     if (!socket) return;
-    socket.disconnect().connect();
+    let cancelled = false;
+    const reconnect = async () => {
+      let ticket: string | undefined;
+      if (nextUserId) {
+        const response = await fetch('/api/socket-ticket', {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (!response.ok) return;
+        const payload = await response.json() as { ticket?: string };
+        ticket = payload.ticket;
+        if (!ticket) return;
+      }
+      if (cancelled) return;
+      socket.auth = ticket ? { token: ticket } : {};
+      socket.disconnect().connect();
+    };
+    void reconnect();
+    return () => { cancelled = true; };
   }, [authUser?.id]);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);

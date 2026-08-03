@@ -38,6 +38,10 @@ export class AuthController {
     }));
     return { user, devices: devicesWithPresence };
   }
+  @Post('api/socket-ticket')
+  async socketTicket(@Req() req: Request) {
+    return { ticket: await this.sessions.createSocketTicket(await this.userId(req)) };
+  }
   @Post('api/devices/current')
   async registerCurrentDevice(@Body() body: {
     deviceId?: string; name?: string; type?: 'pwa' | 'ios' | 'android' | 'tv' | 'unknown';
