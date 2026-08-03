@@ -344,6 +344,17 @@ export class CinemaRoomService {
     return room;
   }
 
+  async pruneMembers(roomId: string, activeSocketIds: Set<string>) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const members = room.members.filter((member) => activeSocketIds.has(member.socketId));
+    if (members.length === room.members.length) return room;
+    room.members = members;
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
+    return room;
+  }
+
   async removeMemberByDevice(roomId: string, deviceId: string) {
     const room = await this.getRoom(roomId);
     if (!room) return null;

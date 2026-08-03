@@ -153,12 +153,15 @@ export class SignalingGateway {
     ownerShareId?: string;
     ownerDisplayName?: string | null;
   }) {
+    const activeMembers = room.members.filter((member) =>
+      this.server?.sockets?.sockets.has(member.socketId),
+    );
     return {
       roomId: room.roomId,
       persistent: Boolean(room.persistent),
       source: room.source,
       playback: room.playback,
-      members: room.members.map(({ userId: _userId, ...member }) => member),
+      members: activeMembers.map(({ userId: _userId, ...member }) => member),
       owner: room.ownerShareId ? { shareId: room.ownerShareId, displayName: room.ownerDisplayName ?? null } : null,
     };
   }
@@ -539,6 +542,11 @@ export class SignalingGateway {
       );
       return;
     }
+
+    await this.cinemaRooms.pruneMembers(
+      roomId,
+      new Set(this.server.sockets.sockets.keys()),
+    );
 
     const session = this.sessions.get(client.id);
     const memberProfile = session?.userId ? await this.accounts.getUser(session.userId) : null;
@@ -1138,7 +1146,10 @@ export class SignalingGateway {
   async handleRoomMembersRequest(@ConnectedSocket() client: Socket) {
     const session = this.sessions.get(client.id);
     if (!session?.roomId) return;
-    const room = await this.cinemaRooms.getRoom(session.roomId);
+    const room = await this.cinemaRooms.pruneMembers(
+      session.roomId,
+      new Set(this.server.sockets.sockets.keys()),
+    );
     if (!room) return;
     console.log('[ConferenceServer] members:requested', { roomId: session.roomId, by: client.id, peers: room.members.map((member) => member.socketId) });
     client.emit('room:members_changed', {

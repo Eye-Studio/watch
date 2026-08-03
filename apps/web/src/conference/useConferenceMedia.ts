@@ -211,6 +211,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const transceiver = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'video');
     const sender = transceiver?.sender;
     if (!pc || !transceiver || !sender) return;
+    const isCurrent = () => peersRef.current.get(peerId) === pc && pc.signalingState !== 'closed';
+    if (!isCurrent()) return;
     const peer = stateFor(peerId);
     const quality = peer.send.video.requested;
     const receiveQuality = wantedVideoQuality(peerId);
@@ -219,6 +221,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(nextTrack);
+    if (!isCurrent()) return;
     // Keep the negotiated lane bidirectional. Actual traffic is controlled by
     // per-peer media preferences and replaceTrack(track/null); changing SDP
     // direction here can accidentally close the opposite side of the same lane.
@@ -241,7 +244,9 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       const landscape = width >= height;
       const thumbnailScale = Math.max(width / (landscape ? 160 : 120), height / (landscape ? 120 : 160), 1);
       parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
-      await sender.setParameters(parameters).catch(() => undefined);
+      if (isCurrent()) {
+        await sender.setParameters(parameters).catch(() => undefined);
+      }
     }
     // A negotiated sendrecv lane accepts a new camera via replaceTrack without
     // another offer/answer cycle. Renegotiating here used to break the already
@@ -256,11 +261,14 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const transceiver = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'audio');
     const sender = transceiver?.sender;
     if (!pc || !transceiver || !sender) return;
+    const isCurrent = () => peersRef.current.get(peerId) === pc && pc.signalingState !== 'closed';
+    if (!isCurrent()) return;
     const peer = stateFor(peerId);
     peer.receive.audio.wanted = receiveAudioRef.current;
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(track);
+    if (!isCurrent()) return;
     transceiver.direction = 'sendrecv';
     const directionChanged = previousDirection !== transceiver.direction;
     const sending = Boolean(track?.enabled);
