@@ -6,7 +6,6 @@ import {
   Badge,
   Box,
   Button,
-  CircularProgress,
   Container,
   IconButton,
   Paper,
@@ -33,6 +32,7 @@ import { useUrlPlayback } from './hooks/useUrlPlayback';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { SvgLogo } from './components/SvgLogo';
+import { WatchLoader } from './components/WatchLoader';
 import { useAppUiStore } from './stores/useAppUiStore';
 import { lightTheme } from './theme/watchTheme';
 import type {
@@ -1840,24 +1840,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   zIndex: 2,
                 }}
               >
-                <Paper
-                  elevation={4}
-                  sx={{
-                    px: 2.5,
-                    py: 1.5,
-                    minWidth: 220,
-                    bgcolor: 'rgba(17, 24, 39, 0.92)',
-                    color: '#fff',
-                    textAlign: 'center',
-                  }}
-                >
-                  <Stack spacing={1} alignItems="center">
-                    <CircularProgress size={26} thickness={4.4} sx={{ color: '#fff' }} />
-                    <Typography ref={urlLoaderLabelRef} variant="body2">
-                      Preparing video...
-                    </Typography>
-                  </Stack>
-                </Paper>
+                <WatchLoader label="Preparing video..." labelRef={urlLoaderLabelRef} logoSize={92} />
               </Box>
             )}
             {sourceType === 'url' && safariUrlAutoplayMuted && !safariUrlSoundUnlocked && (
@@ -1910,13 +1893,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 alignItems="center"
                 justifyContent="center"
               >
-                <SvgLogo invert animate size={156} />
-                <Typography
-                  variant="body2"
-                  sx={{ color: 'rgba(255,255,255,0.74)', letterSpacing: '0.16em', textTransform: 'uppercase' }}
-                >
-                  Waiting for stream
-                </Typography>
+                <WatchLoader label="Waiting for stream" logoSize={156} />
               </Stack>
             )}
             {videoAdjustOsd && (

@@ -2,7 +2,6 @@ import React, { useEffect } from 'react';
 import {
   Box,
   Checkbox,
-  CircularProgress,
   FormControlLabel,
   Paper,
   Stack,
@@ -11,6 +10,7 @@ import {
 } from '@mui/material';
 import { type Controlled, type FormErrorDump } from 'avrora';
 import { SCANNER_REGION_ID } from '../utils/watch';
+import { WatchLoader } from './WatchLoader';
 
 type FormProps<T extends Record<string, unknown>> = Controlled<T> & FormErrorDump;
 
@@ -209,7 +209,7 @@ export const ScannerDialogBody: React.FC<ScannerDialogBodyProps> = ({
               bgcolor: '#000',
             }}
           />
-          {scannerLoading ? <CircularProgress size={24} /> : null}
+          {scannerLoading ? <WatchLoader label="Starting scanner..." logoSize={48} compact /> : null}
           <Typography variant="body2" textAlign="center">
             {scannerStatusText}
           </Typography>

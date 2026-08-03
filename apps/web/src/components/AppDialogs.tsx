@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   Checkbox,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -15,6 +14,7 @@ import {
 } from '@mui/material';
 import { useAppUiStore } from '../stores/useAppUiStore';
 import { SCANNER_REGION_ID } from '../utils/watch';
+import { WatchLoader } from './WatchLoader';
 
 interface AppDialogsProps {
   scannerDialogOpen: boolean;
@@ -390,14 +390,7 @@ export const AppDialogs: React.FC<AppDialogsProps> = ({
               },
             }}
           />
-          {scannerLoading && (
-            <Stack direction="row" spacing={1} alignItems="center">
-              <CircularProgress size={16} />
-              <Typography variant="caption" color="text.secondary">
-                Starting scanner...
-              </Typography>
-            </Stack>
-          )}
+          {scannerLoading && <WatchLoader label="Starting scanner..." logoSize={42} compact />}
           <Stack
             spacing={1}
             sx={{

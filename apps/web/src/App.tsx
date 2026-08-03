@@ -1,8 +1,8 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Stack, Typography } from '@mui/material';
+import { Box } from '@mui/material';
 import { ThemeProvider } from '@mui/material/styles';
 import { LandingPage } from './components/LandingPage';
-import { SvgLogo } from './components/SvgLogo';
+import { WatchLoader } from './components/WatchLoader';
 import { lightTheme } from './theme/watchTheme';
 import { appBackdropGradient } from './utils/watch';
 import { PairDevicePage } from './components/PairDevicePage';
@@ -19,31 +19,7 @@ const AppShellFallback: React.FC = () => (
       placeItems: 'center',
     }}
   >
-    <Stack spacing={2} alignItems="center">
-      <Box
-        sx={{
-          display: 'grid',
-          placeItems: 'center',
-          // animation: 'watchFallbackPulse 1.8s ease-in-out infinite',
-          // willChange: 'transform, opacity',
-          // '@keyframes watchFallbackPulse': {
-          //   '0%, 100%': {
-          //     transform: 'translate3d(0, 0, 0) scale(0.985)',
-          //     opacity: 0.76,
-          //   },
-          //   '50%': {
-          //     transform: 'translate3d(0, -2px, 0) scale(1)',
-          //     opacity: 1,
-          //   },
-          // },
-        }}
-      >
-        <SvgLogo invert animate simple size={84} />
-      </Box>
-      <Typography sx={{ color: 'rgba(255,255,255,0.72)' }}>
-        Loading Watch...
-      </Typography>
-    </Stack>
+    <WatchLoader />
   </Box>
 );
 
