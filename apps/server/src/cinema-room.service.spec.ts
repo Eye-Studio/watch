@@ -22,4 +22,48 @@ describe('CinemaRoomService member pruning', () => {
     expect(result?.members.map((member) => member.socketId)).toEqual(['live-socket']);
     expect(save).toHaveBeenCalledTimes(1);
   });
+
+  it('shows a room owned by a stranger when a friend is currently inside', async () => {
+    const client = {
+      sMembers: jest.fn(async (key: string) => key.endsWith(':friends') ? ['friend-user'] : []),
+      zRange: jest.fn(async () => []),
+      hKeys: jest.fn(async () => []),
+      mGet: jest.fn(async (keys: string[]) => keys.map((key) => {
+        if (key === 'cinema:v1:device:friend-device') {
+          return JSON.stringify({
+            deviceId: 'friend-device',
+            deviceType: 'phone',
+            state: 'in_room',
+            roomId: 'room-with-friend',
+            socketId: 'friend-socket',
+            updatedAt: 1,
+          });
+        }
+        if (key === 'cinema:v1:device-owner:friend-device') return 'friend-user';
+        return null;
+      })),
+      get: jest.fn(async () => null),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never);
+    const room = {
+      roomId: 'room-with-friend',
+      inviteToken: 'invite',
+      ownerUserId: 'stranger-owner',
+      ownerDisplayName: 'Stranger',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'none' },
+      playback: { positionMs: 0, paused: true, updatedAt: 1 },
+      members: [
+        { deviceId: 'friend-device', socketId: 'friend-socket', deviceType: 'phone', userId: 'friend-user', joinedAt: 1 },
+      ],
+    } satisfies CinemaRoom;
+    jest.spyOn(service, 'listRooms').mockResolvedValue([room]);
+    jest.spyOn(service, 'getOrCreateRoomInviteToken').mockResolvedValue('invite');
+
+    const result = await service.listRoomsForUserNetwork('viewer-user');
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ roomId: room.roomId, relationship: 'friend' });
+  });
 });

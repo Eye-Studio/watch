@@ -269,9 +269,18 @@ export class CinemaRoomService {
       });
       const relatedMember = onlineMembers.find((member) => member.resolvedUserId && visibleOwners.has(member.resolvedUserId));
       const ownDevicePresent = onlineMembers.some((member) => ownDeviceIds.has(member.deviceId));
+      const ownerIsVisible = Boolean(room.ownerUserId && visibleOwners.has(room.ownerUserId));
+      if (!ownerIsVisible && !relatedMember && !ownDevicePresent) return null;
       const effectiveOwnerUserId = room.ownerUserId ?? relatedMember?.resolvedUserId;
-      if (!(effectiveOwnerUserId && visibleOwners.has(effectiveOwnerUserId)) && !ownDevicePresent) return null;
       const effectiveOwner = effectiveOwnerUserId ? this.parseJson<{ displayName?: string | null }>(await client.get(this.userKey(effectiveOwnerUserId))) : null;
+      const friendPresent = Boolean(
+        (room.ownerUserId && friendSet.has(room.ownerUserId))
+        || onlineMembers.some((member) => member.resolvedUserId && friendSet.has(member.resolvedUserId)),
+      );
+      const followedPresent = Boolean(
+        (room.ownerUserId && followingSet.has(room.ownerUserId))
+        || onlineMembers.some((member) => member.resolvedUserId && followingSet.has(member.resolvedUserId)),
+      );
       return {
         roomId: room.roomId,
         // Refresh the room's stable discovery invite even when ordinary join
@@ -279,7 +288,13 @@ export class CinemaRoomService {
         inviteToken: await this.getOrCreateRoomInviteToken(room.roomId),
         ownerShareId: room.ownerShareId,
         ownerDisplayName: room.ownerDisplayName ?? effectiveOwner?.displayName,
-        relationship: effectiveOwnerUserId === userId || ownDevicePresent ? 'mine' : effectiveOwnerUserId && friendSet.has(effectiveOwnerUserId) ? 'friend' : effectiveOwnerUserId && followingSet.has(effectiveOwnerUserId) ? 'following' : 'visited',
+        relationship: effectiveOwnerUserId === userId || ownDevicePresent
+          ? 'mine'
+          : friendPresent
+            ? 'friend'
+            : followedPresent
+              ? 'following'
+              : 'visited',
         sourceType: room.source.sourceType,
         durationMs: room.source.durationMs ?? 0,
         playback: room.playback,
