@@ -125,6 +125,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
   const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
+  const [qrPreviewOpen, setQrPreviewOpen] = useState(false);
   const reactionCloseTimerRef = useRef<number | null>(null);
   const overflowCloseTimerRef = useRef<number | null>(null);
   const keepReactionPickerOpen = () => {
@@ -168,7 +169,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       right: 12,
       bottom: 12,
       zIndex: 1305,
-      transform: !forceHidden && (visible || reactionPickerOpen) ? 'translateY(0)' : 'translateY(130%)',
+      transform: !forceHidden && (visible || reactionPickerOpen || qrPreviewOpen) ? 'translateY(0)' : 'translateY(130%)',
       transition: 'transform 220ms ease',
       ...(desktopHoverEnabled
         ? {
@@ -263,6 +264,17 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             <Tooltip
               arrow
               placement="top"
+              open={qrPreviewOpen}
+              enterDelay={80}
+              leaveDelay={180}
+              onOpen={() => {
+                setQrPreviewOpen(true);
+                onChromeInteractionStart?.();
+              }}
+              onClose={() => {
+                setQrPreviewOpen(false);
+                onChromeInteractionEnd?.();
+              }}
               slotProps={{
                 popper: {
                   modifiers: [
@@ -287,8 +299,6 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               title={(
                 <Stack
                   spacing={1}
-                  onMouseEnter={onChromeInteractionStart}
-                  onMouseLeave={onChromeInteractionEnd}
                   sx={{
                     p: 0.25,
                     maxWidth: 280,
