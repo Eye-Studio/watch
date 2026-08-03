@@ -427,6 +427,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   useEffect(() => {
     if (!roomId || !sourcePublisherSocketId || socketRef.current?.id !== sourcePublisherSocketId) return;
+    let published = false;
     const publishPreview = (force = false) => {
       const video = sourceType === 'url' ? urlVideoRef.current : localVideoRef.current;
       if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth < 1 || video.videoHeight < 1) return;
@@ -439,14 +440,25 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       try {
         canvas.getContext('2d')?.drawImage(video, 0, 0, width, height);
         const dataUrl = canvas.toDataURL('image/jpeg', .55);
-        if (dataUrl.length <= 100_000) socketRef.current?.emit('room:preview', { dataUrl });
+        if (dataUrl.length <= 100_000) {
+          socketRef.current?.emit('room:preview', { dataUrl });
+          published = true;
+        }
       } catch {
         // Cross-origin URL video can remain playable while canvas capture is forbidden.
       }
     };
+    const video = sourceType === 'url' ? urlVideoRef.current : localVideoRef.current;
+    const handleFrameReady = () => publishPreview(true);
+    video?.addEventListener('loadeddata', handleFrameReady);
+    video?.addEventListener('seeked', handleFrameReady);
+    video?.addEventListener('play', handleFrameReady);
     const initialTimer = window.setTimeout(() => publishPreview(true), 1200);
-    const interval = window.setInterval(publishPreview, 10_000);
+    const interval = window.setInterval(() => publishPreview(!published), 10_000);
     return () => {
+      video?.removeEventListener('loadeddata', handleFrameReady);
+      video?.removeEventListener('seeked', handleFrameReady);
+      video?.removeEventListener('play', handleFrameReady);
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
