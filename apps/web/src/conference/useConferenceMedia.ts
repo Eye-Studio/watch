@@ -12,6 +12,13 @@ const stunIceServers: RTCIceServer[] = [
 
 type TurnCredentials = RTCIceServer & { ttlSec: number };
 
+const negotiatedTransceiver = (pc: RTCPeerConnection, kind: MediaKind) => {
+  const matching = pc.getTransceivers().filter((item) => item.receiver.track.kind === kind);
+  return matching.find((item) => item.currentDirection != null)
+    ?? matching.find((item) => item.mid != null)
+    ?? matching[0];
+};
+
 export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, receiveAudio, onError }: {
   socketRef: React.RefObject<Socket | null> | { current: Socket | null };
   roomId: string | null;
@@ -208,7 +215,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
 
   const configureVideoSender = useCallback(async (peerId: string) => {
     const pc = peersRef.current.get(peerId);
-    const transceiver = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'video');
+    const transceiver = pc ? negotiatedTransceiver(pc, 'video') : undefined;
     const sender = transceiver?.sender;
     if (!pc || !transceiver || !sender) return;
     const isCurrent = () => peersRef.current.get(peerId) === pc && pc.signalingState !== 'closed';
@@ -264,7 +271,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
 
   const configureAudioSender = useCallback(async (peerId: string) => {
     const pc = peersRef.current.get(peerId);
-    const transceiver = pc?.getTransceivers().find((item) => item.receiver.track.kind === 'audio');
+    const transceiver = pc ? negotiatedTransceiver(pc, 'audio') : undefined;
     const sender = transceiver?.sender;
     if (!pc || !transceiver || !sender) return;
     const isCurrent = () => peersRef.current.get(peerId) === pc && pc.signalingState !== 'closed';
@@ -616,7 +623,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         }
         pendingCandidatesRef.current.delete(from);
         const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
-        const video = pc.getTransceivers().find((item) => item.receiver.track.kind === 'video');
+        const video = negotiatedTransceiver(pc, 'video');
         conferenceLog('peer:negotiated', { peerId: from, role: 'answerer', videoDirection: video?.currentDirection, requestedVideoDirection: video?.direction, videoTrack: Boolean(video?.sender.track) });
         emitSignal(from, { type: 'answer', sdp: answer }); return;
       }
@@ -626,7 +633,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         if (answerTimer != null) window.clearTimeout(answerTimer);
         offerAnswerTimersRef.current.delete(from);
         await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-        const video = pc.getTransceivers().find((item) => item.receiver.track.kind === 'video');
+        const video = negotiatedTransceiver(pc, 'video');
         conferenceLog('peer:negotiated', { peerId: from, role: 'offerer', videoDirection: video?.currentDirection, videoTrack: Boolean(video?.sender.track) });
         for (const candidate of pendingCandidatesRef.current.get(from) ?? []) {
           await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
