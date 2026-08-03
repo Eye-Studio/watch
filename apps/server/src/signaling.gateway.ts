@@ -132,6 +132,10 @@ export class SignalingGateway {
     if (this.emptyRoomSweepTimer) clearInterval(this.emptyRoomSweepTimer);
   }
 
+  private emitRoomsChanged(reason: string, roomId?: string) {
+    this.server.emit('rooms:changed', { reason, roomId, at: Date.now() });
+  }
+
   private async sweepEmptyRooms() {
     if (this.emptyRoomSweepRunning) return;
     this.emptyRoomSweepRunning = true;
@@ -156,6 +160,7 @@ export class SignalingGateway {
         if (Date.now() - emptySince < 10_000) continue;
         console.info('[RoomLifecycle] close:empty-timeout', { roomId: room.roomId, emptyForMs: Date.now() - emptySince });
         await this.cinemaRooms.closeRoom(room.roomId);
+        this.emitRoomsChanged('room-closed', room.roomId);
         this.emptyRoomSince.delete(room.roomId);
       }
     } finally {
@@ -267,6 +272,7 @@ export class SignalingGateway {
       members: room.members.map((member) => member.socketId),
     });
     await this.cinemaRooms.closeRoom(roomId);
+    this.emitRoomsChanged('room-closed', roomId);
 
     for (const member of room.members) {
       const memberSocket = this.server.sockets.sockets.get(member.socketId);
@@ -396,6 +402,7 @@ export class SignalingGateway {
         deviceId: session.deviceId,
         socketId: client.id,
       });
+      this.emitRoomsChanged('member-left', session.roomId);
     }
 
     await this.cinemaRooms.upsertDevice(session.deviceId, {
@@ -550,6 +557,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
     this.emitRoomMembers(room.roomId, updatedRoom);
+    this.emitRoomsChanged('room-created', room.roomId);
   }
 
   @SubscribeMessage('room:join')
@@ -619,6 +627,7 @@ export class SignalingGateway {
       displayName: memberProfile?.displayName ?? null,
       avatarUrl: memberProfile?.avatarUrl ?? null,
     });
+    this.emitRoomsChanged('member-joined', roomId);
   }
 
   @SubscribeMessage('room:leave')
@@ -652,6 +661,7 @@ export class SignalingGateway {
       roomId: null,
       socketId: client.id,
     });
+    this.emitRoomsChanged('member-left', roomId);
 
     const streamAuthorLeftPersistentRoom = Boolean(
       existingRoom &&
@@ -851,6 +861,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(room.source.sourceType),
       byDeviceId: session.deviceId,
     });
+    this.emitRoomsChanged('source-changed', payload.roomId);
   }
 
   private async handleTransportAction(
@@ -936,6 +947,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId: session.deviceId,
     });
+    this.emitRoomsChanged(`playback-${action}`, payload.roomId);
   }
 
   @SubscribeMessage('media:play')
@@ -1013,6 +1025,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId: session.deviceId,
     });
+    this.emitRoomsChanged('playback-sync', payload.roomId);
   }
 
   @SubscribeMessage('media:control_request')

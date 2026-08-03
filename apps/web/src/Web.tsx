@@ -403,21 +403,23 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!roomId) setExitTransitionPending(false);
   }, [roomId]);
 
-  useEffect(() => {
+  const refreshAvailableRooms = useCallback(() => {
     if (showPlayer) return;
-    let cancelled = false;
-    const loadRooms = () => void fetch(`/api/social?deviceId=${encodeURIComponent(deviceId)}`, { credentials: 'include' })
+    void fetch(`/api/social?deviceId=${encodeURIComponent(deviceId)}`, { credentials: 'include' })
       .then((response) => response.ok ? response.json() : null)
       .then((social) => {
-        if (cancelled) return;
         const rooms = (social?.rooms ?? []) as DiscoveryRoom[];
         setAvailableRooms([...new Map(rooms.map((room) => [room.roomId, room])).values()]);
       })
       .catch(() => undefined);
-    loadRooms();
-    const timer = window.setInterval(loadRooms, 5_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
   }, [deviceId, showPlayer]);
+
+  useEffect(() => {
+    if (showPlayer) return;
+    refreshAvailableRooms();
+    const timer = window.setInterval(refreshAvailableRooms, 5_000);
+    return () => window.clearInterval(timer);
+  }, [refreshAvailableRooms, showPlayer]);
 
   useEffect(() => {
     if (!availableRooms.some((room) => room.playback && !room.playback.paused)) return;
@@ -1521,6 +1523,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setPlaybackDurationMs,
     setUrlAutoplayOnMount,
     webrtcLog,
+    onRoomsChanged: refreshAvailableRooms,
   });
 
   const participantMedia = useParticipantMedia({

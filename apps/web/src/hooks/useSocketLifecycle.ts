@@ -68,6 +68,7 @@ interface UseSocketLifecycleOptions {
   setPlaybackDurationMs: (value: number) => void;
   setUrlAutoplayOnMount: (value: boolean) => void;
   webrtcLog: (...args: unknown[]) => void;
+  onRoomsChanged: () => void;
 }
 
 export const useSocketLifecycle = ({
@@ -113,6 +114,7 @@ export const useSocketLifecycle = ({
   setRoomOwner,
   setRoomMemberSocketIds,
   setRoomMembers,
+  onRoomsChanged,
   setSourceType,
   setSourceMediaUrl,
   setSourcePublisherSocketId,
@@ -172,6 +174,8 @@ export const useSocketLifecycle = ({
       setWaiterLink(payload.claimLink);
       setStatus('Waiter link is ready');
     });
+
+    socket.on('rooms:changed', onRoomsChanged);
 
     socket.on('room:created', (payload?: RoomCreatedPayload) => {
       if (!payload?.roomId || !payload.inviteLink) return;
