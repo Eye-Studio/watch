@@ -129,6 +129,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const consumedJoinMediaUrlRef = useRef<string | null>(null);
+  const availableRoomsRequestRef = useRef(0);
 
   const deviceId = useMemo(() => getDeviceId(), []);
   const deviceType = useMemo(() => guessDeviceType(), []);
@@ -322,10 +323,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [sourceMediaUrl]);
 
   useEffect(() => {
-    setUrlVideoFrameVisible(false);
-  }, [sourceMediaUrl, sourceType]);
-
-  useEffect(() => {
     sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
   }, [sourcePublisherSocketId]);
 
@@ -405,9 +402,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   const refreshAvailableRooms = useCallback(() => {
     if (showPlayer) return;
+    const requestId = ++availableRoomsRequestRef.current;
     void fetch(`/api/social?deviceId=${encodeURIComponent(deviceId)}`, { credentials: 'include' })
       .then((response) => response.ok ? response.json() : null)
       .then((social) => {
+        if (requestId !== availableRoomsRequestRef.current) return;
         const rooms = (social?.rooms ?? []) as DiscoveryRoom[];
         setAvailableRooms([...new Map(rooms.map((room) => [room.roomId, room])).values()]);
       })
@@ -1467,7 +1466,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!roomId || sourceType !== 'url' || !sourceMediaUrl || isPlaybackPaused) return;
 
     const emitInitialSync = () => {
-      emitSyncState(false, Math.max(0, playbackPositionMsRef.current));
+      emitSyncState(false, Math.max(0, playbackPositionMsRef.current), playbackDurationMsRef.current);
       pendingUrlStartupSyncRef.current = false;
     };
 
@@ -1836,6 +1835,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 disablePictureInPicture
                 disableRemotePlayback
                 preload="auto"
+                onLoadStart={() => setUrlVideoFrameVisible(false)}
                 onClick={() => {
                   logUrlPlaybackDebug('video:event:click');
                   handlePlayerSurfaceTap();
