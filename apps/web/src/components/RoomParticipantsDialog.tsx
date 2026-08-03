@@ -50,7 +50,7 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser }: 
           {!self && person.shareId && currentUser && <Stack direction="row" spacing={.5} flexWrap="wrap">
             <Button size="small" onClick={() => void act(person, relation?.following ? 'unfollow' : 'follow')}>{relation?.following ? 'Отписаться' : 'Подписаться'}</Button>
             {relation?.friend ? <Button size="small" sx={{ color: '#ff9ca5' }} onClick={() => void act(person, 'remove-friend')}>Удалить из друзей</Button> : relation?.outgoing ? <Button size="small" disabled>Заявка отправлена</Button> : <Button size="small" onClick={() => void act(person, 'friend')}>{relation?.incoming ? 'Принять' : 'В друзья'}</Button>}
-            {relation?.incoming && <Button size="small" onClick={() => void act(person, 'reject')}>Отклонить</Button>}
+            {Boolean(relation?.incoming) && <Button size="small" onClick={() => void act(person, 'reject')}>Отклонить</Button>}
           </Stack>}
         </Stack>;
       }) : <Typography color="rgba(255,255,255,.56)">В комнате пока никого</Typography>}

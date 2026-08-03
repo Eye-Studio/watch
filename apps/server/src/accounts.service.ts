@@ -150,7 +150,13 @@ export class AccountsService implements OnModuleInit {
       client.sIsMember(`cinema:v1:user:${userId}:friend-incoming`, target.id),
       client.sIsMember(`cinema:v1:user:${userId}:friend-outgoing`, target.id),
     ]);
-    return { self: target.id === userId, following, friend, incoming, outgoing };
+    return {
+      self: target.id === userId,
+      following: Boolean(following),
+      friend: Boolean(friend),
+      incoming: Boolean(incoming),
+      outgoing: Boolean(outgoing),
+    };
   }
 
   async requestFriend(userId: string, shareId: string) {
