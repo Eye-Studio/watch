@@ -362,20 +362,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     (sourceType === 'url' && sourceMediaUrl),
   );
   const [lobbyMounted, setLobbyMounted] = useState(() => !showPlayer);
-  const [lobbyVisible, setLobbyVisible] = useState(false);
 
   useEffect(() => {
-    let timer = 0;
-    if (showPlayer) {
-      setLobbyVisible(false);
-      timer = window.setTimeout(() => setLobbyMounted(false), 340);
-    } else {
-      setLobbyMounted(true);
-      timer = window.setTimeout(() => setLobbyVisible(true), 24);
-    }
-    return () => {
-      if (timer) window.clearTimeout(timer);
-    };
+    if (!showPlayer) setLobbyMounted(true);
   }, [showPlayer]);
 
   useEffect(() => {
@@ -1615,7 +1604,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 py: { xs: 9, md: 7 },
-                pointerEvents: lobbyVisible ? 'auto' : 'none',
+                pointerEvents: showPlayer ? 'none' : 'auto',
               }}
             >
               <Box sx={{ width: '100%', maxWidth: 980, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(272px, 420px) minmax(320px, 520px)' }, gap: { xs: 2, md: 3 }, alignItems: { xs: 'start', md: 'stretch' }, justifyContent: 'center' }}>
@@ -1627,10 +1616,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   maxWidth: { xs: 'calc(100vw - 48px)', sm: 420 },
                   boxSizing: 'border-box',
                   height: { md: '100%' },
-                  opacity: lobbyVisible ? 1 : 0,
-                  transform: lobbyVisible ? 'translate3d(0,0,0)' : { xs: 'translate3d(0,-32px,0)', md: 'translate3d(-48px,0,0)' },
-                  transition: 'opacity 300ms ease, transform 340ms cubic-bezier(.22,1,.36,1)',
+                  animation: showPlayer
+                    ? { xs: 'lobbyQrExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyQrExitDesktop 340ms cubic-bezier(.4,0,1,1) both' }
+                    : { xs: 'lobbyQrEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyQrEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' },
                   willChange: 'transform, opacity',
+                  '@keyframes lobbyQrEnterDesktop': { from: { opacity: 0, transform: 'translate3d(-48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } },
+                  '@keyframes lobbyQrExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(-48px,0,0)' } },
+                  '@keyframes lobbyQrEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,-32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } },
+                  '@keyframes lobbyQrExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,-32px,0)' } },
+                  '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' },
                   justifySelf: 'center',
                   mx: 'auto',
                   px: { xs: 1.5, md: 2 },
@@ -1670,7 +1664,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   Copy link
                 </Button>
               </Stack>
-              <Paper elevation={0} sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', opacity: lobbyVisible ? 1 : 0, transform: lobbyVisible ? 'translate3d(0,0,0)' : { xs: 'translate3d(0,32px,0)', md: 'translate3d(48px,0,0)' }, transition: 'opacity 300ms ease, transform 340ms cubic-bezier(.22,1,.36,1)', willChange: 'transform, opacity', p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}>
+              <Paper
+                elevation={0}
+                onAnimationEnd={() => { if (showPlayer) setLobbyMounted(false); }}
+                sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: showPlayer ? { xs: 'lobbyRoomsExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyRoomsExitDesktop 340ms cubic-bezier(.4,0,1,1) both' } : { xs: 'lobbyRoomsEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyRoomsEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' }, willChange: 'transform, opacity', '@keyframes lobbyRoomsEnterDesktop': { from: { opacity: 0, transform: 'translate3d(48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(48px,0,0)' } }, '@keyframes lobbyRoomsEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,32px,0)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' }, p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}
+              >
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
                   {availableRooms.map((room) => <Paper key={room.roomId} elevation={0} sx={{ display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
