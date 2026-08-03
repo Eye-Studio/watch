@@ -365,19 +365,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [lobbyVisible, setLobbyVisible] = useState(false);
 
   useEffect(() => {
-    let frame = 0;
     let timer = 0;
     if (showPlayer) {
       setLobbyVisible(false);
       timer = window.setTimeout(() => setLobbyMounted(false), 340);
     } else {
       setLobbyMounted(true);
-      frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => setLobbyVisible(true));
-      });
+      timer = window.setTimeout(() => setLobbyVisible(true), 24);
     }
     return () => {
-      if (frame) window.cancelAnimationFrame(frame);
       if (timer) window.clearTimeout(timer);
     };
   }, [showPlayer]);
@@ -1688,7 +1684,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                         ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
                         : null}
                     </Box>
-                    {!room.currentDevicePresent && <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ gridColumn: { xs: '2', sm: 'auto' }, justifySelf: 'end', minWidth: 0, px: 1.25, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', borderRadius: '9px' }}>Войти</Button>}
+                    {!room.currentDevicePresent && <Button
+                      disabled={!room.inviteToken}
+                      size="small"
+                      onClick={() => {
+                        if (!room.inviteToken) return;
+                        replaceBrowserUrl(`/join?token=${encodeURIComponent(room.inviteToken)}`);
+                        joinByInviteToken(room.inviteToken);
+                      }}
+                      sx={{ gridColumn: { xs: '2', sm: 'auto' }, justifySelf: 'end', minWidth: 0, px: 1.25, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', borderRadius: '9px' }}
+                    >Войти</Button>}
                   </Paper>)}
                 </Stack> : <Typography variant="body2" sx={{ px: .5, color: 'rgba(255,255,255,.5)' }}>Сейчас доступных комнат нет</Typography>}
               </Paper>
