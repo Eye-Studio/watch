@@ -17,6 +17,7 @@ import type {
 interface UseSocketLifecycleOptions {
   enabled: boolean;
   socketRef: React.RefObject<Socket | null> | { current: Socket | null };
+  socketReadyRef: React.RefObject<boolean> | { current: boolean };
   peersRef: React.RefObject<Map<string, RTCPeerConnection>> | { current: Map<string, RTCPeerConnection> };
   localStreamRef: React.RefObject<MediaStream | null> | { current: MediaStream | null };
   sourceTypeRef: React.RefObject<SourceType | null> | { current: SourceType | null };
@@ -74,6 +75,7 @@ interface UseSocketLifecycleOptions {
 export const useSocketLifecycle = ({
   enabled,
   socketRef,
+  socketReadyRef,
   peersRef,
   localStreamRef,
   sourceTypeRef,
@@ -132,6 +134,7 @@ export const useSocketLifecycle = ({
     socketRef.current = socket;
 
     socket.on('connect', () => {
+      socketReadyRef.current = false;
       setStatus('Connected');
       setErrorText(null);
 
@@ -143,10 +146,12 @@ export const useSocketLifecycle = ({
     });
 
     socket.on('disconnect', () => {
+      socketReadyRef.current = false;
       setStatus('Disconnected');
     });
 
     socket.on('device:registered', () => {
+      socketReadyRef.current = true;
       const inviteToken = getInviteTokenFromUrl();
       if (inviteToken) {
         joinByInviteToken(inviteToken);
@@ -438,6 +443,7 @@ export const useSocketLifecycle = ({
       window.clearInterval(membersSyncTimer);
       socket.disconnect();
       socketRef.current = null;
+      socketReadyRef.current = false;
       peers.forEach((pc) => pc.close());
       peers.clear();
       stopLocalStream();

@@ -119,6 +119,7 @@ const loadViewerPreferences = () => {
 const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const initialViewerPreferences = useMemo(loadViewerPreferences, []);
   const socketRef = useRef<Socket | null>(null);
+  const socketReadyRef = useRef(false);
   const localStreamRef = useRef<MediaStream | null>(null);
   const roomIdRef = useRef<string | null>(null);
   const sourceTypeRef = useRef<SourceType | null>(null);
@@ -129,6 +130,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const consumedJoinMediaUrlRef = useRef<string | null>(null);
+  const pendingJoinTokenRef = useRef<string | null>(null);
   const availableRoomsRequestRef = useRef(0);
   const socketAuthUserIdRef = useRef<string | null>(null);
 
@@ -140,7 +142,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   const getInviteTokenFromUrl = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
-    return (params.get('token') ?? params.get('inviteToken') ?? '').trim();
+    return (params.get('token') ?? params.get('inviteToken') ?? pendingJoinTokenRef.current ?? '').trim();
   }, []);
 
   const getJoinMediaUrlFromUrl = useCallback(() => {
@@ -301,6 +303,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   );
   useEffect(() => {
     roomIdRef.current = roomId;
+    if (roomId) pendingJoinTokenRef.current = null;
   }, [roomId]);
 
   useEffect(() => {
@@ -1040,7 +1043,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const joinByInviteToken = useCallback(
     (token: string) => {
       if (!token.trim()) return;
-      socketRef.current?.emit('room:join', {
+      pendingJoinTokenRef.current = token.trim();
+      const socket = socketRef.current;
+      if (!socket?.connected || !socketReadyRef.current) {
+        if (socket && !socket.connected) socket.connect();
+        setStatus('Waiting for socket registration...');
+        return;
+      }
+      socket.emit('room:join', {
         deviceId,
         deviceType,
         userName: userName.trim() || initialUserName,
@@ -1495,6 +1505,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   useSocketLifecycle({
     enabled: true,
     socketRef,
+    socketReadyRef,
     peersRef,
     localStreamRef,
     sourceTypeRef,
