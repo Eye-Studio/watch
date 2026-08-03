@@ -42,6 +42,7 @@ export interface CinemaRoom {
   ownerUserId?: string;
   ownerShareId?: string;
   ownerDisplayName?: string | null;
+  ownerAvatarUrl?: string | null;
   preview?: { dataUrl: string; updatedAt: number };
   source: RoomSourceState;
   playback: RoomPlaybackState;
@@ -146,6 +147,7 @@ export class CinemaRoomService {
     ownerUserId?: string;
     ownerShareId?: string;
     ownerDisplayName?: string | null;
+    ownerAvatarUrl?: string | null;
   }) {
     const now = Date.now();
     const roomId = this.roomToken();
@@ -163,6 +165,7 @@ export class CinemaRoomService {
       ownerUserId: params.ownerUserId,
       ownerShareId: params.ownerShareId,
       ownerDisplayName: params.ownerDisplayName,
+      ownerAvatarUrl: params.ownerAvatarUrl,
       source: {
         sourceType: params.sourceType,
         mediaUrl: params.mediaUrl,
@@ -190,12 +193,13 @@ export class CinemaRoomService {
     return this.parseJson<CinemaRoom>(raw);
   }
 
-  async claimOwnerIfMissing(roomId: string, owner: { id: string; shareId: string; displayName: string | null }) {
+  async claimOwnerIfMissing(roomId: string, owner: { id: string; shareId: string; displayName: string | null; avatarUrl?: string | null }) {
     const room = await this.getRoom(roomId);
     if (!room || room.ownerUserId) return room;
     room.ownerUserId = owner.id;
     room.ownerShareId = owner.shareId;
     room.ownerDisplayName = owner.displayName;
+    room.ownerAvatarUrl = owner.avatarUrl ?? null;
     room.updatedAt = Date.now();
     await this.saveRoomState(room);
     return room;

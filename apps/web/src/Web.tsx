@@ -136,7 +136,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [roomInviteLink, setRoomInviteLink] = useState<string | null>(null);
   const [roomPersistent, setRoomPersistent] = useState(false);
-  const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null } | null>(null);
+  const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null; avatarUrl?: string | null } | null>(null);
   const [roomOwnerRelationship, setRoomOwnerRelationship] = useState<{ self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean } | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
@@ -1593,9 +1593,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           className={!isMobileClient ? 'desktop-hover-shell' : undefined}
           sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201 }}
         >
+          <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, px: 1, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', borderRadius: '12px', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1 } } : null) }}>
+            <SvgLogo invert size={34}/><Typography fontWeight={800}>Watch</Typography>
+          </Stack>
           {showRoomOwnerActions && (
-            <Paper sx={{ position: 'fixed', top: 62, right: 12, zIndex: 1310, maxWidth: 'min(420px, calc(100vw - 24px))', px: 1, py: .75, display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: .5, color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateX(0)' : 'translateX(calc(100% + 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateX(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
-              {roomOwnerActions}
+            <Paper title={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, maxWidth: 'min(360px, calc(100vw - 120px))', px: .65, display: 'flex', flexDirection: 'row-reverse', alignItems: 'center', gap: .65, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, max-width 220ms ease', '&:hover .room-owner-label': { maxWidth: 280, opacity: 1, ml: .25 }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+              {roomOwner?.avatarUrl
+                ? <Box component="img" src={roomOwner.avatarUrl} alt="" sx={{ width: 26, height: 26, flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' }}/>
+                : <AccountCircleRoundedIcon sx={{ width: 26, height: 26, flex: '0 0 auto', color: 'rgba(255,255,255,.65)' }}/>
+              }
+              <Typography className="room-owner-label" variant="caption" noWrap sx={{ maxWidth: 0, opacity: 0, overflow: 'hidden', transition: 'max-width 220ms ease, opacity 160ms ease, margin 220ms ease', color: 'rgba(255,255,255,.76)' }}>Комната: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
             </Paper>
           )}
           <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>

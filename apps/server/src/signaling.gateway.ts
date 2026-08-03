@@ -152,6 +152,7 @@ export class SignalingGateway {
     members: CinemaRoom['members'];
     ownerShareId?: string;
     ownerDisplayName?: string | null;
+    ownerAvatarUrl?: string | null;
   }) {
     const activeMembers = room.members.filter((member) =>
       this.server?.sockets?.sockets.has(member.socketId),
@@ -162,7 +163,7 @@ export class SignalingGateway {
       source: room.source,
       playback: room.playback,
       members: activeMembers.map(({ userId: _userId, ...member }) => member),
-      owner: room.ownerShareId ? { shareId: room.ownerShareId, displayName: room.ownerDisplayName ?? null } : null,
+      owner: room.ownerShareId ? { shareId: room.ownerShareId, displayName: room.ownerDisplayName ?? null, avatarUrl: room.ownerAvatarUrl ?? null } : null,
     };
   }
 
@@ -481,6 +482,7 @@ export class SignalingGateway {
       ownerUserId: owner?.id,
       ownerShareId: owner?.shareId,
       ownerDisplayName: owner?.displayName,
+      ownerAvatarUrl: owner?.avatarUrl,
     });
 
     const updatedRoom = await this.cinemaRooms.addMember(room.roomId, {

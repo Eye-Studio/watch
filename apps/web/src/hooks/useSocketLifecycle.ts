@@ -59,7 +59,7 @@ interface UseSocketLifecycleOptions {
   setRoomId: (value: string | null) => void;
   setRoomInviteLink: (value: string | null) => void;
   setRoomPersistent: (value: boolean) => void;
-  setRoomOwner: (value: { shareId: string; displayName: string | null } | null) => void;
+  setRoomOwner: (value: { shareId: string; displayName: string | null; avatarUrl?: string | null } | null) => void;
   setRoomMemberSocketIds: React.Dispatch<React.SetStateAction<string[]>>;
   setRoomMembers: React.Dispatch<React.SetStateAction<RoomMember[]>>;
   setSourceType: (value: SourceType | null) => void;
@@ -247,7 +247,7 @@ export const useSocketLifecycle = ({
       setStatus('Left room');
     });
 
-    socket.on('room:owner_changed', (payload?: { owner?: { shareId: string; displayName: string | null } | null }) => {
+    socket.on('room:owner_changed', (payload?: { owner?: { shareId: string; displayName: string | null; avatarUrl?: string | null } | null }) => {
       setRoomOwner(payload?.owner ?? null);
     });
 
