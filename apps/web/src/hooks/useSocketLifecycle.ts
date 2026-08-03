@@ -130,8 +130,24 @@ export const useSocketLifecycle = ({
     }
     const socket = io(import.meta.env.VITE_SOCKET_URL ?? window.location.origin, {
       transports: ['websocket'],
+      autoConnect: false,
     });
     socketRef.current = socket;
+
+    let disposed = false;
+    void fetch('/api/socket-ticket', {
+      method: 'POST',
+      credentials: 'include',
+    })
+      .then(async (response) => response.ok
+        ? (await response.json() as { ticket?: string }).ticket
+        : undefined)
+      .catch(() => undefined)
+      .then((ticket) => {
+        if (disposed) return;
+        socket.auth = ticket ? { token: ticket } : {};
+        socket.connect();
+      });
 
     socket.on('connect', () => {
       socketReadyRef.current = false;
@@ -440,6 +456,7 @@ export const useSocketLifecycle = ({
     const peers = peersRef.current;
 
     return () => {
+      disposed = true;
       window.clearInterval(membersSyncTimer);
       socket.disconnect();
       socketRef.current = null;

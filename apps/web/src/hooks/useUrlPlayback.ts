@@ -21,6 +21,7 @@ interface UseUrlPlaybackOptions {
   playbackPositionMs: number;
   isPlaybackPaused: boolean;
   isSafariClient: boolean;
+  playerMounted: boolean;
   roomIdRef: React.RefObject<string | null> | { current: string | null };
   sourceTypeRef: React.RefObject<SourceType | null> | { current: SourceType | null };
   sourceMediaUrlRef: React.RefObject<string | null> | { current: string | null };
@@ -46,8 +47,10 @@ export const useUrlPlayback = ({
   playbackPositionMs,
   isPlaybackPaused,
   isSafariClient,
+  playerMounted,
   urlVideoRef,
   isPlaybackPausedRef,
+  playbackPositionMsRef,
   safariUrlAutoplayMutedRef,
   safariUrlSoundUnlockedRef,
   pendingUrlAutoplayRef,
@@ -449,6 +452,7 @@ export const useUrlPlayback = ({
     const handleNativeLoadedMetadata = () => {
       logUrlPlaybackDebug('native:loadedmetadata');
       markNativeReady();
+      applyPlaybackToUrlVideo(playbackPositionMsRef.current, isPlaybackPausedRef.current);
     };
 
     const handleNativeCanPlay = () => {
@@ -536,6 +540,7 @@ export const useUrlPlayback = ({
   }, [
     clearPlaybackVariantOptions,
     cleanupHlsPlayer,
+    applyPlaybackToUrlVideo,
     isPlaybackPausedRef,
     logUrlPlaybackDebug,
     maybeShowUrlBufferingLoader,
@@ -544,6 +549,8 @@ export const useUrlPlayback = ({
     setUrlLoaderVisibility,
     sourceMediaUrl,
     sourceType,
+    playerMounted,
+    playbackPositionMsRef,
     tryAutoplayUrlVideo,
     urlHasOpenedRef,
     urlVideoRef,
@@ -552,7 +559,7 @@ export const useUrlPlayback = ({
   useEffect(() => {
     if (!roomId || sourceType !== 'url' || !sourceMediaUrl) return;
     applyPlaybackToUrlVideo(playbackPositionMs, isPlaybackPaused);
-  }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, roomId, sourceMediaUrl, sourceType]);
+  }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, playerMounted, roomId, sourceMediaUrl, sourceType]);
 
   return {
     qualityOptions,

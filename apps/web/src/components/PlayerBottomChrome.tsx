@@ -73,6 +73,8 @@ interface PlayerBottomChromeProps {
   showOtherReactions: boolean;
   onShowOtherReactionsChange: (visible: boolean) => void;
   onReaction: (reaction: string) => void;
+  onChromeInteractionStart?: () => void;
+  onChromeInteractionEnd?: () => void;
 }
 
 export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
@@ -117,6 +119,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   showOtherReactions,
   onShowOtherReactionsChange,
   onReaction,
+  onChromeInteractionStart,
+  onChromeInteractionEnd,
 }) => {
   const isMobile = useMediaQuery('(max-width:600px)');
   const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
@@ -283,6 +287,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               title={(
                 <Stack
                   spacing={1}
+                  onMouseEnter={onChromeInteractionStart}
+                  onMouseLeave={onChromeInteractionEnd}
                   sx={{
                     p: 0.25,
                     maxWidth: 280,

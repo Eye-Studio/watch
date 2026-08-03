@@ -507,6 +507,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     playbackPositionMs,
     isPlaybackPaused,
     isSafariClient,
+    playerMounted,
     roomIdRef,
     sourceTypeRef,
     sourceMediaUrlRef,
@@ -803,6 +804,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       desktopChromeHideTimerRef.current = null;
     }, 3000);
   }, [isMobileClient, showPlayer]);
+
+  const holdDesktopChrome = useCallback(() => {
+    if (desktopChromeHideTimerRef.current !== null) {
+      window.clearTimeout(desktopChromeHideTimerRef.current);
+      desktopChromeHideTimerRef.current = null;
+    }
+    setDesktopChromeIdle(false);
+  }, []);
 
   useEffect(() => {
     if (!showPlayer || isMobileClient || isPlaybackPaused) {
@@ -1898,7 +1907,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
-                  emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
                   updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
@@ -1909,7 +1917,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
-                  emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
                 }}
                 onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:loadeddata');
@@ -2225,6 +2232,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             showOtherReactions={showOtherReactions}
             onShowOtherReactionsChange={setShowOtherReactions}
             onReaction={sendReaction}
+            onChromeInteractionStart={holdDesktopChrome}
+            onChromeInteractionEnd={scheduleDesktopChromeHide}
           />
         </Box>
       )}
