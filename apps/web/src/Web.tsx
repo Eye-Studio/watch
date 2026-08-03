@@ -66,6 +66,16 @@ interface WebProps {
   setCurrentPath: (path: string) => void;
 }
 
+type DiscoveryRoom = {
+  roomId: string;
+  inviteToken?: string;
+  ownerDisplayName?: string;
+  relationship: 'mine' | 'friend' | 'following' | 'visited';
+  onlineMembers: number;
+  currentDevicePresent?: boolean;
+  previewUrl?: string | null;
+};
+
 const VIEWER_PREFERENCES_KEY = 'watch:viewer-preferences:v1';
 
 const loadViewerPreferences = () => {
@@ -168,6 +178,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [participantFullVideoPeerId, setParticipantFullVideoPeerId] = useState<string | null>(null);
   const [participantsMutedForMe, setParticipantsMutedForMe] = useState(initialViewerPreferences.participantsMutedForMe);
   const [showOtherReactions, setShowOtherReactions] = useState(initialViewerPreferences.showOtherReactions);
+  const [availableRooms, setAvailableRooms] = useState<DiscoveryRoom[]>([]);
   const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
@@ -350,6 +361,22 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     (roomId && hasPlayableSource) ||
     (sourceType === 'url' && sourceMediaUrl),
   );
+
+  useEffect(() => {
+    if (showPlayer) return;
+    let cancelled = false;
+    const loadRooms = () => void fetch(`/api/social?deviceId=${encodeURIComponent(deviceId)}`, { credentials: 'include' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((social) => {
+        if (cancelled) return;
+        const rooms = (social?.rooms ?? []) as DiscoveryRoom[];
+        setAvailableRooms([...new Map(rooms.map((room) => [room.roomId, room])).values()]);
+      })
+      .catch(() => undefined);
+    loadRooms();
+    const timer = window.setInterval(loadRooms, 5_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [deviceId, showPlayer]);
   const {
     urlLoaderOverlayRef,
     urlLoaderLabelRef,
@@ -1565,10 +1592,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             <Box
               sx={{
                 minHeight: '100vh',
-                display: 'grid',
-                placeItems: 'center',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                py: { xs: 9, md: 7 },
               }}
             >
+              <Box sx={{ width: '100%', maxWidth: 980, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(272px, 420px) minmax(320px, 520px)' }, gap: { xs: 2, md: 3 }, alignItems: 'center', justifyContent: 'center' }}>
               <Stack
                 spacing={2}
                 alignItems="center"
@@ -1615,6 +1645,24 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   Copy link
                 </Button>
               </Stack>
+              <Paper elevation={0} sx={{ width: '100%', maxHeight: { md: 'min(72vh, 680px)' }, overflowY: 'auto', p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}>
+                <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
+                {availableRooms.length ? <Stack spacing={1}>
+                  {availableRooms.map((room) => <Paper key={room.roomId} elevation={0} sx={{ display: 'grid', gridTemplateColumns: '112px minmax(0,1fr)', overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
+                    <Box sx={{ position: 'relative', aspectRatio: '16 / 9', alignSelf: 'center', ml: 1, bgcolor: 'rgba(0,0,0,.34)', backgroundImage: room.previewUrl ? `url(${room.previewUrl})` : 'linear-gradient(135deg, rgba(73,95,130,.28), rgba(8,10,15,.72))', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '9px' }}>
+                      <Stack direction="row" spacing={.35} alignItems="center" sx={{ position: 'absolute', right: 5, top: 5, px: .65, py: .2, borderRadius: 999, bgcolor: 'rgba(4,7,11,.72)', backdropFilter: 'blur(8px)' }}><GroupsRoundedIcon sx={{ fontSize: 14 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography></Stack>
+                    </Box>
+                    <Box sx={{ minWidth: 0, p: 1.25 }}>
+                      <Typography fontWeight={800} noWrap>{room.ownerDisplayName || 'Моя комната'}</Typography>
+                      <Typography variant="caption" sx={{ display: 'block', mt: .25, color: 'rgba(255,255,255,.52)' }}>{({ mine: 'На моём устройстве', friend: 'Комната с другом', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]}</Typography>
+                      {room.currentDevicePresent
+                        ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
+                        : <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: .5, minWidth: 0, px: 1, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', borderRadius: '9px' }}>Войти</Button>}
+                    </Box>
+                  </Paper>)}
+                </Stack> : <Typography variant="body2" sx={{ px: .5, color: 'rgba(255,255,255,.5)' }}>Сейчас доступных комнат нет</Typography>}
+              </Paper>
+              </Box>
             </Box>
           )}
 
