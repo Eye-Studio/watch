@@ -1140,6 +1140,9 @@ export class SignalingGateway {
     const dataUrl = payload?.dataUrl;
     if (!session?.roomId || !dataUrl) return;
     if (!/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(dataUrl) || dataUrl.length > 100_000) return;
+    const room = await this.cinemaRooms.getRoom(session.roomId);
+    const previewPublisher = room?.members.find((member) => this.server.sockets.sockets.has(member.socketId));
+    if (!previewPublisher || previewPublisher.socketId !== client.id) return;
     await this.cinemaRooms.updatePreview(session.roomId, dataUrl);
   }
 

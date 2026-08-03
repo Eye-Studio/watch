@@ -228,7 +228,7 @@ export class CinemaRoomService {
     return rooms;
   }
 
-  async listRoomsForUserNetwork(userId: string) {
+  async listRoomsForUserNetwork(userId: string, currentDeviceId?: string) {
     const client = this.redisService.getClient();
     const [following, friends, visited] = await Promise.all([
       client.sMembers(`cinema:v1:user:${userId}:following`),
@@ -258,6 +258,7 @@ export class CinemaRoomService {
         relationship: room.ownerUserId === userId ? 'mine' : friends.includes(room.ownerUserId!) || friendPresent ? 'friend' : following.includes(room.ownerUserId!) ? 'following' : 'visited',
         sourceType: room.source.sourceType,
         onlineMembers: onlineMembers.length,
+        currentDevicePresent: Boolean(currentDeviceId && onlineMembers.some((member) => member.deviceId === currentDeviceId)),
         previewUrl: room.preview?.dataUrl ?? null,
         updatedAt: room.updatedAt,
       };

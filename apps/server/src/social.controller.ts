@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { AccountsService } from './accounts.service';
 import { CinemaRoomService } from './cinema-room.service';
@@ -31,5 +31,5 @@ export class SocialController {
   @Post('social/read')
   async read(@Req() req: Request) { await this.accounts.markSocialRead(await this.uid(req)); return { ok: true }; }
   @Get('social')
-  async social(@Req() req: Request) { const userId = await this.uid(req); return { ...(await this.accounts.social(userId)), rooms: await this.rooms.listRoomsForUserNetwork(userId) }; }
+  async social(@Req() req: Request, @Query('deviceId') deviceId?: string) { const userId = await this.uid(req); return { ...(await this.accounts.social(userId)), rooms: await this.rooms.listRoomsForUserNetwork(userId, deviceId?.trim() || undefined) }; }
 }

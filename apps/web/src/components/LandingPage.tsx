@@ -8,7 +8,7 @@ import {
   Typography,
 } from '@mui/material';
 import { SvgLogo } from './SvgLogo';
-import { appBackdropGradient } from '../utils/watch';
+import { appBackdropGradient, getDeviceId } from '../utils/watch';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 
 interface LandingPageProps {
@@ -33,7 +33,7 @@ interface LandingCardProps {
   }>;
 }
 
-type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; previewUrl?: string | null };
+type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; currentDevicePresent?: boolean; previewUrl?: string | null };
 
 const StoreBadgeIconBox: React.FC<React.PropsWithChildren<{ scale?: number }>> = ({ children, scale = 1 }) => (
   <Box
@@ -227,7 +227,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [rooms, setRooms] = useState<DiscoveryRoom[]>([]);
   useEffect(() => {
     let cancelled = false;
-    const loadRooms = () => void fetch('/api/social', { credentials: 'include' })
+    const loadRooms = () => void fetch(`/api/social?deviceId=${encodeURIComponent(getDeviceId())}`, { credentials: 'include' })
       .then((response) => response.ok ? response.json() : null)
       .then((social) => {
         if (cancelled) return;
@@ -324,7 +324,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <Box sx={{ p: 2 }}>
                 <Typography fontWeight={800}>{room.ownerDisplayName || 'Моя комната'}</Typography>
                 <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.5}>{({ mine: 'На моём устройстве', friend: 'Комната с другом', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]}</Typography>
-                <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>
+                {room.currentDevicePresent
+                  ? <Typography variant="caption" sx={{ display: 'block', mt: 1.5, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
+                  : <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>}
               </Box>
             </Paper>)}
           </Box>

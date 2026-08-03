@@ -426,10 +426,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [sourceType]);
 
   useEffect(() => {
-    if (!roomId || !sourcePublisherSocketId || socketRef.current?.id !== sourcePublisherSocketId) return;
+    if (!roomId || roomMembers[0]?.socketId !== socketRef.current?.id) return;
     let published = false;
     const publishPreview = (force = false) => {
-      const video = sourceType === 'url' ? urlVideoRef.current : localVideoRef.current;
+      const video = sourceType === 'url'
+        ? urlVideoRef.current
+        : socketRef.current?.id === sourcePublisherSocketId
+          ? localVideoRef.current
+          : streamVideoRef.current;
       if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.videoWidth < 1 || video.videoHeight < 1) return;
       if (!force && video.paused) return;
       const width = Math.min(320, video.videoWidth);
@@ -448,7 +452,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         // Cross-origin URL video can remain playable while canvas capture is forbidden.
       }
     };
-    const video = sourceType === 'url' ? urlVideoRef.current : localVideoRef.current;
+    const video = sourceType === 'url'
+      ? urlVideoRef.current
+      : socketRef.current?.id === sourcePublisherSocketId
+        ? localVideoRef.current
+        : streamVideoRef.current;
     const handleFrameReady = () => publishPreview(true);
     video?.addEventListener('loadeddata', handleFrameReady);
     video?.addEventListener('seeked', handleFrameReady);
@@ -464,7 +472,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [roomId, sourcePublisherSocketId, sourceType]);
+  }, [roomId, roomMembers, sourcePublisherSocketId, sourceType]);
 
   const showVideoAdjustOsd = useCallback((kind: 'brightness' | 'contrast' | 'volume', value: number) => {
     const rawLevel = Math.round(value * 100);
