@@ -33,8 +33,8 @@ import { useSocketLifecycle } from './hooks/useSocketLifecycle';
 import { useUrlPlayback } from './hooks/useUrlPlayback';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
-import { SvgLogo } from './components/SvgLogo';
 import { WatchLoader } from './components/WatchLoader';
+import { WatchBrand } from './components/WatchBrand';
 import { useAppUiStore } from './stores/useAppUiStore';
 import { lightTheme } from './theme/watchTheme';
 import type {
@@ -73,6 +73,7 @@ type DiscoveryRoom = {
   inviteToken?: string;
   ownerDisplayName?: string;
   relationship: 'mine' | 'friend' | 'following' | 'visited';
+  sourceType?: SourceType;
   onlineMembers: number;
   currentDevicePresent?: boolean;
   previewUrl?: string | null;
@@ -202,6 +203,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [discoveryClock, setDiscoveryClock] = useState(() => Date.now());
   const [urlVideoFrameVisible, setUrlVideoFrameVisible] = useState(false);
   const [streamVideoFrameVisible, setStreamVideoFrameVisible] = useState(false);
+  const [playerMounted, setPlayerMounted] = useState(false);
+  const [exitTransitionPending, setExitTransitionPending] = useState(false);
   const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
@@ -388,11 +391,17 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     (roomId && hasPlayableSource) ||
     (sourceType === 'url' && sourceMediaUrl),
   );
+  const playerTransitionVisible = showPlayer && !exitTransitionPending;
   const [lobbyMounted, setLobbyMounted] = useState(() => !showPlayer);
 
   useEffect(() => {
-    if (!showPlayer) setLobbyMounted(true);
-  }, [showPlayer]);
+    if (!playerTransitionVisible) setLobbyMounted(true);
+    if (playerTransitionVisible) setPlayerMounted(true);
+  }, [playerTransitionVisible]);
+
+  useEffect(() => {
+    if (!roomId) setExitTransitionPending(false);
+  }, [roomId]);
 
   useEffect(() => {
     if (showPlayer) return;
@@ -934,12 +943,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   );
 
   const emitSyncState = useCallback(
-    (paused: boolean, positionMs: number) => {
+    (paused: boolean, positionMs: number, durationMs?: number) => {
       if (!roomId) return;
       socketRef.current?.emit('sync:state', {
         roomId,
         paused,
         positionMs: Math.max(0, Math.round(positionMs)),
+        durationMs: durationMs && durationMs > 0 ? Math.round(durationMs) : undefined,
       });
     },
     [roomId],
@@ -1342,10 +1352,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   const handleExitRoom = useCallback(() => {
     if (!roomId) return;
+    setExitTransitionPending(true);
+    setStatus('Leaving room...');
+  }, [roomId]);
+
+  const finishExitRoomAfterTransition = useCallback(() => {
+    if (!exitTransitionPending || !roomId) return;
     stopLocalStream();
     socketRef.current?.emit('room:leave', { roomId });
-    setStatus('Leaving room...');
-  }, [roomId, stopLocalStream]);
+  }, [exitTransitionPending, roomId, stopLocalStream]);
 
   const openLocalFilePicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -1600,16 +1615,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           }}
         >
           <Toolbar sx={{ width: '100%', minHeight: '56px !important', px: '12px !important' }}>
-            <Stack direction="row" spacing={1.2} alignItems="center">
-              <SvgLogo invert size={64} />
-              <Typography
-                variant="h6"
-                fontWeight={800}
-                sx={{ color: '#fff', lineHeight: 1 }}
-              >
-                Watch
-              </Typography>
-            </Stack>
+            <WatchBrand />
             <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
               {!showPlayer && roomOwnerActions}
               {roomId && !showPlayer && <IconButton color="inherit" onClick={() => setParticipantsVisible((visible) => !visible)} aria-label="Участники"><GroupsRoundedIcon /></IconButton>}
@@ -1635,13 +1641,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               sx={{
                 position: 'absolute',
                 inset: 0,
-                zIndex: showPlayer ? 1400 : 5,
+                zIndex: playerTransitionVisible ? 1400 : 5,
                 minHeight: '100vh',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 py: { xs: 9, md: 7 },
-                pointerEvents: showPlayer ? 'none' : 'auto',
+                pointerEvents: playerTransitionVisible ? 'none' : 'auto',
               }}
             >
               <Box sx={{ width: '100%', maxWidth: 980, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(272px, 420px) minmax(320px, 520px)' }, gap: { xs: 2, md: 3 }, alignItems: { xs: 'start', md: 'stretch' }, justifyContent: 'center' }}>
@@ -1653,7 +1659,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   maxWidth: { xs: 'calc(100vw - 48px)', sm: 420 },
                   boxSizing: 'border-box',
                   height: { md: '100%' },
-                  animation: showPlayer
+                  animation: playerTransitionVisible
                     ? { xs: 'lobbyQrExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyQrExitDesktop 340ms cubic-bezier(.4,0,1,1) both' }
                     : { xs: 'lobbyQrEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyQrEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' },
                   willChange: 'transform, opacity',
@@ -1703,8 +1709,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </Stack>
               <Paper
                 elevation={0}
-                onAnimationEnd={() => { if (showPlayer) setLobbyMounted(false); }}
-                sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: showPlayer ? { xs: 'lobbyRoomsExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyRoomsExitDesktop 340ms cubic-bezier(.4,0,1,1) both' } : { xs: 'lobbyRoomsEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyRoomsEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' }, willChange: 'transform, opacity', '@keyframes lobbyRoomsEnterDesktop': { from: { opacity: 0, transform: 'translate3d(48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(48px,0,0)' } }, '@keyframes lobbyRoomsEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,32px,0)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' }, p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}
+                onAnimationEnd={() => { if (playerTransitionVisible) setLobbyMounted(false); }}
+                sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: playerTransitionVisible ? { xs: 'lobbyRoomsExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyRoomsExitDesktop 340ms cubic-bezier(.4,0,1,1) both' } : { xs: 'lobbyRoomsEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyRoomsEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' }, willChange: 'transform, opacity', '@keyframes lobbyRoomsEnterDesktop': { from: { opacity: 0, transform: 'translate3d(48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(48px,0,0)' } }, '@keyframes lobbyRoomsEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,32px,0)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' }, p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}
               >
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
@@ -1712,6 +1718,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     const positionMs = getDiscoveryPlaybackPosition(room, discoveryClock);
                     const durationMs = Math.max(0, room.durationMs ?? 0);
                     const playing = Boolean(room.playback && !room.playback.paused);
+                    const isLive = room.sourceType === 'webrtc_camera';
                     const withHours = durationMs >= 3_600_000;
                     const progress = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
                     return <Paper key={room.roomId} elevation={0} sx={{ position: 'relative', display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, pb: 1.25, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
@@ -1724,7 +1731,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                       <Stack direction="row" spacing={.45} alignItems="center" sx={{ mt: .45, color: playing ? '#72e8a5' : 'rgba(255,255,255,.78)' }}>
                         {playing ? <PlayArrowRoundedIcon sx={{ fontSize: 16 }} /> : <PauseRoundedIcon sx={{ fontSize: 15 }} />}
                         <Typography variant="caption" sx={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', color: 'inherit' }}>
-                          {durationMs > 0 ? `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}` : 'Прямой эфир'}
+                          {isLive
+                            ? 'Прямой эфир'
+                            : durationMs > 0
+                              ? `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}`
+                              : `${formatPlaybackClock(positionMs, false)} / --:--`}
                         </Typography>
                       </Stack>
                       {room.currentDevicePresent
@@ -1741,7 +1752,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                       }}
                       sx={{ gridColumn: { xs: '2', sm: 'auto' }, justifySelf: 'end', minWidth: 0, px: 1.25, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', borderRadius: '9px' }}
                     >Войти</Button>}
-                    {durationMs > 0 && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: 'rgba(255,255,255,.08)' }}><Box sx={{ width: `${progress}%`, height: '100%', bgcolor: playing ? '#42d98b' : 'rgba(255,255,255,.9)', boxShadow: playing ? '0 0 9px rgba(66,217,139,.65)' : 'none', transition: playing ? 'width 1s linear' : 'width 180ms ease' }}/></Box>}
+                    {!isLive && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: 'rgba(255,255,255,.08)' }}><Box sx={{ width: `${progress}%`, height: '100%', bgcolor: playing ? '#42d98b' : 'rgba(255,255,255,.9)', boxShadow: playing ? '0 0 9px rgba(66,217,139,.65)' : 'none', transition: playing ? 'width 1s linear' : 'width 180ms ease' }}/></Box>}
                   </Paper>})}
                 </Stack> : <Typography variant="body2" sx={{ px: .5, color: 'rgba(255,255,255,.5)' }}>Сейчас доступных комнат нет</Typography>}
               </Paper>
@@ -1781,15 +1792,20 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           />
         </Stack>
       </Container>
-      {showPlayer && (
+      {playerMounted && (
         <Box
           ref={playerShellRef}
           className={!isMobileClient ? 'desktop-hover-shell' : undefined}
           onPointerMove={scheduleDesktopChromeHide}
-          sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201, cursor: !isMobileClient && desktopChromeIdle ? 'none' : undefined }}
+          onAnimationEnd={(event) => {
+            if (event.currentTarget !== event.target || playerTransitionVisible) return;
+            setPlayerMounted(false);
+            finishExitRoomAfterTransition();
+          }}
+          sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201, cursor: !isMobileClient && desktopChromeIdle ? 'none' : undefined, animation: playerTransitionVisible ? 'playerShellEnter 360ms ease both' : 'playerShellExit 320ms ease both', '@keyframes playerShellEnter': { from: { opacity: 0 }, to: { opacity: 1 } }, '@keyframes playerShellExit': { from: { opacity: 1 }, to: { opacity: 0 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}
         >
           <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1 } } : null) }}>
-            <SvgLogo invert size={34}/><Typography fontWeight={900} sx={{ letterSpacing: '-.03em' }}>Watch</Typography>
+            <WatchBrand />
           </Stack>
           {showRoomOwnerActions && (
             <Paper aria-label={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: .8, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
@@ -1827,6 +1843,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
+                  emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
                   updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
@@ -1837,6 +1854,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
+                  emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
                 }}
                 onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:loadeddata');

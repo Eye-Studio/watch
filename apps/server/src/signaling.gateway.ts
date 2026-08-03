@@ -86,6 +86,7 @@ interface MediaSyncPayload {
   roomId: string;
   positionMs: number;
   paused: boolean;
+  durationMs?: number;
 }
 
 interface MediaControlRequestPayload {
@@ -990,6 +991,10 @@ export class SignalingGateway {
       room.source.publisherSocketId !== client.id
     ) {
       return;
+    }
+
+    if (typeof payload.durationMs === 'number' && payload.durationMs > 0) {
+      await this.cinemaRooms.updateSourceDuration(payload.roomId, payload.durationMs);
     }
 
     const updatedRoom = await this.cinemaRooms.updatePlayback(payload.roomId, {

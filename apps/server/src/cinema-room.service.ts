@@ -460,6 +460,15 @@ export class CinemaRoomService {
     return room;
   }
 
+  async updateSourceDuration(roomId: string, durationMs: number) {
+    const room = await this.getRoom(roomId);
+    if (!room || !Number.isFinite(durationMs) || durationMs <= 0) return room;
+    room.source.durationMs = Math.round(durationMs);
+    room.updatedAt = Date.now();
+    await this.saveRoom(room);
+    return room;
+  }
+
   async registerWaiter(params: {
     deviceId: string;
     deviceType: DeviceType;
