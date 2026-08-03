@@ -12,7 +12,6 @@ import VideocamIcon from '@mui/icons-material/Videocam';
 import {
   ClaimUserDialogForm,
   CreateRoomDialogForm,
-  DestroyRoomDialogForm,
   JoinRoomDialogForm,
   OpenUrlDialogForm,
   QrDialogBody,
@@ -61,7 +60,6 @@ interface UseRoomActionsOptions {
   qrImageSrc: string | null;
   qrHint: string;
   qrLink: string | null;
-  socketEmitCloseRoom: (roomId: string, deleteCode?: string) => void;
   socketEmitClaimWaiter: (waiterToken: string, roomId: string) => void;
 }
 
@@ -95,7 +93,6 @@ export const useRoomActions = ({
   qrImageSrc,
   qrHint,
   qrLink,
-  socketEmitCloseRoom,
   socketEmitClaimWaiter,
 }: UseRoomActionsOptions) => {
   const copyText = useCallback(async (text: string | null) => {
@@ -266,26 +263,6 @@ export const useRoomActions = ({
     stopScanner();
   }, [closeControlsFab, stopScanner]);
 
-  const handleDestroyRoomAction = useCallback(() => {
-    if (!roomId) return;
-    closeControlsFab();
-    if (roomPersistent) {
-      dialogPush({
-        type: DialogType.Form,
-        title: 'Destroy room',
-        initialData: { deleteCode: '' },
-        form: DestroyRoomDialogForm,
-        handler: async (data) => {
-          socketEmitCloseRoom(roomId, String(data.deleteCode ?? '').trim() || undefined);
-          setStatus('Destroying room...');
-        },
-      });
-      return;
-    }
-    socketEmitCloseRoom(roomId);
-    setStatus('Closing room...');
-  }, [closeControlsFab, dialogPush, roomId, roomPersistent, setStatus, socketEmitCloseRoom]);
-
   const handleExitRoomAction = useCallback(() => {
     closeControlsFab();
     handleExitRoom();
@@ -345,9 +322,6 @@ export const useRoomActions = ({
     }
 
     if (roomId) {
-      if (roomPersistent) {
-        actions.push({ key: 'destroy-room', icon: <StopCircleIcon />, title: 'Destroy room' });
-      }
       actions.push({ key: 'exit-room', icon: <ExitToAppIcon />, title: 'Exit' });
     }
 
@@ -392,9 +366,6 @@ export const useRoomActions = ({
       case 'stop-scanner':
         handleStopScannerAction();
         break;
-      case 'destroy-room':
-        handleDestroyRoomAction();
-        break;
       case 'exit-room':
         handleExitRoomAction();
         break;
@@ -405,7 +376,6 @@ export const useRoomActions = ({
     handleClaimQrAction,
     handleClaimUserAction,
     handleCreateRoomAction,
-    handleDestroyRoomAction,
     handleExitRoomAction,
     handleJoinQrAction,
     handleJoinRoomAction,

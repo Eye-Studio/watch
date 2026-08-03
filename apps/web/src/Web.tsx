@@ -462,8 +462,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [sourceMediaUrl, sourceType]);
 
   useEffect(() => {
-    if (!roomId) return;
-    let published = false;
+    if (!roomId || roomMembers[0]?.socketId !== socketRef.current?.id) return;
     const publishPreview = (force = false) => {
       const video = sourceType === 'url'
         ? urlVideoRef.current
@@ -490,7 +489,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           const frameTimeMs = Math.round(video.currentTime * 1000);
           console.info('[RoomPreview] capture:send', { roomId, socketId: socketRef.current?.id ?? null, sourceType, frameTimeMs, paused: video.paused, size: `${width}x${height}`, bytes: dataUrl.length });
           socketRef.current?.emit('room:preview', { dataUrl, frameTimeMs });
-          published = true;
         } else {
           console.info('[RoomPreview] capture:skip', { roomId, reason: 'jpeg-too-large', bytes: dataUrl.length });
         }
@@ -518,7 +516,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     video?.addEventListener('play', handleFrameReady);
     video?.addEventListener('pause', handleFrameReady);
     const initialTimer = window.setTimeout(() => publishPreview(true), 1200);
-    const interval = window.setInterval(() => publishPreview(!published), 3_000);
+    const interval = window.setInterval(() => publishPreview(false), 5_000);
     return () => {
       video?.removeEventListener('loadeddata', handleFrameReady);
       video?.removeEventListener('seeked', handleFrameReady);
@@ -528,7 +526,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [roomId, sourcePublisherSocketId, sourceType]);
+  }, [roomId, roomMembers, sourcePublisherSocketId, sourceType]);
 
   const showVideoAdjustOsd = useCallback((kind: 'brightness' | 'contrast' | 'volume', value: number) => {
     const rawLevel = Math.round(value * 100);
@@ -1273,31 +1271,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   const handleExitRoom = useCallback(() => {
     if (!roomId) return;
-
-    if (sourceType === 'url') {
-      socketRef.current?.emit('room:leave', { roomId });
-      stopLocalStream();
-      // room:left handler will reset state and either re-join (if token in URL) or enter waiter mode
-      return;
-    }
-
-    const currentSocketId = socketRef.current?.id;
-    const isStreamOwner = Boolean(
-      sourcePublisherSocketId &&
-        currentSocketId &&
-        sourcePublisherSocketId === currentSocketId,
-    );
-
     stopLocalStream();
-    if (isStreamOwner) {
-      socketRef.current?.emit('room:close', { roomId });
-      setStatus('Closing room...');
-      return;
-    }
-
     socketRef.current?.emit('room:leave', { roomId });
     setStatus('Leaving room...');
-  }, [roomId, sourcePublisherSocketId, sourceType, stopLocalStream]);
+  }, [roomId, stopLocalStream]);
 
   const openLocalFilePicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -1361,9 +1338,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     qrImageSrc,
     qrHint,
     qrLink,
-    socketEmitCloseRoom: (targetRoomId, deleteCode) => {
-      socketRef.current?.emit('room:close', { roomId: targetRoomId, deleteCode });
-    },
     socketEmitClaimWaiter: (waiterToken, targetRoomId) => {
       socketRef.current?.emit('waiter:claim', { waiterToken, roomId: targetRoomId });
     },

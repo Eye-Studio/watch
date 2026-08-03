@@ -50,11 +50,6 @@ interface RoomLeavePayload {
   roomId?: string;
 }
 
-interface RoomClosePayload {
-  roomId?: string;
-  deleteCode?: string;
-}
-
 interface WaiterRegisterPayload {
   deviceId: string;
   deviceType: DeviceType;
@@ -124,6 +119,48 @@ export class SignalingGateway {
 
   private sessions = new Map<string, SocketSession>();
   private previewCaptures = new Map<string, Promise<void>>();
+  private emptyRoomSince = new Map<string, number>();
+  private emptyRoomSweepTimer: NodeJS.Timeout | null = null;
+  private emptyRoomSweepRunning = false;
+
+  afterInit() {
+    this.emptyRoomSweepTimer = setInterval(() => { void this.sweepEmptyRooms(); }, 2_000);
+  }
+
+  onModuleDestroy() {
+    if (this.emptyRoomSweepTimer) clearInterval(this.emptyRoomSweepTimer);
+  }
+
+  private async sweepEmptyRooms() {
+    if (this.emptyRoomSweepRunning) return;
+    this.emptyRoomSweepRunning = true;
+    try {
+      const rooms = await this.cinemaRooms.listRooms();
+      const existingRoomIds = new Set(rooms.map((room) => room.roomId));
+      for (const trackedRoomId of this.emptyRoomSince.keys()) {
+        if (!existingRoomIds.has(trackedRoomId)) this.emptyRoomSince.delete(trackedRoomId);
+      }
+      for (const room of rooms) {
+        if (room.persistent) {
+          this.emptyRoomSince.delete(room.roomId);
+          continue;
+        }
+        const activeRoomSockets = this.server.sockets.adapter.rooms.get(room.roomId);
+        if (activeRoomSockets?.size) {
+          this.emptyRoomSince.delete(room.roomId);
+          continue;
+        }
+        const emptySince = this.emptyRoomSince.get(room.roomId) ?? Date.now();
+        this.emptyRoomSince.set(room.roomId, emptySince);
+        if (Date.now() - emptySince < 10_000) continue;
+        console.info('[RoomLifecycle] close:empty-timeout', { roomId: room.roomId, emptyForMs: Date.now() - emptySince });
+        await this.cinemaRooms.closeRoom(room.roomId);
+        this.emptyRoomSince.delete(room.roomId);
+      }
+    } finally {
+      this.emptyRoomSweepRunning = false;
+    }
+  }
 
   private captureRemotePreview(mediaUrl: string, frameTimeMs: number) {
     return new Promise<Buffer>((resolve, reject) => {
@@ -637,75 +674,6 @@ export class SignalingGateway {
     }
   }
 
-  @SubscribeMessage('room:close')
-  async handleRoomClose(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() payload: RoomClosePayload,
-  ) {
-    const session = this.sessions.get(client.id);
-    if (!session) {
-      this.emitError(client, 'DEVICE_NOT_REGISTERED', 'Register device first');
-      return;
-    }
-
-    const roomId = payload.roomId ?? session.roomId;
-    if (!roomId) {
-      this.emitError(client, 'ROOM_REQUIRED', 'roomId is required');
-      return;
-    }
-
-    const room = await this.cinemaRooms.getRoom(roomId);
-    if (!room) {
-      this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
-      return;
-    }
-
-    const hasDeleteCode = Boolean(room.deleteCode);
-    const providedDeleteCode = payload.deleteCode?.trim() ?? '';
-    const canCloseByDeleteCode =
-      hasDeleteCode &&
-      providedDeleteCode.length > 0 &&
-      providedDeleteCode === room.deleteCode;
-    const isMember = room.members.some(
-      (member) => member.deviceId === session.deviceId,
-    );
-    if (!isMember && !canCloseByDeleteCode) {
-      this.emitError(client, 'FORBIDDEN', 'Only room members can close room');
-      return;
-    }
-    if (
-      room.source.sourceType !== 'url' &&
-      room.source.sourceType !== 'none' &&
-      room.source.publisherSocketId &&
-      room.source.publisherSocketId !== client.id
-    ) {
-      if (canCloseByDeleteCode) {
-        // allow destroy by delete code even if requester is not current stream publisher
-      } else {
-        this.emitError(
-          client,
-          'FORBIDDEN',
-          'Only stream author can close room',
-        );
-        return;
-      }
-    }
-    if (hasDeleteCode && !canCloseByDeleteCode) {
-      this.emitError(
-        client,
-        'DELETE_CODE_REQUIRED',
-        'Valid delete code is required',
-      );
-      return;
-    }
-
-    await this.closeRoomForAdmin(roomId, session.deviceId);
-    client.emit('room:closed', {
-      roomId,
-      byDeviceId: session.deviceId,
-    });
-  }
-
   @SubscribeMessage('waiter:register')
   async handleWaiterRegister(
     @ConnectedSocket() client: Socket,
@@ -1133,6 +1101,11 @@ export class SignalingGateway {
     }
     const room = await this.cinemaRooms.getRoom(session.roomId);
     if (!room) return;
+    const electedPublisher = room.members.find((member) => this.server.sockets.sockets.has(member.socketId));
+    if (!electedPublisher || electedPublisher.socketId !== client.id) {
+      client.emit('room:preview_result', { accepted: false, reason: 'not-elected-publisher', publisherSocketId: electedPublisher?.socketId ?? null });
+      return;
+    }
     const currentPublisherId = room.preview?.publisherSocketId;
     const currentPublisherAlive = Boolean(currentPublisherId && this.server.sockets.sockets.has(currentPublisherId));
     const leaseActive = currentPublisherAlive && Date.now() - (room.preview?.updatedAt ?? 0) < 7_000;
@@ -1157,7 +1130,9 @@ export class SignalingGateway {
     const room = await this.cinemaRooms.getRoom(session.roomId);
     const mediaUrl = room?.source.sourceType === 'url' ? room.source.mediaUrl : null;
     if (!room || !mediaUrl) return;
-    if (room.preview?.updatedAt && Date.now() - room.preview.updatedAt < 2_500) return;
+    const electedPublisher = room.members.find((member) => this.server.sockets.sockets.has(member.socketId));
+    if (!electedPublisher || electedPublisher.socketId !== client.id) return;
+    if (room.preview?.updatedAt && Date.now() - room.preview.updatedAt < 4_500) return;
     let parsedUrl: URL;
     try {
       parsedUrl = new URL(mediaUrl);
