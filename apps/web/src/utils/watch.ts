@@ -15,11 +15,15 @@ export const getDeviceId = () => {
   return created;
 };
 
-export const guessDeviceType = (): DeviceType => {
-  const ua = navigator.userAgent.toLowerCase();
-  const isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
-  return isMobile ? 'phone' : 'tv';
+export const guessDeviceTypeFromUserAgent = (userAgent: string): DeviceType => {
+  const ua = userAgent.toLowerCase();
+  if (/smart-tv|smarttv|hbbtv|netcast|viera|web0s|webos|tizen|appletv|googletv|android tv|aftb|aftm|aftt|bravia|crkey/.test(ua)) return 'tv';
+  if (/ipad|tablet|kindle|silk/.test(ua) || (/android/.test(ua) && !/mobile/.test(ua))) return 'tablet';
+  if (/android|iphone|ipod|mobile/.test(ua)) return 'phone';
+  return 'desktop';
 };
+
+export const guessDeviceType = (): DeviceType => guessDeviceTypeFromUserAgent(navigator.userAgent);
 
 export const isSafariBrowser = () => {
   const ua = navigator.userAgent;

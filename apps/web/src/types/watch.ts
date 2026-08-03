@@ -1,4 +1,4 @@
-export type DeviceType = 'phone' | 'tv';
+export type DeviceType = 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car';
 export type SourceType = 'none' | 'url' | 'webrtc_file' | 'webrtc_camera';
 
 export interface RoomMember {

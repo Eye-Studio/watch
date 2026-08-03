@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { RedisService } from './redis.service';
 
-export type DeviceType = 'phone' | 'tv';
+export type DeviceType = 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car';
 export type DeviceState = 'idle' | 'waiter' | 'in_room' | 'offline';
 export type SourceType = 'none' | 'url' | 'webrtc_file' | 'webrtc_camera';
 

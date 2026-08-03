@@ -410,6 +410,7 @@ export class SignalingGateway {
         id: deviceId,
         name: userName?.trim() || `${deviceType}-${deviceId.slice(-4)}`,
         type: deviceType === 'tv' ? 'tv' : 'pwa',
+        formFactor: deviceType,
       });
       if (owner && previousSession?.roomId) {
         const existingRoom = await this.cinemaRooms.getRoom(previousSession.roomId);
