@@ -9,6 +9,7 @@ export interface RoomMember {
   displayName?: string | null;
   avatarUrl?: string | null;
   shareId?: string;
+  userId?: string;
 }
 
 export interface JoinedRoomPayload {

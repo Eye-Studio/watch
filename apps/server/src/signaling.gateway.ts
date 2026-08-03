@@ -243,7 +243,7 @@ export class SignalingGateway {
       persistent: Boolean(room.persistent),
       source: room.source,
       playback: room.playback,
-      members: activeMembers.map(({ userId: _userId, ...member }) => member),
+      members: activeMembers,
       owner: room.ownerShareId ? {
         shareId: room.ownerShareId,
         displayName: room.ownerDisplayName ?? null,
@@ -508,9 +508,7 @@ export class SignalingGateway {
     }
 
     const session = this.sessions.get(client.id);
-    const owner = session?.userId
-      ? await this.accounts.getUser(session.userId)
-      : await this.accounts.getUserByDevice(deviceId);
+    const owner = session?.userId ? await this.accounts.getUser(session.userId) : null;
     const { room, inviteToken } = await this.cinemaRooms.createRoom({
       sourceType: source.sourceType,
       mediaUrl: source.mediaUrl,
@@ -601,9 +599,7 @@ export class SignalingGateway {
     );
 
     const session = this.sessions.get(client.id);
-    const memberProfile = session?.userId
-      ? await this.accounts.getUser(session.userId)
-      : await this.accounts.getUserByDevice(deviceId);
+    const memberProfile = session?.userId ? await this.accounts.getUser(session.userId) : null;
     let updatedRoom = await this.cinemaRooms.addMember(roomId, {
       deviceId,
       socketId: client.id,

@@ -1077,7 +1077,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       pendingJoinTokenRef.current = token.trim();
       const socket = socketRef.current;
       if (!socket?.connected || !socketReadyRef.current) {
-        if (socket && !socket.connected) socket.connect();
         setStatus('Waiting for socket registration...');
         return;
       }
@@ -2240,10 +2239,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onChromeInteractionStart={holdDesktopChrome}
             onChromeInteractionEnd={scheduleDesktopChromeHide}
           />
+          <RoomReactions items={flyingReactions}/>
         </Box>
       )}
       {roomId && <ParticipantAudio peerIds={roomMemberSocketIds} remoteStreams={participantMedia.remoteStreams} muted={participantsMutedForMe}/>}
-      <RoomReactions items={flyingReactions}/>
       <RoomParticipantsDialog open={roomParticipantsOpen} onClose={() => setRoomParticipantsOpen(false)} members={roomMembers} currentUser={authUser}/>
       <AuthProfileDialog
         open={authDialogOpen}
