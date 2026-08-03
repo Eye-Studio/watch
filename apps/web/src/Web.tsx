@@ -2028,8 +2028,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onParticipantsToggle={() => setParticipantsVisible((visible) => !visible)}
             participantsVisible={participantsVisible}
             reactionsEnabled={Boolean(roomId)}
-            hideOtherReactions={!showOtherReactions}
-            onHideOtherReactionsChange={(hidden) => setShowOtherReactions(!hidden)}
+            showOtherReactions={showOtherReactions}
+            onShowOtherReactionsChange={setShowOtherReactions}
             onReaction={sendReaction}
           />
         </Box>

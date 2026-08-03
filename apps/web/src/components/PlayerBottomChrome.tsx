@@ -69,8 +69,8 @@ interface PlayerBottomChromeProps {
   onParticipantsToggle: () => void;
   participantsVisible: boolean;
   reactionsEnabled: boolean;
-  hideOtherReactions: boolean;
-  onHideOtherReactionsChange: (hidden: boolean) => void;
+  showOtherReactions: boolean;
+  onShowOtherReactionsChange: (visible: boolean) => void;
   onReaction: (reaction: string) => void;
 }
 
@@ -112,8 +112,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   onParticipantsToggle,
   participantsVisible,
   reactionsEnabled,
-  hideOtherReactions,
-  onHideOtherReactionsChange,
+  showOtherReactions,
+  onShowOtherReactionsChange,
   onReaction,
 }) => {
   const isMobile = useMediaQuery('(max-width:600px)');
@@ -519,8 +519,10 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                     <Stack direction="row" spacing={.25}>
                       {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
                     </Stack>
-                    <Box sx={{ width: '1px', height: 30, bgcolor: 'rgba(255,255,255,.12)', mx: .45 }}/>
-                    <Switch size="small" checked={hideOtherReactions} onChange={(event) => onHideOtherReactionsChange(event.target.checked)} inputProps={{ 'aria-label': 'Не показывать реакции других' }} sx={{ mx: -.25 }} />
+                    <Box sx={{ width: '1px', height: 30, bgcolor: 'rgba(255,255,255,.12)', mx: .65 }}/>
+                    <Tooltip title="Показывать реакции" placement="top" arrow>
+                      <Switch size="small" checked={showOtherReactions} onChange={(event) => onShowOtherReactionsChange(event.target.checked)} inputProps={{ 'aria-label': 'Показывать реакции' }} sx={{ ml: .15, mr: .05 }} />
+                    </Tooltip>
                   </Paper>
                 </Grow>
               </Box>
