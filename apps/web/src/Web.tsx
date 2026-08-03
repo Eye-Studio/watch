@@ -1913,11 +1913,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           }}
           sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201, cursor: !isMobileClient && desktopChromeIdle ? 'none' : undefined, animation: playerTransitionVisible ? 'playerShellEnter 360ms ease both' : 'playerShellExit 320ms ease both', '@keyframes playerShellEnter': { from: { opacity: 0 }, to: { opacity: 1 } }, '@keyframes playerShellExit': { from: { opacity: 1 }, to: { opacity: 0 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}
         >
-          <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1 } } : null) }}>
+          <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease' }}>
             <WatchBrand />
           </Stack>
           {roomId && (
-            <Paper component="button" onClick={() => setRoomParticipantsOpen(true)} aria-label={isOwnRoom ? 'Ваша комната' : `Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ appearance: 'none', position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: 1.1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', cursor: 'pointer', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, background-color 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.13)' }, '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+            <Paper component="button" onClick={() => setRoomParticipantsOpen(true)} aria-label={isOwnRoom ? 'Ваша комната' : `Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ appearance: 'none', position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: 1.1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', cursor: 'pointer', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, background-color 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.13)' }, '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 } }}>
               {isOwnRoom ? <Typography variant="caption" fontWeight={750} noWrap>Ваша комната</Typography> : <>
                 <Typography variant="caption" noWrap sx={{ flex: '0 0 auto', color: 'rgba(255,255,255,.68)' }}>Комната:</Typography>
                 <Typography className="room-owner-name" variant="caption" noWrap sx={{ maxWidth: 0, opacity: 0, overflow: 'hidden', transition: 'max-width 220ms ease, opacity 160ms ease', color: 'rgba(255,255,255,.82)' }}>{roomOwner?.displayName || 'пользователь Watch'}</Typography>
@@ -1928,7 +1928,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </>}
             </Paper>
           )}
-          <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+          <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
             <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
           </IconButton>
           <Box
@@ -2203,8 +2203,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               mutedForMe={participantsMutedForMe}
               largeTiles={largeParticipantTiles}
               fullVideoPeerId={participantFullVideoPeerId}
-              controlsVisible={isMobileClient ? bottomChromeVisible : false}
-              desktopHoverEnabled={!isMobileClient && !desktopChromeIdle}
+              controlsVisible={isMobileClient ? bottomChromeVisible : !desktopChromeIdle}
+              desktopHoverEnabled={false}
               onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
               onFullVideoPeerChange={setParticipantFullVideoPeerId}
               onLargeTilesChange={setLargeParticipantTiles}
@@ -2214,7 +2214,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             />
           )}
           <PlayerBottomChrome
-            visible={isMobileClient ? bottomChromeVisible : false}
+            visible={isMobileClient ? bottomChromeVisible : !desktopChromeIdle}
             controlsFabOpen={controlsFabOpen}
             desktopHoverEnabled={!isMobileClient && !desktopChromeIdle}
             forceHidden={!isMobileClient && desktopChromeIdle}
