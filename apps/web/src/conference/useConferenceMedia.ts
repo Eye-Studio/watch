@@ -219,6 +219,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     peer.receive.video.wanted = receiveQuality;
     const track = localStreamRef.current?.getVideoTracks()[0] ?? null;
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
+    const previousTrack = sender.track;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(nextTrack);
     if (!isCurrent()) return;
@@ -251,7 +252,9 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     // A negotiated sendrecv lane accepts a new camera via replaceTrack without
     // another offer/answer cycle. Renegotiating here used to break the already
     // working first direction exactly when the second participant enabled video.
-    if (directionChanged && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    const negotiatedCanSend = transceiver.currentDirection === 'sendrecv' || transceiver.currentDirection === 'sendonly';
+    const addedTrackToReceiveOnlyLane = !previousTrack && Boolean(nextTrack) && !negotiatedCanSend;
+    if ((directionChanged || addedTrackToReceiveOnlyLane) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor, syncLocalVideoTransport, wantedVideoQuality]);
@@ -266,6 +269,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const peer = stateFor(peerId);
     peer.receive.audio.wanted = receiveAudioRef.current;
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
+    const previousTrack = sender.track;
     const previousDirection = transceiver.direction;
     await sender.replaceTrack(track);
     if (!isCurrent()) return;
@@ -278,7 +282,9 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       peer.send.audio.enabled = sending;
       if (!sending) peer.send.audio.active = false;
     }
-    if (directionChanged && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    const negotiatedCanSend = transceiver.currentDirection === 'sendrecv' || transceiver.currentDirection === 'sendonly';
+    const addedTrackToReceiveOnlyLane = !previousTrack && Boolean(track) && !negotiatedCanSend;
+    if ((directionChanged || addedTrackToReceiveOnlyLane) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }, [conferenceLog, stateFor]);
