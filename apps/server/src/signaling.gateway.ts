@@ -26,6 +26,7 @@ interface DeviceRegisterPayload {
   deviceId: string;
   deviceType: DeviceType;
   userName?: string;
+  authToken?: string;
 }
 
 interface RoomCreatePayload {
@@ -436,9 +437,11 @@ export class SignalingGateway {
     @MessageBody() payload: DeviceRegisterPayload,
   ) {
     const { deviceId, deviceType, userName } = payload;
-    const authorization = typeof client.handshake.auth?.token === 'string'
-      ? client.handshake.auth.token
-      : this.sessionsService.getSessionIdFromCookie(client.handshake.headers.cookie);
+    const authorization = typeof payload.authToken === 'string'
+      ? payload.authToken
+      : typeof client.handshake.auth?.token === 'string'
+        ? client.handshake.auth.token
+        : this.sessionsService.getSessionIdFromCookie(client.handshake.headers.cookie);
     const authSession = await this.sessionsService.resolveSocketAuthorization(authorization);
     const previousSession = this.sessions.get(client.id);
     this.sessions.set(client.id, { ...previousSession, deviceId, deviceType, userName, userId: authSession?.userId });

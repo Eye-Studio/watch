@@ -207,7 +207,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     const socket = socketRef.current;
     if (!socket) return;
     let cancelled = false;
-    const reconnect = async () => {
+    const synchronizeAuthorization = async () => {
       let ticket: string | undefined;
       if (nextUserId) {
         const response = await fetch('/api/socket-ticket', {
@@ -221,11 +221,22 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       }
       if (cancelled) return;
       socket.auth = ticket ? { token: ticket } : {};
-      socket.disconnect().connect();
+      if (!nextUserId) {
+        socket.disconnect().connect();
+        return;
+      }
+      if (socket.connected) {
+        socket.emit('device:register', {
+          deviceId,
+          deviceType,
+          userName: userName.trim() || initialUserName,
+          authToken: ticket,
+        });
+      }
     };
-    void reconnect();
+    void synchronizeAuthorization();
     return () => { cancelled = true; };
-  }, [authUser?.id]);
+  }, [authUser?.id, deviceId, deviceType, initialUserName, userName]);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
   const [participantsVisible, setParticipantsVisible] = useState(initialViewerPreferences.participantsVisible);
@@ -335,15 +346,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     window.addEventListener('pagehide', handlePageHide);
     return () => window.removeEventListener('pagehide', handlePageHide);
   }, [roomId, roomPersistent]);
-
-  useEffect(() => {
-    if (!authUser || !socketRef.current?.connected) return;
-    socketRef.current.emit('device:register', {
-      deviceId,
-      deviceType,
-      userName: userName.trim() || initialUserName,
-    });
-  }, [authUser, deviceId, deviceType, initialUserName, userName]);
 
   useEffect(() => {
     if (!authUser) { setSocialUnread(0); return; }
