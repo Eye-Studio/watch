@@ -135,19 +135,35 @@ export const useSocketLifecycle = ({
     socketRef.current = socket;
 
     let disposed = false;
-    void fetch('/api/socket-ticket', {
-      method: 'POST',
-      credentials: 'include',
-    })
-      .then(async (response) => response.ok
-        ? (await response.json() as { ticket?: string }).ticket
-        : undefined)
-      .catch(() => undefined)
-      .then((ticket) => {
-        if (disposed) return;
-        socket.auth = ticket ? { token: ticket } : {};
-        socket.connect();
-      });
+    let socketTicket: string | undefined;
+    const connectWithResolvedAuthorization = async () => {
+      while (!disposed) {
+        try {
+          const meResponse = await fetch('/api/me', { credentials: 'include' });
+          if (meResponse.status === 401) {
+            socketTicket = undefined;
+            socket.auth = {};
+            socket.connect();
+            return;
+          }
+          if (!meResponse.ok) throw new Error(`Unable to resolve session: ${meResponse.status}`);
+          const ticketResponse = await fetch('/api/socket-ticket', {
+            method: 'POST',
+            credentials: 'include',
+          });
+          if (!ticketResponse.ok) throw new Error(`Unable to issue socket ticket: ${ticketResponse.status}`);
+          socketTicket = (await ticketResponse.json() as { ticket?: string }).ticket;
+          if (!socketTicket) throw new Error('Socket ticket is empty');
+          if (disposed) return;
+          socket.auth = { token: socketTicket };
+          socket.connect();
+          return;
+        } catch {
+          await new Promise((resolve) => window.setTimeout(resolve, 750));
+        }
+      }
+    };
+    void connectWithResolvedAuthorization();
 
     socket.on('connect', () => {
       socketReadyRef.current = false;
@@ -158,6 +174,7 @@ export const useSocketLifecycle = ({
         deviceId,
         deviceType,
         userName: userName.trim() || initialUserName,
+        authToken: socketTicket,
       });
     });
 
