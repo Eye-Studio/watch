@@ -473,6 +473,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         }
       } catch (error) {
         console.warn('[RoomPreview] capture:failed', { roomId, sourceType, currentTime: video.currentTime, error: error instanceof Error ? error.message : String(error) });
+        if (sourceType === 'url') {
+          const frameTimeMs = Math.round(video.currentTime * 1000);
+          console.info('[RoomPreview] capture:server-request', { roomId, socketId: socketRef.current?.id ?? null, frameTimeMs });
+          socketRef.current?.emit('room:preview_capture_request', { frameTimeMs });
+        }
       }
     };
     const video = sourceType === 'url'

@@ -15,6 +15,7 @@ import {
 import { AccountsService } from './accounts.service';
 import { SessionService } from './session.service';
 import { createHmac } from 'node:crypto';
+import { execFile } from 'node:child_process';
 
 interface SignalPayload {
   to: string;
@@ -122,6 +123,26 @@ export class SignalingGateway {
   ) {}
 
   private sessions = new Map<string, SocketSession>();
+  private previewCaptures = new Map<string, Promise<void>>();
+
+  private captureRemotePreview(mediaUrl: string, frameTimeMs: number) {
+    return new Promise<Buffer>((resolve, reject) => {
+      execFile('ffmpeg', [
+        '-hide_banner', '-loglevel', 'error',
+        '-ss', (frameTimeMs / 1000).toFixed(3),
+        '-i', mediaUrl,
+        '-frames:v', '1',
+        '-vf', 'scale=320:-2',
+        '-q:v', '8',
+        '-f', 'image2pipe',
+        '-vcodec', 'mjpeg',
+        'pipe:1',
+      ], { encoding: 'buffer', timeout: 12_000, maxBuffer: 150_000 }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      });
+    });
+  }
 
   private emitRoomMembers(roomId: string, room: CinemaRoom) {
     console.log('[ConferenceServer] members:broadcast', { roomId, peers: room.members.map((member) => member.socketId) });
@@ -1167,6 +1188,43 @@ export class SignalingGateway {
     const preview = await this.cinemaRooms.updatePreview(session.roomId, dataUrl, client.id);
     console.info('[RoomPreview] accepted', { roomId: session.roomId, socketId: client.id, previousPublisherSocketId: currentPublisherId ?? null, frameTimeMs, bytes: dataUrl.length, updatedAt: preview?.updatedAt ?? null });
     client.emit('room:preview_result', { accepted: true, publisherSocketId: client.id, frameTimeMs, updatedAt: preview?.updatedAt });
+  }
+
+  @SubscribeMessage('room:preview_capture_request')
+  async handleRoomPreviewCaptureRequest(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { frameTimeMs?: number },
+  ) {
+    const session = this.sessions.get(client.id);
+    const frameTimeMs = Number.isFinite(payload?.frameTimeMs) ? Math.max(0, Math.round(payload.frameTimeMs!)) : null;
+    if (!session?.roomId || frameTimeMs == null || this.previewCaptures.has(session.roomId)) return;
+    const room = await this.cinemaRooms.getRoom(session.roomId);
+    const mediaUrl = room?.source.sourceType === 'url' ? room.source.mediaUrl : null;
+    if (!room || !mediaUrl) return;
+    if (room.preview?.updatedAt && Date.now() - room.preview.updatedAt < 2_500) return;
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(mediaUrl);
+      if (!['http:', 'https:'].includes(parsedUrl.protocol)) return;
+    } catch {
+      return;
+    }
+    const capture = (async () => {
+      console.info('[RoomPreview] server-capture:start', { roomId: session.roomId, socketId: client.id, frameTimeMs, host: parsedUrl.host });
+      try {
+        const jpeg = await this.captureRemotePreview(mediaUrl, frameTimeMs);
+        const dataUrl = `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+        if (!jpeg.length || dataUrl.length > 100_000) throw new Error(`invalid JPEG size: ${jpeg.length}`);
+        const preview = await this.cinemaRooms.updatePreview(session.roomId!, dataUrl, `server:${client.id}`);
+        console.info('[RoomPreview] server-capture:accepted', { roomId: session.roomId, socketId: client.id, frameTimeMs, bytes: jpeg.length, updatedAt: preview?.updatedAt ?? null });
+        client.emit('room:preview_result', { accepted: true, publisherSocketId: 'server', frameTimeMs, updatedAt: preview?.updatedAt, source: 'server-capture' });
+      } catch (error) {
+        console.warn('[RoomPreview] server-capture:failed', { roomId: session.roomId, socketId: client.id, frameTimeMs, error: error instanceof Error ? error.message : String(error) });
+        client.emit('room:preview_result', { accepted: false, reason: 'server-capture-failed', frameTimeMs });
+      }
+    })().finally(() => this.previewCaptures.delete(session.roomId!));
+    this.previewCaptures.set(session.roomId, capture);
+    await capture;
   }
 
   @SubscribeMessage('room:members_request')
