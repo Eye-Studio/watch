@@ -1974,7 +1974,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               mutedForMe={participantsMutedForMe}
               fullVideoPeerId={participantFullVideoPeerId}
               controlsVisible={isMobileClient ? bottomChromeVisible : false}
-              desktopHoverEnabled={!isMobileClient}
+              desktopHoverEnabled={!isMobileClient && !desktopChromeIdle}
               onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
               onFullVideoPeerChange={setParticipantFullVideoPeerId}
               onCameraToggle={() => void participantMedia.setCamera(!participantMedia.cameraEnabled)}
