@@ -116,6 +116,10 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
 }) => {
   const [devices, setDevices] = useState<Device[]>([]);
   const [social, setSocial] = useState<Social | null>(null);
+  const loadSocial = useCallback(async () => {
+    const socialResponse = await fetch('/api/social', { credentials: 'include' });
+    if (socialResponse.ok) setSocial(await socialResponse.json());
+  }, []);
   const load = useCallback(async () => {
     const meResponse = await fetch('/api/me', { credentials: 'include' });
     if (!meResponse.ok) { onUserChange(null); setDevices([]); setSocial(null); return; }
@@ -129,19 +133,18 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
     const registered = deviceResponse.ok ? await deviceResponse.json() : null;
     const knownDevices = (me.devices ?? []) as Device[];
     setDevices(registered?.device ? [{ ...registered.device, online: true }, ...knownDevices.filter((device) => device.id !== registered.device.id)] : knownDevices);
-    const socialResponse = await fetch('/api/social', { credentials: 'include' });
-    if (socialResponse.ok) setSocial(await socialResponse.json());
-  }, [onUserChange]);
+    await loadSocial();
+  }, [loadSocial, onUserChange]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!open || !user) return;
     void load();
-    const refreshTimer = window.setInterval(() => void load(), 10_000);
+    const refreshTimer = window.setInterval(() => void loadSocial(), 3_000);
     void fetch('/api/social/read', { method: 'POST', credentials: 'include' }).then((response) => {
       if (response.ok) onUnreadChange(0);
     });
     return () => window.clearInterval(refreshTimer);
-  }, [load, onUnreadChange, open, user?.id]);
+  }, [load, loadSocial, onUnreadChange, open, user?.id]);
   useEffect(() => {
     const handler = (event: MessageEvent<{ ok?: boolean }>) => { if (event.origin === window.location.origin && event.data?.ok) void load(); };
     window.addEventListener('message', handler); return () => window.removeEventListener('message', handler);

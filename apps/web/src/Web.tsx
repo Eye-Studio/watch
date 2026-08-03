@@ -453,12 +453,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     video?.addEventListener('loadeddata', handleFrameReady);
     video?.addEventListener('seeked', handleFrameReady);
     video?.addEventListener('play', handleFrameReady);
+    video?.addEventListener('pause', handleFrameReady);
     const initialTimer = window.setTimeout(() => publishPreview(true), 1200);
-    const interval = window.setInterval(() => publishPreview(!published), 10_000);
+    const interval = window.setInterval(() => publishPreview(!published), 3_000);
     return () => {
       video?.removeEventListener('loadeddata', handleFrameReady);
       video?.removeEventListener('seeked', handleFrameReady);
       video?.removeEventListener('play', handleFrameReady);
+      video?.removeEventListener('pause', handleFrameReady);
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };

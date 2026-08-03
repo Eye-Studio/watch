@@ -235,7 +235,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       })
       .catch(() => undefined);
     loadRooms();
-    const timer = window.setInterval(loadRooms, 10_000);
+    const timer = window.setInterval(loadRooms, 3_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
   return (
