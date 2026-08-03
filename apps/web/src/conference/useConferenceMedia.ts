@@ -68,7 +68,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const conferenceLog = useCallback((event: string, details: Record<string, unknown> = {}) => {
     const important = new Set([
       'members:conference-sync', 'peer:create', 'peer:connected', 'peer:connection-lost',
-      'peer:negotiated',
+      'peer:negotiated', 'peer:signal-error',
       'peer:stun-failure', 'turn:credentials-loaded', 'turn:unavailable', 'turn:fallback-enabled',
       'video:send-enabled', 'video:send-disabled', 'audio:send-enabled', 'audio:send-disabled',
       'video:receive-start', 'video:receive-muted', 'video:receive-ended',
@@ -399,14 +399,19 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
           });
       }, 2500);
       offerAnswerTimersRef.current.set(peerId, answerTimer);
-    } catch {
+    } catch (error) {
+      conferenceLog('peer:signal-error', {
+        peerId,
+        phase: 'offer',
+        error: error instanceof Error ? error.message : String(error),
+      });
       const pc = peersRef.current.get(peerId);
       if (pc && pc.signalingState !== 'closed') pc.close();
       peersRef.current.delete(peerId); pendingCandidatesRef.current.delete(peerId);
       window.setTimeout(() => reconcilePeerRef.current(peerId), 400);
     }
     finally { makingOfferRef.current.delete(peerId); }
-  }, [configureAudioSender, configureVideoSender, createPeer, emitSignal]);
+  }, [conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal]);
 
   requestRenegotiationRef.current = (peerId: string) => {
     if (renegotiationTimersRef.current.has(peerId)) return;
@@ -595,7 +600,12 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         if (offerCollision) await pc.setLocalDescription({ type: 'rollback' });
         await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
         await Promise.all([configureVideoSender(from), configureAudioSender(from)]);
-        for (const candidate of pendingCandidatesRef.current.get(from) ?? []) await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        for (const candidate of pendingCandidatesRef.current.get(from) ?? []) {
+          // Candidates can arrive late from an RTCPeerConnection generation
+          // that the watchdog has already replaced. They must never tear down
+          // the new, otherwise healthy generation.
+          await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
+        }
         pendingCandidatesRef.current.delete(from);
         const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
         const video = pc.getTransceivers().find((item) => item.receiver.track.kind === 'video');
@@ -610,14 +620,23 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
         const video = pc.getTransceivers().find((item) => item.receiver.track.kind === 'video');
         conferenceLog('peer:negotiated', { peerId: from, role: 'offerer', videoDirection: video?.currentDirection, videoTrack: Boolean(video?.sender.track) });
-        for (const candidate of pendingCandidatesRef.current.get(from) ?? []) await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        for (const candidate of pendingCandidatesRef.current.get(from) ?? []) {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => undefined);
+        }
         pendingCandidatesRef.current.delete(from); return;
       }
       if (data.type === 'candidate' && data.candidate) {
-        if (pc.remoteDescription) await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => undefined);
+        }
         else pendingCandidatesRef.current.set(from, [...(pendingCandidatesRef.current.get(from) ?? []), data.candidate]);
       }
-    } catch {
+    } catch (error) {
+      conferenceLog('peer:signal-error', {
+        peerId: from,
+        phase: data.type,
+        error: error instanceof Error ? error.message : String(error),
+      });
       closePeer(from);
       window.setTimeout(() => reconcilePeerRef.current(from), 400);
     }
