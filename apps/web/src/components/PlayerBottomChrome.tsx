@@ -35,6 +35,7 @@ interface PlayerBottomChromeProps {
   visible: boolean;
   controlsFabOpen: boolean;
   desktopHoverEnabled?: boolean;
+  forceHidden?: boolean;
   qrTitle: string;
   qrImageSrc: string | null;
   qrHint: string;
@@ -78,6 +79,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   visible,
   controlsFabOpen,
   desktopHoverEnabled,
+  forceHidden,
   qrTitle,
   qrImageSrc,
   qrHint,
@@ -162,7 +164,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       right: 12,
       bottom: 12,
       zIndex: 1305,
-      transform: visible || reactionPickerOpen ? 'translateY(0)' : 'translateY(130%)',
+      transform: !forceHidden && (visible || reactionPickerOpen) ? 'translateY(0)' : 'translateY(130%)',
       transition: 'transform 220ms ease',
       ...(desktopHoverEnabled
         ? {

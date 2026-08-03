@@ -180,6 +180,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [playbackPositionMs, setPlaybackPositionMs] = useState(0);
   const [playbackBufferedMs, setPlaybackBufferedMs] = useState(0);
   const [isPlaybackPaused, setIsPlaybackPaused] = useState(true);
+  const [desktopChromeIdle, setDesktopChromeIdle] = useState(false);
   const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
   const [playbackVolume, setPlaybackVolume] = useState(1);
   const [safariUrlAutoplayMuted, setSafariUrlAutoplayMuted] = useState(false);
@@ -207,6 +208,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const { push: pushDialog } = React.useContext(DialogContext);
   const playerShellRef = useRef<HTMLDivElement | null>(null);
   const mobileChromeHideTimerRef = useRef<number | null>(null);
+  const desktopChromeHideTimerRef = useRef<number | null>(null);
   const playbackUiRafRef = useRef<number | null>(null);
   const playbackLabelRef = useRef<HTMLParagraphElement | null>(null);
   const playbackSliderRef = useRef<HTMLInputElement | null>(null);
@@ -678,6 +680,26 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     showPlayer,
   ]);
 
+  const scheduleDesktopChromeHide = useCallback(() => {
+    if (desktopChromeHideTimerRef.current !== null) window.clearTimeout(desktopChromeHideTimerRef.current);
+    setDesktopChromeIdle(false);
+    if (!showPlayer || isMobileClient || isPlaybackPausedRef.current) return;
+    desktopChromeHideTimerRef.current = window.setTimeout(() => {
+      setDesktopChromeIdle(true);
+      desktopChromeHideTimerRef.current = null;
+    }, 3000);
+  }, [isMobileClient, showPlayer]);
+
+  useEffect(() => {
+    if (!showPlayer || isMobileClient || isPlaybackPaused) {
+      if (desktopChromeHideTimerRef.current !== null) window.clearTimeout(desktopChromeHideTimerRef.current);
+      desktopChromeHideTimerRef.current = null;
+      setDesktopChromeIdle(false);
+      return;
+    }
+    scheduleDesktopChromeHide();
+  }, [isMobileClient, isPlaybackPaused, scheduleDesktopChromeHide, showPlayer]);
+
   useEffect(() => () => {
     if (videoAdjustOsdTimerRef.current !== null) {
       window.clearTimeout(videoAdjustOsdTimerRef.current);
@@ -688,6 +710,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       urlLoaderShowTimerRef.current = null;
     }
     clearMobileChromeHideTimer();
+    if (desktopChromeHideTimerRef.current !== null) window.clearTimeout(desktopChromeHideTimerRef.current);
   }, [clearMobileChromeHideTimer, urlLoaderShowTimerRef]);
   const exitPlayerFullscreen = useCallback(async () => {
     const fullscreenDoc = document as FullscreenDocumentLike;
@@ -1655,13 +1678,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         <Box
           ref={playerShellRef}
           className={!isMobileClient ? 'desktop-hover-shell' : undefined}
-          sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201 }}
+          onPointerMove={scheduleDesktopChromeHide}
+          sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201, cursor: !isMobileClient && desktopChromeIdle ? 'none' : undefined }}
         >
-          <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1 } } : null) }}>
+          <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1 } } : null) }}>
             <SvgLogo invert size={34}/><Typography fontWeight={900} sx={{ letterSpacing: '-.03em' }}>Watch</Typography>
           </Stack>
           {showRoomOwnerActions && (
-            <Paper aria-label={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: .8, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+            <Paper aria-label={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: .8, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
               <Typography variant="caption" noWrap sx={{ flex: '0 0 auto', color: 'rgba(255,255,255,.68)' }}>Комната:</Typography>
               <Typography className="room-owner-name" variant="caption" noWrap sx={{ maxWidth: 0, opacity: 0, overflow: 'hidden', transition: 'max-width 220ms ease, opacity 160ms ease', color: 'rgba(255,255,255,.82)' }}>{roomOwner?.displayName || 'пользователь Watch'}</Typography>
               {roomOwner?.avatarUrl
@@ -1670,7 +1694,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               }
             </Paper>
           )}
-          <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+          <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
             <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
           </IconButton>
           <Box
@@ -1961,7 +1985,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           <PlayerBottomChrome
             visible={isMobileClient ? bottomChromeVisible : false}
             controlsFabOpen={controlsFabOpen}
-            desktopHoverEnabled={!isMobileClient}
+            desktopHoverEnabled={!isMobileClient && !desktopChromeIdle}
+            forceHidden={!isMobileClient && desktopChromeIdle}
             qrTitle={qrTitle}
             qrImageSrc={qrImageSrc}
             qrHint={qrHint}
