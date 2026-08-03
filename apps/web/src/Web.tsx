@@ -1650,13 +1650,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 pointerEvents: playerTransitionVisible ? 'none' : 'auto',
               }}
             >
-              <Box sx={{ width: '100%', maxWidth: 980, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(272px, 420px) minmax(320px, 520px)' }, gap: { xs: 2, md: 3 }, alignItems: { xs: 'start', md: 'stretch' }, justifyContent: 'center' }}>
+              <Box sx={{ width: { xs: 272, sm: 420, md: '100%' }, maxWidth: { xs: 'calc(100vw - 40px)', sm: 'calc(100vw - 48px)', md: 980 }, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(272px, 420px) minmax(320px, 520px)' }, gap: { xs: 2, md: 3 }, alignItems: { xs: 'start', md: 'stretch' }, justifyContent: 'center', mx: 'auto' }}>
               <Stack
                 spacing={2}
                 alignItems="center"
                 sx={{
-                  width: { xs: 272, sm: 'fit-content' },
-                  maxWidth: { xs: 'calc(100vw - 48px)', sm: 420 },
+                  width: '100%',
+                  maxWidth: 420,
                   boxSizing: 'border-box',
                   height: { md: '100%' },
                   animation: playerTransitionVisible
@@ -1670,9 +1670,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' },
                   justifySelf: 'center',
                   mx: 'auto',
-                  px: { xs: 1.5, md: 2 },
-                  py: { xs: 1.5, md: 2 },
-                  borderRadius: 1,
+                  px: { xs: 2, md: 2 },
+                  py: { xs: 2, md: 2 },
+                  borderRadius: 2,
                   bgcolor: '#ffffff',
                   color: '#111827',
                   boxShadow: '0 32px 80px rgba(0,0,0,0.45)',
@@ -1710,7 +1710,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               <Paper
                 elevation={0}
                 onAnimationEnd={() => { if (playerTransitionVisible) setLobbyMounted(false); }}
-                sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: playerTransitionVisible ? { xs: 'lobbyRoomsExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyRoomsExitDesktop 340ms cubic-bezier(.4,0,1,1) both' } : { xs: 'lobbyRoomsEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyRoomsEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' }, willChange: 'transform, opacity', '@keyframes lobbyRoomsEnterDesktop': { from: { opacity: 0, transform: 'translate3d(48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(48px,0,0)' } }, '@keyframes lobbyRoomsEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,32px,0)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' }, p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}
+                sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: playerTransitionVisible ? { xs: 'lobbyRoomsExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyRoomsExitDesktop 340ms cubic-bezier(.4,0,1,1) both' } : { xs: 'lobbyRoomsEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyRoomsEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' }, willChange: 'transform, opacity', '@keyframes lobbyRoomsEnterDesktop': { from: { opacity: 0, transform: 'translate3d(48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(48px,0,0)' } }, '@keyframes lobbyRoomsEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,32px,0)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' }, p: { xs: 2, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}
               >
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
