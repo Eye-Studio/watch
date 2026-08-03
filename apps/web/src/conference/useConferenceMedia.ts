@@ -19,13 +19,14 @@ const negotiatedTransceiver = (pc: RTCPeerConnection, kind: MediaKind) => {
     ?? matching[0];
 };
 
-export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, receiveAudio, pushToTalkEnabled, onError }: {
+export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleVideoPeerIds, fullVideoPeerId, videoPanelVisible, largeParticipantTiles, receiveAudio, pushToTalkEnabled, onError }: {
   socketRef: React.RefObject<Socket | null> | { current: Socket | null };
   roomId: string | null;
   peerSocketIds: string[];
   visibleVideoPeerIds: string[];
   fullVideoPeerId: string | null;
   videoPanelVisible: boolean;
+  largeParticipantTiles: boolean;
   receiveAudio: boolean;
   pushToTalkEnabled: boolean;
   onError: (message: string | null) => void;
@@ -56,6 +57,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const visibleVideoPeerIdsRef = useRef(visibleVideoPeerIds);
   const fullVideoPeerIdRef = useRef(fullVideoPeerId);
   const videoPanelVisibleRef = useRef(videoPanelVisible);
+  const largeParticipantTilesRef = useRef(largeParticipantTiles);
   const receiveAudioRef = useRef(receiveAudio);
   const cameraEnabledRef = useRef(false);
   const pushToTalkRestoreRef = useRef<boolean | null>(null);
@@ -63,6 +65,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   visibleVideoPeerIdsRef.current = visibleVideoPeerIds;
   fullVideoPeerIdRef.current = fullVideoPeerId;
   videoPanelVisibleRef.current = videoPanelVisible;
+  largeParticipantTilesRef.current = largeParticipantTiles;
   receiveAudioRef.current = receiveAudio;
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
@@ -97,10 +100,10 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     return created;
   }, []);
 
-  const wantedVideoQuality = useCallback((peerId: string): 'off' | 'thumbnail' | 'full' => {
+  const wantedVideoQuality = useCallback((peerId: string): 'off' | 'thumbnail' | 'medium' | 'full' => {
     if (fullVideoPeerIdRef.current === peerId) return 'full';
-    if (visibleVideoPeerIdsRef.current.includes(peerId)) return 'thumbnail';
-    if (videoPanelVisibleRef.current && peerSocketIdsRef.current.slice(0, 3).includes(peerId)) return 'thumbnail';
+    if (visibleVideoPeerIdsRef.current.includes(peerId)) return largeParticipantTilesRef.current ? 'medium' : 'thumbnail';
+    if (videoPanelVisibleRef.current && peerSocketIdsRef.current.slice(0, 3).includes(peerId)) return largeParticipantTilesRef.current ? 'medium' : 'thumbnail';
     return 'off';
   }, []);
 
@@ -248,12 +251,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (track && quality !== 'off') {
       const parameters = sender.getParameters();
       if (!parameters.encodings?.length) parameters.encodings = [{}];
-      parameters.encodings[0].maxBitrate = quality === 'full' ? 1_500_000 : 110_000;
-      parameters.encodings[0].maxFramerate = quality === 'full' ? 30 : 10;
+      parameters.encodings[0].maxBitrate = quality === 'full' ? 1_500_000 : quality === 'medium' ? 320_000 : 110_000;
+      parameters.encodings[0].maxFramerate = quality === 'full' ? 30 : quality === 'medium' ? 15 : 10;
       const { width = 640, height = 480 } = track.getSettings();
       const landscape = width >= height;
       const thumbnailScale = Math.max(width / (landscape ? 160 : 120), height / (landscape ? 120 : 160), 1);
-      parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : thumbnailScale;
+      const mediumScale = Math.max(width / (landscape ? 320 : 240), height / (landscape ? 240 : 320), 1);
+      parameters.encodings[0].scaleResolutionDownBy = quality === 'full' ? 1 : quality === 'medium' ? mediumScale : thumbnailScale;
       if (isCurrent()) {
         await sender.setParameters(parameters).catch(() => undefined);
       }
@@ -688,7 +692,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         void configureAudioSender(peerId);
       }
     });
-  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, fullVideoPeerId, offerTo, peerSocketIds, receiveAudio, socketRef, stateFor, videoPanelVisible, visibleVideoPeerIds, wantedVideoQuality]);
+  }, [closePeer, conferenceLog, configureAudioSender, configureVideoSender, createPeer, emitSignal, fullVideoPeerId, largeParticipantTiles, offerTo, peerSocketIds, receiveAudio, socketRef, stateFor, videoPanelVisible, visibleVideoPeerIds, wantedVideoQuality]);
 
   useEffect(() => {
     conferenceLog('members:conference-sync', { peers: peerSocketIds });

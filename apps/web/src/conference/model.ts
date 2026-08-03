@@ -1,4 +1,4 @@
-export type VideoQuality = 'off' | 'thumbnail' | 'full';
+export type VideoQuality = 'off' | 'thumbnail' | 'medium' | 'full';
 export type MediaKind = 'audio' | 'video';
 export type ConferenceTransport = 'connecting' | 'stun' | 'turn';
 

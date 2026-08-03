@@ -107,14 +107,16 @@ const loadViewerPreferences = () => {
       participantsVisible: boolean;
       participantsMutedForMe: boolean;
       showOtherReactions: boolean;
+      largeParticipantTiles: boolean;
     }>;
     return {
       participantsVisible: value.participantsVisible === true,
       participantsMutedForMe: value.participantsMutedForMe === true,
       showOtherReactions: value.showOtherReactions !== false,
+      largeParticipantTiles: value.largeParticipantTiles === true,
     };
   } catch {
-    return { participantsVisible: false, participantsMutedForMe: false, showOtherReactions: true };
+    return { participantsVisible: false, participantsMutedForMe: false, showOtherReactions: true, largeParticipantTiles: false };
   }
 };
 
@@ -243,6 +245,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
   const [participantFullVideoPeerId, setParticipantFullVideoPeerId] = useState<string | null>(null);
   const [participantsMutedForMe, setParticipantsMutedForMe] = useState(initialViewerPreferences.participantsMutedForMe);
+  const [largeParticipantTiles, setLargeParticipantTiles] = useState(initialViewerPreferences.largeParticipantTiles);
   const [showOtherReactions, setShowOtherReactions] = useState(initialViewerPreferences.showOtherReactions);
   const [availableRooms, setAvailableRooms] = useState<DiscoveryRoom[]>([]);
   const [discoveryClock, setDiscoveryClock] = useState(() => Date.now());
@@ -1622,6 +1625,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     visibleVideoPeerIds: participantVisibleVideoPeerIds,
     fullVideoPeerId: participantFullVideoPeerId,
     videoPanelVisible: participantsVisible,
+    largeParticipantTiles,
     receiveAudio: !participantsMutedForMe,
     pushToTalkEnabled: deviceType === 'desktop',
     onError: setErrorText,
@@ -1636,8 +1640,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       participantsVisible,
       participantsMutedForMe,
       showOtherReactions,
+      largeParticipantTiles,
     }));
-  }, [participantsMutedForMe, participantsVisible, showOtherReactions]);
+  }, [largeParticipantTiles, participantsMutedForMe, participantsVisible, showOtherReactions]);
 
   useEffect(() => {
     if (participantFullVideoPeerId && !roomMemberSocketIds.includes(participantFullVideoPeerId)) setParticipantFullVideoPeerId(null);
@@ -2186,11 +2191,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               pushToTalkActive={participantMedia.pushToTalkActive}
               showPushToTalkHint={deviceType === 'desktop'}
               mutedForMe={participantsMutedForMe}
+              largeTiles={largeParticipantTiles}
               fullVideoPeerId={participantFullVideoPeerId}
               controlsVisible={isMobileClient ? bottomChromeVisible : false}
               desktopHoverEnabled={!isMobileClient && !desktopChromeIdle}
               onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
               onFullVideoPeerChange={setParticipantFullVideoPeerId}
+              onLargeTilesChange={setLargeParticipantTiles}
               onCameraToggle={() => void participantMedia.setCamera(!participantMedia.cameraEnabled)}
               onMicrophoneToggle={() => void participantMedia.setMicrophone(!participantMedia.microphoneEnabled)}
               onMuteAllToggle={() => setParticipantsMutedForMe((muted) => !muted)}
