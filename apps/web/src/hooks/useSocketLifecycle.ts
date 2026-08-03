@@ -9,6 +9,8 @@ import type {
   RoomUserJoinedPayload,
   RoomUserLeftPayload,
   RoomMembersChangedPayload,
+  RoomQueueChangedPayload,
+  RoomQueueItem,
   SignalPayload,
   SourceType,
   WaiterRegisteredPayload,
@@ -63,6 +65,8 @@ interface UseSocketLifecycleOptions {
   setRoomOwner: (value: { shareId: string; displayName: string | null; avatarUrl?: string | null } | null) => void;
   setRoomMemberSocketIds: React.Dispatch<React.SetStateAction<string[]>>;
   setRoomMembers: React.Dispatch<React.SetStateAction<RoomMember[]>>;
+  setRoomQueue: React.Dispatch<React.SetStateAction<RoomQueueItem[]>>;
+  setCurrentQueueItemId: (value: string | null) => void;
   setSourceType: (value: SourceType | null) => void;
   setSourceMediaUrl: (value: string | null) => void;
   setSourcePublisherSocketId: (value: string | null) => void;
@@ -116,6 +120,8 @@ export const useSocketLifecycle = ({
   setRoomOwner,
   setRoomMemberSocketIds,
   setRoomMembers,
+  setRoomQueue,
+  setCurrentQueueItemId,
   onRoomsChanged,
   setSourceType,
   setSourceMediaUrl,
@@ -252,6 +258,8 @@ export const useSocketLifecycle = ({
       setRoomOwner(payload.room.owner ?? null);
       setRoomMemberSocketIds(payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id));
       setRoomMembers(payload.room.members);
+      setRoomQueue(payload.room.queue ?? []);
+      setCurrentQueueItemId(payload.room.currentQueueItemId ?? null);
       console.info('[Conference]', 'members:joined-snapshot', { local: socket.id, roomId: payload.room.roomId, peers: payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id) });
       socket.emit('room:members_request');
       setSourceType(payload.room.source.sourceType);
@@ -282,6 +290,8 @@ export const useSocketLifecycle = ({
     socket.on('room:left', () => {
       setRoomMemberSocketIds([]);
       setRoomMembers([]);
+      setRoomQueue([]);
+      setCurrentQueueItemId(null);
       stopLocalStream();
       resetRoomState();
       replaceBrowserUrl('/join');
@@ -296,11 +306,25 @@ export const useSocketLifecycle = ({
     socket.on('room:closed', () => {
       setRoomMemberSocketIds([]);
       setRoomMembers([]);
+      setRoomQueue([]);
+      setCurrentQueueItemId(null);
       stopLocalStream();
       resetRoomState();
       replaceBrowserUrl('/join');
       enterWaiterMode();
       setStatus('Room closed');
+    });
+
+    socket.on('room:kicked', () => {
+      setRoomMemberSocketIds([]);
+      setRoomMembers([]);
+      setRoomQueue([]);
+      setCurrentQueueItemId(null);
+      stopLocalStream();
+      resetRoomState();
+      replaceBrowserUrl('/join');
+      enterWaiterMode();
+      setStatus('Вас исключили из комнаты');
     });
 
     socket.on('room:user_joined', async (payload?: RoomUserJoinedPayload) => {
@@ -323,6 +347,12 @@ export const useSocketLifecycle = ({
         console.info('[Conference]', 'members:changed', { local: socket.id, roomId: payload.roomId, peers });
         return peers;
       });
+    });
+
+    socket.on('room:queue_changed', (payload?: RoomQueueChangedPayload) => {
+      if (!payload?.roomId || payload.roomId !== roomIdRef.current) return;
+      setRoomQueue(payload.queue ?? []);
+      setCurrentQueueItemId(payload.currentQueueItemId ?? null);
     });
 
     const membersSyncTimer = window.setInterval(() => {

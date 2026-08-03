@@ -83,7 +83,7 @@ export const ParticipantStrip = ({ peerIds, members, localAvatarUrl, localStream
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(peerIds.length / pageSize));
   const safePage = Math.min(page, pageCount - 1);
-  const visiblePeerIds = useMemo(() => peerIds.slice(safePage * pageSize, safePage * pageSize + pageSize), [peerIds, safePage]);
+  const visiblePeerIds = useMemo(() => peerIds.slice(safePage * pageSize, safePage * pageSize + pageSize), [pageSize, peerIds, safePage]);
   const memberBySocketId = useMemo(() => new Map(members.map((member) => [member.socketId, member])), [members]);
   useEffect(() => { if (page !== safePage) setPage(safePage); }, [page, safePage]);
   useEffect(() => { onVisibleVideoPeersChange(visiblePeerIds); }, [onVisibleVideoPeersChange, visiblePeerIds]);

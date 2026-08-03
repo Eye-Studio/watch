@@ -10,6 +10,16 @@ export interface RoomMember {
   avatarUrl?: string | null;
   shareId?: string;
   userId?: string;
+  role?: 'owner' | 'admin' | 'member';
+}
+
+export interface RoomQueueItem {
+  id: string;
+  sourceType: SourceType;
+  mediaUrl?: string;
+  durationMs?: number;
+  title?: string;
+  addedAt: number;
 }
 
 export interface JoinedRoomPayload {
@@ -29,6 +39,8 @@ export interface JoinedRoomPayload {
       anchorPositionMs?: number | null;
     };
     members: RoomMember[];
+    queue?: RoomQueueItem[];
+    currentQueueItemId?: string | null;
     owner?: { shareId: string; displayName: string | null; avatarUrl?: string | null } | null;
   };
   inviteLink?: string;
@@ -65,6 +77,14 @@ export interface RoomUserLeftPayload {
 export interface RoomMembersChangedPayload {
   roomId: string;
   members: RoomMember[];
+}
+
+export interface RoomQueueChangedPayload {
+  roomId: string;
+  queue: RoomQueueItem[];
+  currentQueueItemId: string | null;
+  source: JoinedRoomPayload['room']['source'];
+  playback: NonNullable<JoinedRoomPayload['room']['playback']>;
 }
 
 export interface SignalData {

@@ -1,19 +1,42 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Avatar, Box, Button, Dialog, DialogContent, IconButton, Stack, Typography } from '@mui/material';
+import { Avatar, Box, Button, Chip, Dialog, DialogContent, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
-import type { RoomMember } from '../types/watch';
+import AdminPanelSettingsRoundedIcon from '@mui/icons-material/AdminPanelSettingsRounded';
+import PersonRemoveRoundedIcon from '@mui/icons-material/PersonRemoveRounded';
+import DragIndicatorRoundedIcon from '@mui/icons-material/DragIndicatorRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import EditRoundedIcon from '@mui/icons-material/EditRounded';
+import PlaylistPlayRoundedIcon from '@mui/icons-material/PlaylistPlayRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import type { RoomMember, RoomQueueItem } from '../types/watch';
 import type { WatchUser } from './AuthProfileDialog';
 
 type Relationship = { self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean };
 
-export const RoomParticipantsDialog = ({ open, onClose, members, currentUser }: {
+export const RoomParticipantsDialog = ({ open, onClose, members, currentUser, localSocketId, queue, currentQueueItemId, canManageQueue, canManageAdmins, onSetAdmin, onKick, onQueueAdd, onQueueUpdate, onQueueRemove, onQueueReorder, onQueueSelect }: {
   open: boolean;
   onClose: () => void;
   members: RoomMember[];
   currentUser: WatchUser | null;
+  localSocketId?: string;
+  queue: RoomQueueItem[];
+  currentQueueItemId: string | null;
+  canManageQueue: boolean;
+  canManageAdmins: boolean;
+  onSetAdmin: (userId: string, admin: boolean) => void;
+  onKick: (socketId: string) => void;
+  onQueueAdd: (url: string) => void;
+  onQueueUpdate: (itemId: string, url: string) => void;
+  onQueueRemove: (itemId: string) => void;
+  onQueueReorder: (itemIds: string[]) => void;
+  onQueueSelect: (itemId: string) => void;
 }) => {
   const people = useMemo(() => [...new Map(members.map((member) => [member.shareId || member.socketId, member])).values()], [members]);
   const [relationships, setRelationships] = useState<Record<string, Relationship>>({});
+  const [newUrl, setNewUrl] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingUrl, setEditingUrl] = useState('');
+  const [draggedId, setDraggedId] = useState<string | null>(null);
 
   const refresh = async () => {
     if (!currentUser) return;
@@ -39,21 +62,52 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser }: 
     if (response.ok) await refresh();
   };
 
-  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.76)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)' } } }}>
+  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" PaperProps={{ sx: { borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.76)', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)' } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)' } } }}>
     <DialogContent sx={{ p: 2.5 }}><Stack spacing={2}>
       <Stack direction="row" alignItems="center"><Typography variant="h6" fontWeight={850}>Участники комнаты</Typography><IconButton onClick={onClose} sx={{ ml: 'auto', color: 'rgba(255,255,255,.75)' }}><CloseRoundedIcon/></IconButton></Stack>
       {people.length ? people.map((person) => {
         const relation = person.shareId ? relationships[person.shareId] : null;
-        const self = relation?.self || person.shareId === currentUser?.shareId;
+        const self = person.socketId === localSocketId || relation?.self || person.shareId === currentUser?.shareId;
         return <Stack key={person.socketId} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ p: 1.2, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}>
-          <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 1, minWidth: 0 }}><Avatar src={person.avatarUrl ?? undefined}>{(person.displayName || person.userName || 'W').slice(0, 1)}</Avatar><Box minWidth={0}><Typography noWrap>{self ? 'Вы' : person.displayName || person.userName || 'Гость'}</Typography>{!person.shareId && <Typography variant="caption" color="rgba(255,255,255,.45)">Без авторизации</Typography>}</Box></Stack>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 1, minWidth: 0 }}><Avatar src={person.avatarUrl ?? undefined}>{(person.displayName || person.userName || 'W').slice(0, 1)}</Avatar><Box minWidth={0}><Stack direction="row" spacing={.6} alignItems="center"><Typography noWrap>{self ? 'Вы' : person.displayName || person.userName || 'Гость'}</Typography>{person.role && person.role !== 'member' && <Chip size="small" label={person.role === 'owner' ? 'Организатор' : 'Админ'} sx={{ height: 20, color: '#fff', bgcolor: 'rgba(90,160,255,.2)' }}/>}</Stack>{!person.shareId && <Typography variant="caption" color="rgba(255,255,255,.45)">Без авторизации</Typography>}</Box></Stack>
           {!self && person.shareId && currentUser && <Stack direction="row" spacing={.5} flexWrap="wrap">
             <Button size="small" onClick={() => void act(person, relation?.following ? 'unfollow' : 'follow')}>{relation?.following ? 'Отписаться' : 'Подписаться'}</Button>
             {relation?.friend ? <Button size="small" sx={{ color: '#ff9ca5' }} onClick={() => void act(person, 'remove-friend')}>Удалить из друзей</Button> : relation?.outgoing ? <Button size="small" disabled>Заявка отправлена</Button> : <Button size="small" onClick={() => void act(person, 'friend')}>{relation?.incoming ? 'Принять' : 'В друзья'}</Button>}
             {Boolean(relation?.incoming) && <Button size="small" onClick={() => void act(person, 'reject')}>Отклонить</Button>}
+            {canManageAdmins && person.userId && person.role !== 'owner' && <Tooltip title={person.role === 'admin' ? 'Снять права администратора' : 'Сделать администратором'}><IconButton size="small" onClick={() => onSetAdmin(person.userId!, person.role !== 'admin')} sx={{ color: person.role === 'admin' ? '#72aaff' : 'rgba(255,255,255,.55)' }}><AdminPanelSettingsRoundedIcon/></IconButton></Tooltip>}
+            {canManageQueue && person.role !== 'owner' && <Tooltip title="Исключить из комнаты"><IconButton size="small" onClick={() => onKick(person.socketId)} sx={{ color: '#ff9ca5' }}><PersonRemoveRoundedIcon/></IconButton></Tooltip>}
           </Stack>}
+          {!self && canManageQueue && !person.shareId && <Tooltip title="Исключить из комнаты"><IconButton size="small" onClick={() => onKick(person.socketId)} sx={{ alignSelf: { xs: 'flex-end', sm: 'center' }, color: '#ff9ca5' }}><PersonRemoveRoundedIcon/></IconButton></Tooltip>}
         </Stack>;
       }) : <Typography color="rgba(255,255,255,.56)">В комнате пока никого</Typography>}
+      <Box sx={{ height: 1, bgcolor: 'rgba(255,255,255,.1)' }}/>
+      <Stack direction="row" spacing={1} alignItems="center"><PlaylistPlayRoundedIcon/><Typography variant="h6" fontWeight={800}>Очередь воспроизведения</Typography></Stack>
+      {queue.length ? <Stack spacing={.7}>{queue.map((item) => {
+        const current = item.id === currentQueueItemId;
+        const editing = item.id === editingId;
+        return <Stack
+          key={item.id}
+          draggable={canManageQueue}
+          onDragStart={() => setDraggedId(item.id)}
+          onDragEnd={() => setDraggedId(null)}
+          onDragOver={(event) => { if (canManageQueue) event.preventDefault(); }}
+          onDrop={() => {
+            if (!draggedId || draggedId === item.id) return;
+            const next = [...queue];
+            const from = next.findIndex((entry) => entry.id === draggedId);
+            const to = next.findIndex((entry) => entry.id === item.id);
+            next.splice(to, 0, next.splice(from, 1)[0]);
+            setDraggedId(null);
+            onQueueReorder(next.map((entry) => entry.id));
+          }}
+          direction="row" spacing={.75} alignItems="center"
+          sx={{ p: .8, borderRadius: '12px', border: `1px solid ${current ? 'rgba(74,220,136,.5)' : 'rgba(255,255,255,.08)'}`, bgcolor: current ? 'rgba(74,220,136,.08)' : 'rgba(255,255,255,.045)' }}
+        >
+          {canManageQueue && <DragIndicatorRoundedIcon sx={{ cursor: 'grab', color: 'rgba(255,255,255,.38)' }}/>} {editing ? <TextField autoFocus size="small" fullWidth value={editingUrl} onChange={(event) => setEditingUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && editingUrl.trim()) { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); } }} sx={{ '& input': { color: '#fff' } }}/> : <Box onClick={() => onQueueSelect(item.id)} sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }}><Typography noWrap fontWeight={current ? 800 : 600}>{item.title || item.mediaUrl || 'Видео'}</Typography><Typography variant="caption" noWrap sx={{ display: 'block', color: 'rgba(255,255,255,.43)' }}>{current ? 'Сейчас воспроизводится' : 'Нажмите для воспроизведения'}</Typography></Box>}
+          {canManageQueue && <><Tooltip title="Изменить ссылку"><IconButton size="small" onClick={() => { setEditingId(item.id); setEditingUrl(item.mediaUrl ?? ''); }} sx={{ color: 'rgba(255,255,255,.7)' }}><EditRoundedIcon fontSize="small"/></IconButton></Tooltip><Tooltip title="Удалить"><IconButton size="small" onClick={() => onQueueRemove(item.id)} sx={{ color: '#ff9ca5' }}><DeleteOutlineRoundedIcon fontSize="small"/></IconButton></Tooltip></>}
+        </Stack>;
+      })}</Stack> : <Typography color="rgba(255,255,255,.52)">Видео не выбрано</Typography>}
+      {canManageQueue && <Stack direction="row" spacing={1}><TextField size="small" fullWidth placeholder="Ссылка на видео" value={newUrl} onChange={(event) => setNewUrl(event.target.value)} sx={{ '& input': { color: '#fff' } }}/><Button startIcon={<AddRoundedIcon/>} disabled={!newUrl.trim()} onClick={() => { onQueueAdd(newUrl.trim()); setNewUrl(''); }}>Добавить</Button></Stack>}
     </Stack></DialogContent>
   </Dialog>;
 };

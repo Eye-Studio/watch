@@ -99,4 +99,41 @@ describe('CinemaRoomService member pruning', () => {
     });
     expect(save).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the owner role stable and advances the server-owned queue', async () => {
+    const store = new Map<string, string>();
+    const client = {
+      get: jest.fn(async (key: string) => store.get(key) ?? null),
+      set: jest.fn(async (key: string, value: string) => { store.set(key, value); return 'OK'; }),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never);
+    const room = {
+      roomId: 'room-queue',
+      ownerUserId: 'owner-user',
+      ownerDeviceId: 'owner-device',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'none' },
+      playback: { positionMs: 0, paused: true, updatedAt: 1 },
+      members: [
+        { deviceId: 'guest-device', socketId: 'guest-socket', deviceType: 'desktop', userId: 'guest-user', joinedAt: 1 },
+      ],
+      queue: [],
+      currentQueueItemId: null,
+      adminUserIds: [],
+    } satisfies CinemaRoom;
+    store.set('cinema:v1:room:room-queue', JSON.stringify(room));
+
+    expect(service.roleFor(room, room.members[0])).toBe('member');
+    await service.setAdmin(room.roomId, 'guest-user', true);
+    const promoted = await service.getRoom(room.roomId);
+    expect(service.roleFor(promoted!, promoted!.members[0])).toBe('admin');
+    await service.addQueueItem(room.roomId, { sourceType: 'url', mediaUrl: 'https://video/one.mp4' });
+    const withSecond = await service.addQueueItem(room.roomId, { sourceType: 'url', mediaUrl: 'https://video/two.mp4' });
+    expect(withSecond?.source.mediaUrl).toBe('https://video/one.mp4');
+    const advanced = await service.advanceQueue(room.roomId, withSecond?.currentQueueItemId ?? undefined);
+    expect(advanced?.source.mediaUrl).toBe('https://video/two.mp4');
+    expect(advanced?.playback.positionMs).toBe(0);
+    expect(advanced?.playback.paused).toBe(false);
+  });
 });

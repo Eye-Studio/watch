@@ -102,6 +102,13 @@ interface MediaControlRequestPayload {
   positionMs: number;
 }
 
+interface RoomRolePayload { roomId: string; userId: string; admin: boolean }
+interface RoomKickPayload { roomId: string; socketId: string }
+interface QueueAddPayload { roomId: string; mediaUrl: string; title?: string }
+interface QueueUpdatePayload extends QueueAddPayload { itemId: string }
+interface QueueItemPayload { roomId: string; itemId: string }
+interface QueueReorderPayload { roomId: string; itemIds: string[] }
+
 interface SocketSession {
   deviceId: string;
   deviceType: DeviceType;
@@ -157,6 +164,14 @@ export class SignalingGateway {
         }
       }
       for (const room of rooms) {
+        if (room.currentQueueItemId && !room.playback.paused && room.source.sourceType === 'url' && (room.source.durationMs ?? 0) > 0) {
+          const base = room.playback.anchorPositionMs ?? room.playback.positionMs;
+          const position = base + (room.playback.anchorStartedAtMs ? Math.max(0, Date.now() - room.playback.anchorStartedAtMs) : 0);
+          if (position >= (room.source.durationMs ?? 0)) {
+            const advanced = await this.cinemaRooms.advanceQueue(room.roomId, room.currentQueueItemId);
+            if (advanced) this.emitQueueChanged(advanced, 'auto-advance');
+          }
+        }
         if (room.persistent) {
           this.emptyRoomSince.delete(room.roomId);
           this.roomCloseRequestedAt.delete(room.roomId);
@@ -216,6 +231,19 @@ export class SignalingGateway {
     });
   }
 
+  private emitQueueChanged(room: CinemaRoom, reason: string) {
+    const state = this.publicRoom(room);
+    this.server.to(room.roomId).emit('room:queue_changed', {
+      roomId: room.roomId, queue: state.queue, currentQueueItemId: state.currentQueueItemId,
+      source: state.source, playback: state.playback, reason,
+    });
+    this.server.to(room.roomId).emit('media:state_changed', {
+      roomId: room.roomId, source: room.source, playback: room.playback,
+      capabilities: this.getPlaybackCapabilities(room.source.sourceType),
+    });
+    this.emitRoomsChanged(`queue-${reason}`, room.roomId);
+  }
+
   private appLinkBase =
     process.env.APP_LINK_BASE ??
     (process.env.PROJECT_WATCH_DOMAIN
@@ -239,6 +267,9 @@ export class SignalingGateway {
     ownerShareId?: string;
     ownerDisplayName?: string | null;
     ownerAvatarUrl?: string | null;
+    adminUserIds?: string[];
+    queue?: CinemaRoom['queue'];
+    currentQueueItemId?: string | null;
   }) {
     const activeMembers = room.members.filter((member) =>
       this.server?.sockets?.sockets.has(member.socketId),
@@ -248,7 +279,9 @@ export class SignalingGateway {
       persistent: Boolean(room.persistent),
       source: room.source,
       playback: room.playback,
-      members: activeMembers,
+      members: activeMembers.map((member) => ({ ...member, role: this.cinemaRooms.roleFor(room as CinemaRoom, member) })),
+      queue: room.queue ?? [],
+      currentQueueItemId: room.currentQueueItemId ?? null,
       owner: room.ownerShareId ? {
         shareId: room.ownerShareId,
         displayName: room.ownerDisplayName ?? null,
@@ -473,7 +506,7 @@ export class SignalingGateway {
           this.emitRoomsChanged('member-profile-updated', previousSession.roomId);
         }
         if (existingRoom?.ownerUserId) await this.accounts.recordRoomVisit(owner.id, existingRoom.ownerUserId);
-        const isRoomCreator = existingRoom?.source.publisherSocketId === client.id || existingRoom?.members[0]?.socketId === client.id;
+        const isRoomCreator = existingRoom?.ownerDeviceId === previousSession.deviceId;
         if (isRoomCreator) {
           const room = await this.cinemaRooms.claimOwnerIfMissing(previousSession.roomId, owner);
           if (room) {
@@ -640,10 +673,8 @@ export class SignalingGateway {
       return;
     }
 
-    if (!updatedRoom.ownerUserId && updatedRoom.members.length === 1 && memberProfile) {
-      const owner = memberProfile;
-      if (owner) updatedRoom = await this.cinemaRooms.claimOwnerIfMissing(roomId, owner) ?? updatedRoom;
-    }
+    // The room owner is immutable. An authenticated guest must never claim an
+    // anonymously created room just because the original owner is offline.
     this.sessions.set(client.id, { ...session, deviceId, deviceType, userName, roomId, userId: memberProfile?.id });
     if (memberProfile?.id) await this.accounts.recordRoomVisit(memberProfile.id, updatedRoom.ownerUserId);
     await this.cinemaRooms.upsertDevice(deviceId, {
@@ -878,12 +909,10 @@ export class SignalingGateway {
       return;
     }
 
-    const isMember = await this.cinemaRooms.isMember(
-      payload.roomId,
-      session.deviceId,
-    );
-    if (!isMember) {
-      this.emitError(client, 'FORBIDDEN', 'Only room members can load media');
+    const existingRoom = await this.cinemaRooms.getRoom(payload.roomId);
+    const actor = existingRoom?.members.find((member) => member.socketId === client.id);
+    if (!existingRoom || !actor || this.cinemaRooms.roleFor(existingRoom, actor) === 'member') {
+      this.emitError(client, 'FORBIDDEN', 'Only room owner or admins can load media');
       return;
     }
 
@@ -912,14 +941,94 @@ export class SignalingGateway {
       return;
     }
 
-    this.server.to(payload.roomId).emit('media:state_changed', {
-      roomId: payload.roomId,
-      source: room.source,
-      playback: room.playback,
-      capabilities: this.getPlaybackCapabilities(room.source.sourceType),
-      byDeviceId: session.deviceId,
-    });
-    this.emitRoomsChanged('source-changed', payload.roomId);
+    this.emitQueueChanged(room, 'source-changed');
+  }
+
+  @SubscribeMessage('room:role_set')
+  async handleRoomRoleSet(@ConnectedSocket() client: Socket, @MessageBody() payload: RoomRolePayload) {
+    const room = await this.cinemaRooms.getRoom(payload.roomId);
+    const actor = room?.members.find((member) => member.socketId === client.id);
+    if (!room || !actor || this.cinemaRooms.roleFor(room, actor) !== 'owner') return this.emitError(client, 'FORBIDDEN', 'Only room owner can change admins');
+    if (!room.members.some((member) => member.userId === payload.userId)) return this.emitError(client, 'USER_NOT_IN_ROOM', 'User is not in room');
+    const updated = await this.cinemaRooms.setAdmin(payload.roomId, payload.userId, payload.admin);
+    if (!updated) return;
+    this.emitRoomMembers(payload.roomId, updated);
+    this.server.to(payload.roomId).emit('room:roles_changed', { roomId: payload.roomId, members: this.publicRoom(updated).members });
+  }
+
+  @SubscribeMessage('room:kick')
+  async handleRoomKick(@ConnectedSocket() client: Socket, @MessageBody() payload: RoomKickPayload) {
+    const room = await this.cinemaRooms.getRoom(payload.roomId);
+    const actor = room?.members.find((member) => member.socketId === client.id);
+    const target = room?.members.find((member) => member.socketId === payload.socketId);
+    if (!room || !actor || !target) return;
+    const actorRole = this.cinemaRooms.roleFor(room, actor);
+    const targetRole = this.cinemaRooms.roleFor(room, target);
+    if (actorRole === 'member' || targetRole === 'owner' || (actorRole === 'admin' && targetRole === 'admin')) return this.emitError(client, 'FORBIDDEN', 'You cannot kick this participant');
+    const updated = await this.cinemaRooms.removeMemberBySocket(payload.roomId, target.socketId);
+    const targetSocket = this.server.sockets.sockets.get(target.socketId);
+    if (targetSocket) {
+      await targetSocket.leave(payload.roomId);
+      targetSocket.emit('room:kicked', { roomId: payload.roomId });
+    }
+    const targetSession = this.sessions.get(target.socketId);
+    if (targetSession) {
+      this.sessions.set(target.socketId, { ...targetSession, roomId: undefined });
+      await this.cinemaRooms.upsertDevice(targetSession.deviceId, { deviceType: targetSession.deviceType, state: 'idle', roomId: null, socketId: target.socketId });
+    }
+    if (updated) this.emitRoomMembers(payload.roomId, updated);
+    this.emitRoomsChanged('member-kicked', payload.roomId);
+  }
+
+  private async queueActor(client: Socket, roomId: string, requireManager: boolean) {
+    const room = await this.cinemaRooms.getRoom(roomId);
+    const member = room?.members.find((entry) => entry.socketId === client.id);
+    if (!room || !member || (requireManager && this.cinemaRooms.roleFor(room, member) === 'member')) return null;
+    return { room, member };
+  }
+
+  @SubscribeMessage('room:queue_add')
+  async handleQueueAdd(@ConnectedSocket() client: Socket, @MessageBody() payload: QueueAddPayload) {
+    const actor = await this.queueActor(client, payload.roomId, true);
+    if (!actor || !payload.mediaUrl?.trim()) return this.emitError(client, 'FORBIDDEN', 'Only room owner or admins can edit queue');
+    const room = await this.cinemaRooms.addQueueItem(payload.roomId, { sourceType: 'url', mediaUrl: payload.mediaUrl.trim(), title: payload.title?.trim() || payload.mediaUrl.trim(), addedByUserId: actor.member.userId });
+    if (room) this.emitQueueChanged(room, 'add');
+  }
+
+  @SubscribeMessage('room:queue_update')
+  async handleQueueUpdate(@ConnectedSocket() client: Socket, @MessageBody() payload: QueueUpdatePayload) {
+    if (!await this.queueActor(client, payload.roomId, true) || !payload.mediaUrl?.trim()) return this.emitError(client, 'FORBIDDEN', 'Only room owner or admins can edit queue');
+    const room = await this.cinemaRooms.updateQueueItem(payload.roomId, payload.itemId, { mediaUrl: payload.mediaUrl.trim(), title: payload.title?.trim() || payload.mediaUrl.trim() });
+    if (room) this.emitQueueChanged(room, 'update');
+  }
+
+  @SubscribeMessage('room:queue_remove')
+  async handleQueueRemove(@ConnectedSocket() client: Socket, @MessageBody() payload: QueueItemPayload) {
+    if (!await this.queueActor(client, payload.roomId, true)) return this.emitError(client, 'FORBIDDEN', 'Only room owner or admins can edit queue');
+    const room = await this.cinemaRooms.removeQueueItem(payload.roomId, payload.itemId);
+    if (room) this.emitQueueChanged(room, 'remove');
+  }
+
+  @SubscribeMessage('room:queue_reorder')
+  async handleQueueReorder(@ConnectedSocket() client: Socket, @MessageBody() payload: QueueReorderPayload) {
+    if (!await this.queueActor(client, payload.roomId, true)) return this.emitError(client, 'FORBIDDEN', 'Only room owner or admins can edit queue');
+    const room = await this.cinemaRooms.reorderQueue(payload.roomId, payload.itemIds);
+    if (room) this.emitQueueChanged(room, 'reorder');
+  }
+
+  @SubscribeMessage('room:queue_select')
+  async handleQueueSelect(@ConnectedSocket() client: Socket, @MessageBody() payload: QueueItemPayload) {
+    if (!await this.queueActor(client, payload.roomId, false)) return this.emitError(client, 'FORBIDDEN', 'Only room members can select video');
+    const room = await this.cinemaRooms.selectQueueItem(payload.roomId, payload.itemId);
+    if (room) this.emitQueueChanged(room, 'select');
+  }
+
+  @SubscribeMessage('room:queue_ended')
+  async handleQueueEnded(@ConnectedSocket() client: Socket, @MessageBody() payload: QueueItemPayload) {
+    const actor = await this.queueActor(client, payload.roomId, false);
+    if (!actor || actor.room.currentQueueItemId !== payload.itemId || actor.room.playback.paused) return;
+    const room = await this.cinemaRooms.advanceQueue(payload.roomId, payload.itemId);
+    if (room) this.emitQueueChanged(room, 'ended');
   }
 
   private async handleTransportAction(

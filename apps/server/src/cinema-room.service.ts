@@ -33,6 +33,18 @@ export interface RoomMember {
   joinedAt: number;
 }
 
+export type RoomMemberRole = 'owner' | 'admin' | 'member';
+
+export interface RoomQueueItem {
+  id: string;
+  sourceType: SourceType;
+  mediaUrl?: string;
+  durationMs?: number;
+  title?: string;
+  addedAt: number;
+  addedByUserId?: string;
+}
+
 export interface CinemaRoom {
   roomId: string;
   inviteToken?: string;
@@ -45,6 +57,9 @@ export interface CinemaRoom {
   ownerShareId?: string;
   ownerDisplayName?: string | null;
   ownerAvatarUrl?: string | null;
+  adminUserIds?: string[];
+  queue?: RoomQueueItem[];
+  currentQueueItemId?: string | null;
   preview?: { dataUrl: string; updatedAt: number; publisherSocketId?: string };
   source: RoomSourceState;
   playback: RoomPlaybackState;
@@ -113,6 +128,23 @@ export class CinemaRoomService {
     return JSON.parse(raw) as T;
   }
 
+  private normalizeRoom(room: CinemaRoom) {
+    room.adminUserIds ??= [];
+    if (!room.queue) {
+      room.queue = room.source.sourceType === 'url' && room.source.mediaUrl ? [{
+        id: `legacy-${room.roomId}`,
+        sourceType: 'url',
+        mediaUrl: room.source.mediaUrl,
+        durationMs: room.source.durationMs,
+        title: room.source.mediaUrl,
+        addedAt: room.createdAt,
+        addedByUserId: room.ownerUserId,
+      }] : [];
+    }
+    if (room.currentQueueItemId === undefined) room.currentQueueItemId = room.queue[0]?.id ?? null;
+    return room;
+  }
+
   private async saveRoomState(room: CinemaRoom) {
     const client = this.redisService.getClient();
     const serialized = JSON.stringify(room);
@@ -175,6 +207,7 @@ export class CinemaRoomService {
       ownerShareId: params.ownerShareId,
       ownerDisplayName: params.ownerDisplayName,
       ownerAvatarUrl: params.ownerAvatarUrl,
+      adminUserIds: [],
       source: {
         sourceType: params.sourceType,
         mediaUrl: params.mediaUrl,
@@ -190,6 +223,18 @@ export class CinemaRoomService {
       },
       members: [],
     };
+    if (params.sourceType === 'url' && params.mediaUrl) {
+      const item: RoomQueueItem = {
+        id: this.roomToken(), sourceType: 'url', mediaUrl: params.mediaUrl,
+        durationMs: params.durationMs, title: params.mediaUrl, addedAt: now,
+        addedByUserId: params.ownerUserId,
+      };
+      room.queue = [item];
+      room.currentQueueItemId = item.id;
+    } else {
+      room.queue = [];
+      room.currentQueueItemId = null;
+    }
 
     await this.saveRoomState(room);
     await this.saveInviteMapping(inviteToken, roomId, room.persistent);
@@ -199,7 +244,8 @@ export class CinemaRoomService {
 
   async getRoom(roomId: string) {
     const raw = await this.redisService.getClient().get(this.roomKey(roomId));
-    return this.parseJson<CinemaRoom>(raw);
+    const room = this.parseJson<CinemaRoom>(raw);
+    return room ? this.normalizeRoom(room) : null;
   }
 
   async claimOwnerIfMissing(roomId: string, owner: { id: string; shareId: string; displayName: string | null; avatarUrl?: string | null }) {
@@ -236,7 +282,7 @@ export class CinemaRoomService {
         for (const raw of rawRooms) {
           const room = this.parseJson<CinemaRoom>(raw);
           if (room) {
-            rooms.push(room);
+            rooms.push(this.normalizeRoom(room));
           }
         }
       }
@@ -482,6 +528,18 @@ export class CinemaRoomService {
       durationMs: source.durationMs,
       publisherSocketId: source.publisherSocketId,
     };
+    if (source.sourceType === 'url' && source.mediaUrl) {
+      const current = room.queue?.find((item) => item.id === room.currentQueueItemId);
+      if (current) {
+        Object.assign(current, { sourceType: 'url' as const, mediaUrl: source.mediaUrl, durationMs: source.durationMs, title: current.title || source.mediaUrl });
+      } else {
+        const item: RoomQueueItem = { id: this.roomToken(), sourceType: 'url', mediaUrl: source.mediaUrl, durationMs: source.durationMs, title: source.mediaUrl, addedAt: now };
+        room.queue = [...(room.queue ?? []), item];
+        room.currentQueueItemId = item.id;
+      }
+    } else {
+      room.currentQueueItemId = null;
+    }
     room.playback = {
       positionMs: 0,
       paused: !startsPlaying,
@@ -520,9 +578,120 @@ export class CinemaRoomService {
     const room = await this.getRoom(roomId);
     if (!room || !Number.isFinite(durationMs) || durationMs <= 0) return room;
     room.source.durationMs = Math.round(durationMs);
+    const current = room.queue?.find((item) => item.id === room.currentQueueItemId);
+    if (current) current.durationMs = Math.round(durationMs);
     room.updatedAt = Date.now();
     await this.saveRoom(room);
     return room;
+  }
+
+  roleFor(room: CinemaRoom, member: Pick<RoomMember, 'deviceId' | 'userId'>): RoomMemberRole {
+    if ((room.ownerUserId && member.userId === room.ownerUserId) || member.deviceId === room.ownerDeviceId) return 'owner';
+    if (member.userId && room.adminUserIds?.includes(member.userId)) return 'admin';
+    return 'member';
+  }
+
+  async setAdmin(roomId: string, userId: string, enabled: boolean) {
+    const room = await this.getRoom(roomId);
+    if (!room || userId === room.ownerUserId) return room;
+    const admins = new Set(room.adminUserIds ?? []);
+    if (enabled) admins.add(userId); else admins.delete(userId);
+    room.adminUserIds = [...admins];
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  async addQueueItem(roomId: string, item: Omit<RoomQueueItem, 'id' | 'addedAt'>) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const created: RoomQueueItem = { ...item, id: this.roomToken(), addedAt: Date.now() };
+    room.queue = [...(room.queue ?? []), created];
+    if (!room.currentQueueItemId) this.applyQueueItem(room, created);
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  async updateQueueItem(roomId: string, itemId: string, patch: Pick<RoomQueueItem, 'mediaUrl' | 'title'>) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const item = room.queue?.find((entry) => entry.id === itemId);
+    if (!item) return room;
+    item.mediaUrl = patch.mediaUrl;
+    item.title = patch.title || patch.mediaUrl;
+    item.durationMs = undefined;
+    if (room.currentQueueItemId === itemId) this.applyQueueItem(room, item);
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  async reorderQueue(roomId: string, itemIds: string[]) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const byId = new Map((room.queue ?? []).map((item) => [item.id, item]));
+    if (itemIds.length !== byId.size || new Set(itemIds).size !== byId.size || itemIds.some((id) => !byId.has(id))) return room;
+    room.queue = itemIds.map((id) => byId.get(id)!);
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  async selectQueueItem(roomId: string, itemId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const item = room.queue?.find((entry) => entry.id === itemId);
+    if (!item) return room;
+    this.applyQueueItem(room, item);
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  async removeQueueItem(roomId: string, itemId: string) {
+    const room = await this.getRoom(roomId);
+    if (!room) return null;
+    const queue = room.queue ?? [];
+    const removedIndex = queue.findIndex((item) => item.id === itemId);
+    if (removedIndex < 0) return room;
+    const removingCurrent = room.currentQueueItemId === itemId;
+    room.queue = queue.filter((item) => item.id !== itemId);
+    if (removingCurrent) {
+      const next = room.queue[Math.min(removedIndex, room.queue.length - 1)];
+      if (next) this.applyQueueItem(room, next); else this.applyEmptySource(room);
+    }
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  async advanceQueue(roomId: string, expectedItemId?: string) {
+    const room = await this.getRoom(roomId);
+    if (!room || (expectedItemId && room.currentQueueItemId !== expectedItemId)) return room;
+    const queue = room.queue ?? [];
+    const currentIndex = queue.findIndex((item) => item.id === room.currentQueueItemId);
+    const next = currentIndex >= 0 ? queue[currentIndex + 1] : queue[0];
+    if (next) this.applyQueueItem(room, next); else {
+      room.playback = { ...room.playback, positionMs: room.source.durationMs ?? room.playback.positionMs, paused: true, anchorStartedAtMs: null, anchorPositionMs: null, updatedAt: Date.now() };
+    }
+    room.updatedAt = Date.now();
+    await this.saveRoomState(room);
+    return room;
+  }
+
+  private applyQueueItem(room: CinemaRoom, item: RoomQueueItem) {
+    const now = Date.now();
+    room.currentQueueItemId = item.id;
+    room.source = { sourceType: item.sourceType, mediaUrl: item.mediaUrl, durationMs: item.durationMs };
+    room.playback = { positionMs: 0, paused: false, anchorStartedAtMs: now, anchorPositionMs: 0, updatedAt: now };
+  }
+
+  private applyEmptySource(room: CinemaRoom) {
+    const now = Date.now();
+    room.currentQueueItemId = null;
+    room.source = { sourceType: 'none' };
+    room.playback = { positionMs: 0, paused: true, anchorStartedAtMs: null, anchorPositionMs: null, updatedAt: now };
   }
 
   async registerWaiter(params: {

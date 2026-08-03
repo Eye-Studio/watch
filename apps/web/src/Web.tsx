@@ -39,6 +39,7 @@ import { useAppUiStore } from './stores/useAppUiStore';
 import { lightTheme } from './theme/watchTheme';
 import type {
   RoomMember,
+  RoomQueueItem,
   SourceType,
 } from './types/watch';
 import {
@@ -196,6 +197,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomInviteLink, setRoomInviteLink] = useState<string | null>(null);
   const [roomPersistent, setRoomPersistent] = useState(false);
   const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null; avatarUrl?: string | null } | null>(null);
+  const [roomQueue, setRoomQueue] = useState<RoomQueueItem[]>([]);
+  const [currentQueueItemId, setCurrentQueueItemId] = useState<string | null>(null);
   const [roomOwnerRelationship, setRoomOwnerRelationship] = useState<{ self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean } | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [roomParticipantsOpen, setRoomParticipantsOpen] = useState(false);
@@ -916,6 +919,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setRoomPersistent(false);
     setRoomOwner(null);
     setRoomOwnerRelationship(null);
+    setRoomQueue([]);
+    setCurrentQueueItemId(null);
     setSourceType(null);
     setSourceMediaUrl(null);
     setUrlAutoplayOnMount(false);
@@ -1609,6 +1614,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setRoomOwner,
     setRoomMemberSocketIds,
     setRoomMembers,
+    setRoomQueue,
+    setCurrentQueueItemId,
     setSourceType,
     setSourceMediaUrl,
     setSourcePublisherSocketId,
@@ -2007,6 +2014,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 onPause={() => {
                   logUrlPlaybackDebug('video:event:pause');
                 }}
+                onEnded={() => {
+                  if (roomId && currentQueueItemId) socketRef.current?.emit('room:queue_ended', { roomId, itemId: currentQueueItemId });
+                }}
                 onProgress={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:progress');
                   updateBufferedPlayback(event.currentTarget);
@@ -2109,7 +2119,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 alignItems="center"
                 justifyContent="center"
               >
-                <WatchLoader label="Waiting for stream" logoSize={156} />
+                <WatchLoader label={sourceType === 'none' ? 'Видео не выбрано' : 'Waiting for stream'} logoSize={156} />
               </Stack>
             )}
             {videoAdjustOsd && (
@@ -2284,7 +2294,24 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         </Box>
       )}
       {roomId && <ParticipantAudio peerIds={roomMemberSocketIds} remoteStreams={participantMedia.remoteStreams} muted={participantsMutedForMe}/>}
-      <RoomParticipantsDialog open={roomParticipantsOpen} onClose={() => setRoomParticipantsOpen(false)} members={roomMembers} currentUser={authUser}/>
+      <RoomParticipantsDialog
+        open={roomParticipantsOpen}
+        onClose={() => setRoomParticipantsOpen(false)}
+        members={roomMembers}
+        currentUser={authUser}
+        localSocketId={socketRef.current?.id}
+        queue={roomQueue}
+        currentQueueItemId={currentQueueItemId}
+        canManageQueue={['owner', 'admin'].includes(roomMembers.find((member) => member.socketId === socketRef.current?.id)?.role ?? '')}
+        canManageAdmins={roomMembers.find((member) => member.socketId === socketRef.current?.id)?.role === 'owner'}
+        onSetAdmin={(userId, admin) => socketRef.current?.emit('room:role_set', { roomId, userId, admin })}
+        onKick={(socketId) => socketRef.current?.emit('room:kick', { roomId, socketId })}
+        onQueueAdd={(mediaUrl) => socketRef.current?.emit('room:queue_add', { roomId, mediaUrl })}
+        onQueueUpdate={(itemId, mediaUrl) => socketRef.current?.emit('room:queue_update', { roomId, itemId, mediaUrl })}
+        onQueueRemove={(itemId) => socketRef.current?.emit('room:queue_remove', { roomId, itemId })}
+        onQueueReorder={(itemIds) => socketRef.current?.emit('room:queue_reorder', { roomId, itemIds })}
+        onQueueSelect={(itemId) => socketRef.current?.emit('room:queue_select', { roomId, itemId })}
+      />
       <AuthProfileDialog
         open={authDialogOpen}
         onClose={() => setAuthDialogOpen(false)}
