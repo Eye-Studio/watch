@@ -50,6 +50,10 @@ interface RoomLeavePayload {
   roomId?: string;
 }
 
+interface RoomClosePayload {
+  roomId?: string;
+}
+
 interface WaiterRegisterPayload {
   deviceId: string;
   deviceType: DeviceType;
@@ -121,6 +125,7 @@ export class SignalingGateway {
   private sessions = new Map<string, SocketSession>();
   private previewCaptures = new Map<string, Promise<void>>();
   private emptyRoomSince = new Map<string, number>();
+  private roomCloseRequestedAt = new Map<string, number>();
   private emptyRoomSweepTimer: NodeJS.Timeout | null = null;
   private emptyRoomSweepRunning = false;
 
@@ -143,25 +148,36 @@ export class SignalingGateway {
       const rooms = await this.cinemaRooms.listRooms();
       const existingRoomIds = new Set(rooms.map((room) => room.roomId));
       for (const trackedRoomId of this.emptyRoomSince.keys()) {
-        if (!existingRoomIds.has(trackedRoomId)) this.emptyRoomSince.delete(trackedRoomId);
+        if (!existingRoomIds.has(trackedRoomId)) {
+          this.emptyRoomSince.delete(trackedRoomId);
+          this.roomCloseRequestedAt.delete(trackedRoomId);
+        }
       }
       for (const room of rooms) {
         if (room.persistent) {
           this.emptyRoomSince.delete(room.roomId);
+          this.roomCloseRequestedAt.delete(room.roomId);
+          continue;
+        }
+        if (!room.everOccupied && room.members.length === 0) {
+          this.emptyRoomSince.delete(room.roomId);
+          this.roomCloseRequestedAt.delete(room.roomId);
           continue;
         }
         const activeRoomSockets = this.server.sockets.adapter.rooms.get(room.roomId);
         if (activeRoomSockets?.size) {
           this.emptyRoomSince.delete(room.roomId);
+          this.roomCloseRequestedAt.delete(room.roomId);
           continue;
         }
-        const emptySince = this.emptyRoomSince.get(room.roomId) ?? Date.now();
+        const emptySince = this.emptyRoomSince.get(room.roomId) ?? this.roomCloseRequestedAt.get(room.roomId) ?? Date.now();
         this.emptyRoomSince.set(room.roomId, emptySince);
         if (Date.now() - emptySince < 10_000) continue;
         console.info('[RoomLifecycle] close:empty-timeout', { roomId: room.roomId, emptyForMs: Date.now() - emptySince });
         await this.cinemaRooms.closeRoom(room.roomId);
         this.emitRoomsChanged('room-closed', room.roomId);
         this.emptyRoomSince.delete(room.roomId);
+        this.roomCloseRequestedAt.delete(room.roomId);
       }
     } finally {
       this.emptyRoomSweepRunning = false;
@@ -683,6 +699,20 @@ export class SignalingGateway {
         socketId: client.id,
       });
     }
+  }
+
+  @SubscribeMessage('room:close')
+  async handleRoomCloseRequest(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: RoomClosePayload,
+  ) {
+    const session = this.sessions.get(client.id);
+    const roomId = payload.roomId ?? session?.roomId;
+    if (!session || !roomId || session.roomId !== roomId) return;
+    const room = await this.cinemaRooms.getRoom(roomId);
+    if (!room || room.persistent || !room.members.some((member) => member.socketId === client.id)) return;
+    this.roomCloseRequestedAt.set(roomId, Date.now());
+    console.info('[RoomLifecycle] close:client-requested', { roomId, socketId: client.id, deviceId: session.deviceId });
   }
 
   @SubscribeMessage('waiter:register')

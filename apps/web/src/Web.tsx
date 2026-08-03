@@ -294,6 +294,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [roomId]);
 
   useEffect(() => {
+    const handlePageHide = (event: PageTransitionEvent) => {
+      if (event.persisted || !roomId || roomPersistent) return;
+      socketRef.current?.emit('room:close', { roomId });
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [roomId, roomPersistent]);
+
+  useEffect(() => {
     if (!authUser || !socketRef.current?.connected) return;
     socketRef.current.emit('device:register', {
       deviceId,

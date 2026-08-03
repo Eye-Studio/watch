@@ -47,6 +47,7 @@ export interface CinemaRoom {
   source: RoomSourceState;
   playback: RoomPlaybackState;
   members: RoomMember[];
+  everOccupied?: boolean;
 }
 
 export interface DevicePresence {
@@ -335,6 +336,7 @@ export class CinemaRoomService {
       ...member,
       joinedAt: now,
     });
+    room.everOccupied = true;
     room.updatedAt = now;
     await this.saveRoom(room);
 
