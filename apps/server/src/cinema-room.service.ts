@@ -271,6 +271,7 @@ export class CinemaRoomService {
         playback: room.playback,
         onlineMembers: onlineMembers.length,
         currentDevicePresent: Boolean(currentDeviceId && onlineMembers.some((member) => member.deviceId === currentDeviceId)),
+        closingAt: !room.persistent && room.everOccupied && onlineMembers.length === 0 ? room.updatedAt + 3_000 : null,
         previewUrl: room.preview?.dataUrl ?? null,
         updatedAt: room.updatedAt,
       };

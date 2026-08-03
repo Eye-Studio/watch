@@ -33,7 +33,7 @@ interface LandingCardProps {
   }>;
 }
 
-type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; currentDevicePresent?: boolean; previewUrl?: string | null };
+type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; currentDevicePresent?: boolean; previewUrl?: string | null; closingAt?: number | null };
 
 const StoreBadgeIconBox: React.FC<React.PropsWithChildren<{ scale?: number }>> = ({ children, scale = 1 }) => (
   <Box
@@ -326,7 +326,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.5}>{({ mine: 'На моём устройстве', friend: 'Комната с другом', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]}</Typography>
                 {room.currentDevicePresent
                   ? <Typography variant="caption" sx={{ display: 'block', mt: 1.5, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
-                  : <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>}
+                  : room.closingAt && room.closingAt > Date.now()
+                    ? <Typography variant="caption" sx={{ display: 'block', mt: 1.5, color: 'rgba(255,255,255,.55)', fontWeight: 800 }}>Закрывается…</Typography>
+                    : <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>}
               </Box>
             </Paper>)}
           </Box>

@@ -85,6 +85,7 @@ type DiscoveryRoom = {
     anchorPositionMs?: number | null;
     updatedAt: number;
   };
+  closingAt?: number | null;
 };
 
 const getDiscoveryPlaybackPosition = (room: DiscoveryRoom, now: number) => {
@@ -1753,6 +1754,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     const isLive = room.sourceType === 'webrtc_camera';
                     const withHours = durationMs >= 3_600_000;
                     const progress = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+                    const closing = Boolean(room.closingAt && room.closingAt > discoveryClock);
                     return <Paper key={room.roomId} elevation={0} sx={{ position: 'relative', display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, pb: 1.25, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
                     <Box sx={{ position: 'relative', width: '100%', aspectRatio: '16 / 9', bgcolor: 'rgba(0,0,0,.34)', backgroundImage: room.previewUrl ? `url(${room.previewUrl})` : 'linear-gradient(135deg, rgba(73,95,130,.28), rgba(8,10,15,.72))', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '9px' }}>
                       <Stack direction="row" spacing={.35} alignItems="center" sx={{ position: 'absolute', right: 5, top: 5, px: .65, py: .2, borderRadius: 999, bgcolor: 'rgba(4,7,11,.72)', backdropFilter: 'blur(8px)' }}><GroupsRoundedIcon sx={{ fontSize: 14 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography></Stack>
@@ -1772,10 +1774,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                       </Stack>
                       {room.currentDevicePresent
                         ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
-                        : null}
+                        : closing ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: 'rgba(255,255,255,.58)', fontWeight: 800 }}>Закрывается…</Typography> : null}
                     </Box>
                     {!room.currentDevicePresent && <Button
-                      disabled={!room.inviteToken}
+                      disabled={!room.inviteToken || closing}
                       size="small"
                       onClick={() => {
                         if (!room.inviteToken) return;

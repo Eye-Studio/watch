@@ -8,6 +8,13 @@ export class AccountsService {
   constructor(private readonly redis: RedisService) {}
   private userKey(id: string) { return `cinema:v1:user:${id}`; }
   private deviceKey(userId: string) { return `cinema:v1:user:${userId}:devices`; }
+  private notificationsKey(userId: string) { return `cinema:v1:user:${userId}:notifications-unread`; }
+
+  private async notify(userId: string, type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected', actorId: string) {
+    const client = this.redis.getClient();
+    await client.lPush(this.notificationsKey(userId), JSON.stringify({ id: randomUUID(), type, actorId, createdAt: Date.now() }));
+    await client.lTrim(this.notificationsKey(userId), 0, 99);
+  }
 
   async findOrCreate(provider: string, providerUserId: string, profile: Partial<UserProfile>) {
     const client = this.redis.getClient();
@@ -79,11 +86,13 @@ export class AccountsService {
     if (!target) throw new NotFoundException('User not found');
     if (target.id === userId) throw new BadRequestException('Cannot follow yourself');
     const client = this.redis.getClient();
+    if (await client.sIsMember(`cinema:v1:user:${userId}:following`, target.id)) return target;
     await client.multi()
       .sAdd(`cinema:v1:user:${userId}:following`, target.id)
       .sAdd(`cinema:v1:user:${target.id}:followers`, userId)
       .sAdd(`cinema:v1:user:${target.id}:unread-followers`, userId)
       .exec();
+    await this.notify(target.id, 'followed', userId);
     return target;
   }
 
@@ -129,6 +138,7 @@ export class AccountsService {
     if (!target) throw new NotFoundException('User not found');
     if (target.id === userId) throw new BadRequestException('Cannot friend yourself');
     if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friends`, target.id)) return { status: 'friends' };
+    if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friend-outgoing`, target.id)) return { status: 'outgoing_pending' };
     if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friend-incoming`, target.id)) {
       await this.acceptFriend(userId, target.id);
       return { status: 'friends' };
@@ -138,6 +148,7 @@ export class AccountsService {
       .sAdd(`cinema:v1:user:${target.id}:friend-incoming`, userId)
       .sAdd(`cinema:v1:user:${target.id}:unread-friend-requests`, userId)
       .exec();
+    await this.notify(target.id, 'friend_request', userId);
     return { status: 'outgoing_pending' };
   }
 
@@ -149,14 +160,18 @@ export class AccountsService {
     tx.sRem(`cinema:v1:user:${userId}:unread-friend-requests`, senderId);
     tx.sAdd(`cinema:v1:user:${userId}:friends`, senderId).sAdd(`cinema:v1:user:${senderId}:friends`, userId);
     await tx.exec();
+    await this.notify(senderId, 'friend_accepted', userId);
   }
 
   async rejectFriend(userId: string, senderId: string) {
+    const incomingKey = `cinema:v1:user:${userId}:friend-incoming`;
+    const existed = await this.redis.getClient().sIsMember(incomingKey, senderId);
     await this.redis.getClient().multi()
-      .sRem(`cinema:v1:user:${userId}:friend-incoming`, senderId)
+      .sRem(incomingKey, senderId)
       .sRem(`cinema:v1:user:${senderId}:friend-outgoing`, userId)
       .sRem(`cinema:v1:user:${userId}:unread-friend-requests`, senderId)
       .exec();
+    if (existed) await this.notify(senderId, 'friend_rejected', userId);
   }
 
   async rejectFriendByShareId(userId: string, shareId: string) {
@@ -175,14 +190,8 @@ export class AccountsService {
   }
 
   async socialUnread(userId: string) {
-    const client = this.redis.getClient();
-    const hasViewedSocial = Boolean(await client.get(`cinema:v1:user:${userId}:social-viewed`));
-    const [followers, friendRequests, visitors] = await Promise.all([
-      client.sCard(`cinema:v1:user:${userId}:${hasViewedSocial ? 'unread-followers' : 'followers'}`),
-      client.sCard(`cinema:v1:user:${userId}:${hasViewedSocial ? 'unread-friend-requests' : 'friend-incoming'}`),
-      client.sCard(`cinema:v1:user:${userId}:${hasViewedSocial ? 'unread-visitors' : 'visitors'}`),
-    ]);
-    return { followers, friendRequests, visitors, total: followers + friendRequests + visitors };
+    const total = await this.redis.getClient().lLen(this.notificationsKey(userId));
+    return { total };
   }
 
   async markSocialRead(userId: string) {
@@ -191,6 +200,7 @@ export class AccountsService {
       `cinema:v1:user:${userId}:unread-followers`,
       `cinema:v1:user:${userId}:unread-friend-requests`,
       `cinema:v1:user:${userId}:unread-visitors`,
+      this.notificationsKey(userId),
     ]);
     await client.set(`cinema:v1:user:${userId}:social-viewed`, String(Date.now()));
     await client.set(`cinema:v1:user:${userId}:social-read-grace`, '1', { EX: 2 * 60 });
@@ -198,19 +208,28 @@ export class AccountsService {
 
   async social(userId: string) {
     const client = this.redis.getClient();
-    const [followingIds, followerIds, friendIds, incomingIds, outgoingIds, visitedIds, visitorIds] = await Promise.all([
+    const [followingIds, followerIds, friendIds, incomingIds, outgoingIds, visitedIds, visitorIds, notificationRows] = await Promise.all([
       client.sMembers(`cinema:v1:user:${userId}:following`),
       client.sMembers(`cinema:v1:user:${userId}:followers`),
       client.sMembers(`cinema:v1:user:${userId}:friends`),
       client.sMembers(`cinema:v1:user:${userId}:friend-incoming`), client.sMembers(`cinema:v1:user:${userId}:friend-outgoing`),
       client.zRange(`cinema:v1:user:${userId}:visited`, 0, 99, { REV: true }),
       client.zRange(`cinema:v1:user:${userId}:visitors`, 0, 99, { REV: true }),
+      client.lRange(this.notificationsKey(userId), 0, 99),
     ]);
     const load = (ids: string[]) => Promise.all(ids.map((id) => this.getUser(id))).then((v) => v.filter(Boolean));
+    const notifications = await Promise.all(notificationRows.map(async (raw) => {
+      try {
+        const event = JSON.parse(raw) as { id: string; type: string; actorId: string; createdAt: number };
+        const actor = await this.getUser(event.actorId);
+        return actor ? { id: event.id, type: event.type, createdAt: event.createdAt, actor } : null;
+      } catch { return null; }
+    }));
     return {
       following: await load(followingIds), followers: await load(followerIds), friends: await load(friendIds),
       incoming: await load(incomingIds), outgoing: await load(outgoingIds),
       visited: await load(visitedIds), visitors: await load(visitorIds),
+      notifications: notifications.filter(Boolean),
     };
   }
 }
