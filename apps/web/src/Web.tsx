@@ -334,12 +334,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       .then((relationship) => { if (!cancelled && relationship) setRoomOwnerRelationship(relationship); });
     return () => { cancelled = true; };
   }, [authUser, roomOwner]);
-  const showRoomOwnerActions = Boolean(roomOwner && roomOwner.shareId !== authUser?.shareId && !roomOwnerRelationship?.self);
+  const showRoomOwnerActions = Boolean(roomId && roomOwner && roomOwner.shareId !== authUser?.shareId && !roomOwnerRelationship?.self);
   const roomOwnerActions = showRoomOwnerActions ? <>
     <Typography variant="caption" sx={{ alignSelf: 'center', color: 'rgba(255,255,255,.68)', whiteSpace: 'nowrap' }}>Хозяин: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
     {!roomOwnerRelationship?.following && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Подписаться</Button>}
     {!roomOwnerRelationship?.friend && !roomOwnerRelationship?.outgoing && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>{roomOwnerRelationship?.incoming ? 'Принять' : 'В друзья'}</Button>}
-    {roomOwnerRelationship?.incoming && <Button size="small" color="inherit" onClick={() => void rejectRoomOwnerFriendRequest()}>Отклонить</Button>}
+    {Boolean(roomOwnerRelationship?.incoming) && <Button size="small" color="inherit" onClick={() => void rejectRoomOwnerFriendRequest()}>Отклонить</Button>}
     {roomOwnerRelationship?.friend && <Button size="small" color="inherit" onClick={() => void removeRoomOwnerFriend()}>Удалить из друзей</Button>}
   </> : null;
   const hasPlayableSource = sourceType !== null && sourceType !== 'none';
@@ -781,6 +781,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setRoomId(null);
     setRoomInviteLink(null);
     setRoomPersistent(false);
+    setRoomOwner(null);
+    setRoomOwnerRelationship(null);
     setSourceType(null);
     setSourceMediaUrl(null);
     setUrlAutoplayOnMount(false);
