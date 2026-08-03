@@ -41,6 +41,7 @@ export interface CinemaRoom {
   createdAt: number;
   updatedAt: number;
   ownerUserId?: string;
+  ownerDeviceId?: string;
   ownerShareId?: string;
   ownerDisplayName?: string | null;
   ownerAvatarUrl?: string | null;
@@ -151,6 +152,7 @@ export class CinemaRoomService {
     persistent?: boolean;
     deleteCode?: string | null;
     ownerUserId?: string;
+    ownerDeviceId?: string;
     ownerShareId?: string;
     ownerDisplayName?: string | null;
     ownerAvatarUrl?: string | null;
@@ -169,6 +171,7 @@ export class CinemaRoomService {
       createdAt: now,
       updatedAt: now,
       ownerUserId: params.ownerUserId,
+      ownerDeviceId: params.ownerDeviceId,
       ownerShareId: params.ownerShareId,
       ownerDisplayName: params.ownerDisplayName,
       ownerAvatarUrl: params.ownerAvatarUrl,
@@ -269,8 +272,9 @@ export class CinemaRoomService {
       });
       const relatedMember = onlineMembers.find((member) => member.resolvedUserId && visibleOwners.has(member.resolvedUserId));
       const ownDevicePresent = onlineMembers.some((member) => ownDeviceIds.has(member.deviceId));
+      const ownedByDevice = Boolean(room.ownerDeviceId && ownDeviceIds.has(room.ownerDeviceId));
       const ownerIsVisible = Boolean(room.ownerUserId && visibleOwners.has(room.ownerUserId));
-      if (!ownerIsVisible && !relatedMember && !ownDevicePresent) return null;
+      if (!ownerIsVisible && !relatedMember && !ownDevicePresent && !ownedByDevice) return null;
       const effectiveOwnerUserId = room.ownerUserId ?? relatedMember?.resolvedUserId;
       const effectiveOwner = effectiveOwnerUserId ? this.parseJson<{ displayName?: string | null }>(await client.get(this.userKey(effectiveOwnerUserId))) : null;
       const friendPresent = Boolean(
@@ -288,7 +292,7 @@ export class CinemaRoomService {
         inviteToken: await this.getOrCreateRoomInviteToken(room.roomId),
         ownerShareId: room.ownerShareId,
         ownerDisplayName: room.ownerDisplayName ?? effectiveOwner?.displayName,
-        relationship: effectiveOwnerUserId === userId || ownDevicePresent
+        relationship: effectiveOwnerUserId === userId || ownDevicePresent || ownedByDevice
           ? 'mine'
           : friendPresent
             ? 'friend'

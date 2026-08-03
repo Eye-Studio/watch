@@ -1813,7 +1813,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     const isLive = room.sourceType === 'webrtc_camera';
                     const withHours = durationMs >= 3_600_000;
                     const progress = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
-                    const closing = Boolean(room.closingAt && room.closingAt > discoveryClock);
+                    const closing = room.closingAt != null;
                     return <Paper key={room.roomId} elevation={0} sx={{ position: 'relative', display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, pb: 1.25, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
                     <Box sx={{ position: 'relative', width: '100%', aspectRatio: '16 / 9', bgcolor: 'rgba(0,0,0,.34)', backgroundImage: room.previewUrl ? `url(${room.previewUrl})` : 'linear-gradient(135deg, rgba(73,95,130,.28), rgba(8,10,15,.72))', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '9px' }}>
                       <Stack direction="row" spacing={.35} alignItems="center" sx={{ position: 'absolute', right: 5, top: 5, px: .65, py: .2, borderRadius: 999, bgcolor: 'rgba(4,7,11,.72)', backdropFilter: 'blur(8px)' }}><GroupsRoundedIcon sx={{ fontSize: 14 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography></Stack>
@@ -1868,12 +1868,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 ? Math.max(0, event.currentTarget.duration * 1000)
                 : 0;
               updatePlaybackDuration(nextMs, true);
+              if (nextMs > 0) emitSyncState(event.currentTarget.paused, event.currentTarget.currentTime * 1000, nextMs);
             }}
             onDurationChange={(event) => {
               const nextMs = Number.isFinite(event.currentTarget.duration)
                 ? Math.max(0, event.currentTarget.duration * 1000)
                 : 0;
               updatePlaybackDuration(nextMs, true);
+              if (nextMs > 0) emitSyncState(event.currentTarget.paused, event.currentTarget.currentTime * 1000, nextMs);
             }}
             style={{
               position: 'fixed',
@@ -1941,6 +1943,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
+                  if (nextMs > 0) emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
                   updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
@@ -1951,6 +1954,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
+                  if (nextMs > 0) emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
                 }}
                 onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:loadeddata');

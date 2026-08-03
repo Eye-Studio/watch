@@ -8,8 +8,10 @@ import {
   Typography,
 } from '@mui/material';
 import { SvgLogo } from './SvgLogo';
-import { appBackdropGradient, getDeviceId } from '../utils/watch';
+import { appBackdropGradient, formatPlaybackClock, getDeviceId } from '../utils/watch';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 
 interface LandingPageProps {
   iosUrl?: string;
@@ -33,7 +35,14 @@ interface LandingCardProps {
   }>;
 }
 
-type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; currentDevicePresent?: boolean; previewUrl?: string | null; closingAt?: number | null };
+type DiscoveryRoom = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; durationMs?: number; playback?: { positionMs: number; paused: boolean; anchorStartedAtMs?: number | null; anchorPositionMs?: number | null }; onlineMembers: number; currentDevicePresent?: boolean; previewUrl?: string | null; closingAt?: number | null };
+
+const roomPosition = (room: DiscoveryRoom, now: number) => {
+  if (!room.playback) return 0;
+  const base = room.playback.anchorPositionMs ?? room.playback.positionMs;
+  const position = room.playback.paused || !room.playback.anchorStartedAtMs ? room.playback.positionMs : base + Math.max(0, now - room.playback.anchorStartedAtMs);
+  return Math.min(Math.max(0, position), Math.max(0, room.durationMs ?? position));
+};
 
 const StoreBadgeIconBox: React.FC<React.PropsWithChildren<{ scale?: number }>> = ({ children, scale = 1 }) => (
   <Box
@@ -225,6 +234,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSiteNavigate,
 }) => {
   const [rooms, setRooms] = useState<DiscoveryRoom[]>([]);
+  const [roomClock, setRoomClock] = useState(() => Date.now());
   useEffect(() => {
     let cancelled = false;
     const loadRooms = () => void fetch(`/api/social?deviceId=${encodeURIComponent(getDeviceId())}`, { credentials: 'include' })
@@ -238,6 +248,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     const timer = window.setInterval(loadRooms, 3_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
+  useEffect(() => {
+    if (!rooms.some((room) => room.playback && !room.playback.paused)) return;
+    const timer = window.setInterval(() => setRoomClock(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [rooms]);
   return (
   <Box sx={{ minHeight: '100vh', background: appBackdropGradient }}>
     <Container maxWidth="lg" sx={{ py: { xs: 4, md: 7 } }}>
@@ -317,20 +332,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {!!rooms.length && <Stack spacing={2}>
           <Typography variant="h5" fontWeight={850} color="#fff">Открытые комнаты</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: 1.5 }}>
-            {rooms.map((room) => <Paper key={room.roomId} sx={{ overflow: 'hidden', borderRadius: 2, color: '#fff', bgcolor: 'rgba(10,14,20,.72)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)' }}>
+            {rooms.map((room) => {
+              const positionMs = roomPosition(room, roomClock);
+              const durationMs = Math.max(0, room.durationMs ?? 0);
+              const playing = Boolean(room.playback && !room.playback.paused);
+              const live = room.sourceType === 'webrtc_camera';
+              const withHours = durationMs >= 3_600_000;
+              const progress = durationMs > 0 ? Math.min(100, positionMs / durationMs * 100) : 0;
+              return <Paper key={room.roomId} sx={{ position: 'relative', overflow: 'hidden', borderRadius: 2, color: '#fff', bgcolor: 'rgba(10,14,20,.72)', border: '1px solid rgba(255,255,255,.1)', backdropFilter: 'blur(18px)' }}>
               <Box sx={{ position: 'relative', aspectRatio: '16 / 9', bgcolor: 'rgba(0,0,0,.34)', backgroundImage: room.previewUrl ? `url(${room.previewUrl})` : 'linear-gradient(135deg, rgba(73,95,130,.28), rgba(8,10,15,.72))', backgroundSize: 'cover', backgroundPosition: 'center' }}>
                 <Stack direction="row" spacing={.5} alignItems="center" sx={{ position: 'absolute', right: 10, top: 10, px: 1, py: .45, borderRadius: 999, bgcolor: 'rgba(4,7,11,.68)', backdropFilter: 'blur(8px)' }}><GroupsRoundedIcon sx={{ fontSize: 17 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography></Stack>
               </Box>
               <Box sx={{ p: 2 }}>
                 <Typography fontWeight={800}>{room.ownerDisplayName || 'Моя комната'}</Typography>
                 <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.5}>{({ mine: 'На моём устройстве', friend: 'Комната с другом', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]}</Typography>
+                <Stack direction="row" spacing={.5} alignItems="center" mt={.7} color={playing ? '#72e8a5' : 'rgba(255,255,255,.72)'}>
+                  {playing
+                    ? <PlayArrowRoundedIcon sx={{ fontSize: 17 }}/>
+                    : <PauseRoundedIcon sx={{ fontSize: 16 }}/>}
+                  <Typography variant="caption" sx={{ fontFamily: 'monospace', color: 'inherit' }}>{live ? 'Прямой эфир' : durationMs > 0 ? `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}` : `${formatPlaybackClock(positionMs, false)} / --:--`}</Typography>
+                </Stack>
                 {room.currentDevicePresent
                   ? <Typography variant="caption" sx={{ display: 'block', mt: 1.5, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
-                  : room.closingAt && room.closingAt > Date.now()
+                  : room.closingAt != null
                     ? <Typography variant="caption" sx={{ display: 'block', mt: 1.5, color: 'rgba(255,255,255,.55)', fontWeight: 800 }}>Закрывается…</Typography>
                     : <Button component="a" href={room.inviteToken ? `/join?token=${encodeURIComponent(room.inviteToken)}` : undefined} disabled={!room.inviteToken} size="small" sx={{ mt: 1.5, color: '#fff', bgcolor: 'rgba(255,255,255,.1)', borderRadius: '12px' }}>Войти</Button>}
               </Box>
-            </Paper>)}
+              {!live && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: 'rgba(255,255,255,.08)' }}><Box sx={{ width: `${progress}%`, height: '100%', bgcolor: playing ? '#42d98b' : '#fff', transition: playing ? 'width 1s linear' : 'width 180ms ease' }}/></Box>}
+            </Paper>})}
           </Box>
         </Stack>}
       </Stack>

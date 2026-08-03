@@ -192,6 +192,8 @@ export class SignalingGateway {
       execFile('ffmpeg', [
         '-hide_banner', '-loglevel', 'error',
         '-ss', (frameTimeMs / 1000).toFixed(3),
+        '-user_agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
+        '-headers', `Referer: ${this.appLinkBase}/\r\nOrigin: ${new URL(this.appLinkBase).origin}\r\n`,
         '-i', mediaUrl,
         '-frames:v', '1',
         '-vf', 'scale=320:-2',
@@ -537,6 +539,7 @@ export class SignalingGateway {
       persistent,
       deleteCode,
       ownerUserId: owner?.id,
+      ownerDeviceId: deviceId,
       ownerShareId: owner?.shareId,
       ownerDisplayName: owner?.displayName,
       ownerAvatarUrl: owner?.avatarUrl,

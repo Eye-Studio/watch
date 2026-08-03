@@ -201,7 +201,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
             <Box flex={1} minWidth={0}><Typography variant="body2" noWrap>{room.ownerDisplayName || 'Моя комната'} · {room.onlineMembers}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{{ mine: 'моя', friend: 'с другом', following: 'подписка', visited: 'смотрели раньше' }[room.relationship]}</Typography></Box>
             {room.currentDevicePresent
               ? <Typography variant="caption" color="#72e8a5" fontWeight={800}>Вы здесь</Typography>
-              : room.closingAt && room.closingAt > Date.now()
+              : room.closingAt != null
                 ? <Typography variant="caption" color="rgba(255,255,255,.5)">Закрывается…</Typography>
                 : <Button size="small" disabled={!room.inviteToken} onClick={() => room.inviteToken && (onNavigate(`/join?token=${encodeURIComponent(room.inviteToken)}`), onClose())}>Войти</Button>}
           </Stack>)}</Stack> : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}
