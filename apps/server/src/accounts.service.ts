@@ -68,6 +68,11 @@ export class AccountsService implements OnModuleInit {
     return raw ? JSON.parse(raw) as UserProfile : null;
   }
 
+  async getUserByDevice(deviceId: string) {
+    const userId = await this.redis.getClient().get(`cinema:v1:device-owner:${deviceId}`);
+    return userId ? this.getUser(userId) : null;
+  }
+
   async getByShareId(shareId: string) {
     const id = await this.redis.getClient().get(`cinema:v1:share:${shareId}`);
     return id ? this.getUser(id) : null;

@@ -54,6 +54,7 @@ import { AuthProfileDialog, type WatchUser } from './components/AuthProfileDialo
 import { useParticipantMedia } from './hooks/useParticipantMedia';
 import { ParticipantAudio, ParticipantStrip } from './components/ParticipantStrip';
 import { RoomReactions, type FlyingReaction } from './components/RoomReactions';
+import { RoomParticipantsDialog } from './components/RoomParticipantsDialog';
 
 interface FullscreenElementLike extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -195,6 +196,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomOwner, setRoomOwner] = useState<{ shareId: string; displayName: string | null; avatarUrl?: string | null } | null>(null);
   const [roomOwnerRelationship, setRoomOwnerRelationship] = useState<{ self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean } | null>(null);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [roomParticipantsOpen, setRoomParticipantsOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
   const [socialUnread, setSocialUnread] = useState(0);
 
@@ -414,6 +416,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     return () => { cancelled = true; };
   }, [authUser, roomOwner]);
   const showRoomOwnerActions = Boolean(roomId && roomOwner && roomOwner.shareId !== authUser?.shareId && !roomOwnerRelationship?.self);
+  const isOwnRoom = Boolean(roomOwner && (roomOwner.shareId === authUser?.shareId || roomOwnerRelationship?.self));
   const roomOwnerActions = showRoomOwnerActions ? <>
     <Typography variant="caption" sx={{ alignSelf: 'center', color: 'rgba(255,255,255,.68)', whiteSpace: 'nowrap' }}>Хозяин: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
     {!roomOwnerRelationship?.following && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Подписаться</Button>}
@@ -1870,14 +1873,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease', ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1 } } : null) }}>
             <WatchBrand />
           </Stack>
-          {showRoomOwnerActions && (
-            <Paper aria-label={`Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: .8, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
-              <Typography variant="caption" noWrap sx={{ flex: '0 0 auto', color: 'rgba(255,255,255,.68)' }}>Комната:</Typography>
-              <Typography className="room-owner-name" variant="caption" noWrap sx={{ maxWidth: 0, opacity: 0, overflow: 'hidden', transition: 'max-width 220ms ease, opacity 160ms ease', color: 'rgba(255,255,255,.82)' }}>{roomOwner?.displayName || 'пользователь Watch'}</Typography>
-              {roomOwner?.avatarUrl
-                ? <Box component="img" src={roomOwner.avatarUrl} alt="" sx={{ width: 26, height: 26, flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' }}/>
-                : <AccountCircleRoundedIcon sx={{ width: 26, height: 26, flex: '0 0 auto', color: 'rgba(255,255,255,.65)' }}/>
-              }
+          {roomId && (
+            <Paper component="button" onClick={() => setRoomParticipantsOpen(true)} aria-label={isOwnRoom ? 'Ваша комната' : `Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ appearance: 'none', position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: 1.1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', cursor: 'pointer', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, background-color 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.13)' }, '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
+              {isOwnRoom ? <Typography variant="caption" fontWeight={750} noWrap>Ваша комната</Typography> : <>
+                <Typography variant="caption" noWrap sx={{ flex: '0 0 auto', color: 'rgba(255,255,255,.68)' }}>Комната:</Typography>
+                <Typography className="room-owner-name" variant="caption" noWrap sx={{ maxWidth: 0, opacity: 0, overflow: 'hidden', transition: 'max-width 220ms ease, opacity 160ms ease', color: 'rgba(255,255,255,.82)' }}>{roomOwner?.displayName || 'пользователь Watch'}</Typography>
+                {roomOwner?.avatarUrl
+                  ? <Box component="img" src={roomOwner.avatarUrl} alt="" sx={{ width: 26, height: 26, flex: '0 0 auto', borderRadius: '50%', objectFit: 'cover' }}/>
+                  : <AccountCircleRoundedIcon sx={{ width: 26, height: 26, flex: '0 0 auto', color: 'rgba(255,255,255,.65)' }}/>
+                }
+              </>}
             </Paper>
           )}
           <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: isMobileClient && bottomChromeVisible ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: isMobileClient && bottomChromeVisible ? 1 : 0, pointerEvents: isMobileClient && bottomChromeVisible ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' }, ...(!isMobileClient && !desktopChromeIdle ? { '.desktop-hover-shell:hover &': { transform: 'translateY(0)', opacity: 1, pointerEvents: 'auto' } } : null) }}>
@@ -2239,6 +2244,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       )}
       {roomId && <ParticipantAudio peerIds={roomMemberSocketIds} remoteStreams={participantMedia.remoteStreams} muted={participantsMutedForMe}/>}
       <RoomReactions items={flyingReactions}/>
+      <RoomParticipantsDialog open={roomParticipantsOpen} onClose={() => setRoomParticipantsOpen(false)} members={roomMembers} currentUser={authUser}/>
       <AuthProfileDialog
         open={authDialogOpen}
         onClose={() => setAuthDialogOpen(false)}

@@ -28,6 +28,7 @@ export interface RoomMember {
   userName?: string;
   displayName?: string | null;
   avatarUrl?: string | null;
+  shareId?: string;
   userId?: string;
   joinedAt: number;
 }
