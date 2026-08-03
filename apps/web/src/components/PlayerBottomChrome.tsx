@@ -9,6 +9,7 @@ import {
   Typography,
   useMediaQuery,
   Paper,
+  Switch,
 } from '@mui/material';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -68,6 +69,8 @@ interface PlayerBottomChromeProps {
   onParticipantsToggle: () => void;
   participantsVisible: boolean;
   reactionsEnabled: boolean;
+  hideOtherReactions: boolean;
+  onHideOtherReactionsChange: (hidden: boolean) => void;
   onReaction: (reaction: string) => void;
 }
 
@@ -109,6 +112,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   onParticipantsToggle,
   participantsVisible,
   reactionsEnabled,
+  hideOtherReactions,
+  onHideOtherReactionsChange,
   onReaction,
 }) => {
   const isMobile = useMediaQuery('(max-width:600px)');
@@ -510,8 +515,15 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               <IconButton size="small" aria-label="Реакции" onClick={() => setReactionPickerOpen((open) => !open)} sx={iconButtonSx}><AddReactionRoundedIcon /></IconButton>
               <Box sx={{ position: 'absolute', left: '50%', bottom: 'calc(100% + 8px)', transform: 'translateX(-50%)', '&:after': { content: '""', position: 'absolute', left: 0, right: 0, bottom: -8, height: 8 } }}>
                 <Grow in={reactionPickerOpen} mountOnEnter unmountOnExit timeout={180} style={{ transformOrigin: 'center bottom' }}>
-                  <Paper elevation={0} onPointerDown={(event) => event.stopPropagation()} sx={{ ...popupPaperSx, px: .75, display: 'flex', gap: .25 }}>
-                    {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
+                  <Paper elevation={0} onPointerDown={(event) => event.stopPropagation()} sx={{ ...popupPaperSx, px: .75, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'center', gap: .25 }}>
+                    <Stack direction="row" spacing={.25}>
+                      {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
+                    </Stack>
+                    <Box sx={{ width: { xs: '100%', sm: '1px' }, height: { xs: '1px', sm: 30 }, bgcolor: 'rgba(255,255,255,.12)', mx: { sm: .6 }, my: { xs: .35, sm: 0 } }}/>
+                    <Stack direction="row" spacing={.5} alignItems="center" sx={{ pr: .5, whiteSpace: 'nowrap' }}>
+                      <Switch size="small" checked={hideOtherReactions} onChange={(event) => onHideOtherReactionsChange(event.target.checked)} inputProps={{ 'aria-label': 'Не показывать реакции других' }} />
+                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.72)' }}>Не показывать реакции других</Typography>
+                    </Stack>
                   </Paper>
                 </Grow>
               </Box>

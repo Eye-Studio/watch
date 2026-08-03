@@ -66,7 +66,27 @@ interface WebProps {
   setCurrentPath: (path: string) => void;
 }
 
+const VIEWER_PREFERENCES_KEY = 'watch:viewer-preferences:v1';
+
+const loadViewerPreferences = () => {
+  try {
+    const value = JSON.parse(localStorage.getItem(VIEWER_PREFERENCES_KEY) || '{}') as Partial<{
+      participantsVisible: boolean;
+      participantsMutedForMe: boolean;
+      showOtherReactions: boolean;
+    }>;
+    return {
+      participantsVisible: value.participantsVisible === true,
+      participantsMutedForMe: value.participantsMutedForMe === true,
+      showOtherReactions: value.showOtherReactions !== false,
+    };
+  } catch {
+    return { participantsVisible: false, participantsMutedForMe: false, showOtherReactions: true };
+  }
+};
+
 const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
+  const initialViewerPreferences = useMemo(loadViewerPreferences, []);
   const socketRef = useRef<Socket | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const roomIdRef = useRef<string | null>(null);
@@ -143,10 +163,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [socialUnread, setSocialUnread] = useState(0);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
-  const [participantsVisible, setParticipantsVisible] = useState(false);
+  const [participantsVisible, setParticipantsVisible] = useState(initialViewerPreferences.participantsVisible);
   const [participantVisibleVideoPeerIds, setParticipantVisibleVideoPeerIds] = useState<string[]>([]);
   const [participantFullVideoPeerId, setParticipantFullVideoPeerId] = useState<string | null>(null);
-  const [participantsMutedForMe, setParticipantsMutedForMe] = useState(false);
+  const [participantsMutedForMe, setParticipantsMutedForMe] = useState(initialViewerPreferences.participantsMutedForMe);
+  const [showOtherReactions, setShowOtherReactions] = useState(initialViewerPreferences.showOtherReactions);
   const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
@@ -1435,21 +1456,30 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [participantsVisible, roomId]);
 
   useEffect(() => {
+    localStorage.setItem(VIEWER_PREFERENCES_KEY, JSON.stringify({
+      participantsVisible,
+      participantsMutedForMe,
+      showOtherReactions,
+    }));
+  }, [participantsMutedForMe, participantsVisible, showOtherReactions]);
+
+  useEffect(() => {
     if (participantFullVideoPeerId && !roomMemberSocketIds.includes(participantFullVideoPeerId)) setParticipantFullVideoPeerId(null);
   }, [participantFullVideoPeerId, roomMemberSocketIds]);
 
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket || !roomId) return;
-    const onReaction = (payload?: { reaction?: string }) => {
+    const onReaction = (payload?: { reaction?: string; from?: string }) => {
       if (!payload?.reaction) return;
+      if (!showOtherReactions && payload.from !== socket.id) return;
       const id = crypto.randomUUID();
       setFlyingReactions((current) => [...current.slice(-24), { id, reaction: payload.reaction!, left: 18 + Math.random() * 64 }]);
       window.setTimeout(() => setFlyingReactions((current) => current.filter((item) => item.id !== id)), 3000);
     };
     socket.on('room:reaction', onReaction);
     return () => { socket.off('room:reaction', onReaction); };
-  }, [roomId, socketRef]);
+  }, [roomId, showOtherReactions, socketRef]);
 
   const sendReaction = useCallback((reaction: string) => {
     if (!roomId) return;
@@ -1996,6 +2026,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onParticipantsToggle={() => setParticipantsVisible((visible) => !visible)}
             participantsVisible={participantsVisible}
             reactionsEnabled={Boolean(roomId)}
+            hideOtherReactions={!showOtherReactions}
+            onHideOtherReactionsChange={(hidden) => setShowOtherReactions(!hidden)}
             onReaction={sendReaction}
           />
         </Box>
