@@ -223,6 +223,11 @@ export class SignalingGateway {
     const room = await this.cinemaRooms.getRoom(roomId);
     if (!room) return null;
 
+    console.info('[RoomLifecycle] close:explicit', {
+      roomId,
+      byDeviceId,
+      members: room.members.map((member) => member.socketId),
+    });
     await this.cinemaRooms.closeRoom(roomId);
 
     for (const member of room.members) {
@@ -334,82 +339,25 @@ export class SignalingGateway {
       return;
     }
 
-    const isWebrtcSource =
-      room.source.sourceType === 'webrtc_file' ||
-      room.source.sourceType === 'webrtc_camera';
-    const isStreamAuthor = room.source.publisherSocketId === client.id;
-    const isAloneInRoom =
-      room.members.length === 1 && room.members[0]?.socketId === client.id;
-
-    if (isWebrtcSource && isStreamAuthor && room.persistent) {
-      const updatedRoom = await this.cinemaRooms.removeMemberBySocket(session.roomId, client.id);
-      await this.resetPersistentRoomToEmpty(session.roomId, session.deviceId);
-
-      if (updatedRoom) this.emitRoomMembers(session.roomId, updatedRoom);
-
-      client.to(session.roomId).emit('room:user_left', {
+    console.info('[RoomLifecycle] disconnect:preserve', {
+      roomId: session.roomId,
+      socketId: client.id,
+      deviceId: session.deviceId,
+      sourceType: room.source.sourceType,
+      wasPublisher: room.source.publisherSocketId === client.id,
+      persistent: Boolean(room.persistent),
+    });
+    const updatedRoom = await this.cinemaRooms.removeMemberBySocket(
+      session.roomId,
+      client.id,
+    );
+    if (updatedRoom) {
+      this.emitRoomMembers(session.roomId, updatedRoom);
+      this.server.to(session.roomId).emit('room:user_left', {
         roomId: session.roomId,
         deviceId: session.deviceId,
         socketId: client.id,
       });
-
-      await client.leave(session.roomId);
-      await this.cinemaRooms.upsertDevice(session.deviceId, {
-        deviceType: session.deviceType,
-        state: 'offline',
-        roomId: null,
-        socketId: '',
-      });
-      this.sessions.delete(client.id);
-      return;
-    }
-
-    if (
-      (isWebrtcSource && isStreamAuthor) ||
-      (isAloneInRoom && !room.persistent)
-    ) {
-      await this.cinemaRooms.closeRoom(session.roomId);
-
-      for (const member of room.members) {
-        if (member.socketId === client.id) continue;
-
-        const memberSocket = this.server.sockets.sockets.get(member.socketId);
-        if (memberSocket) {
-          await memberSocket.leave(session.roomId);
-          memberSocket.emit('room:closed', {
-            roomId: session.roomId,
-            byDeviceId: session.deviceId,
-          });
-        }
-
-        const prevSession = this.sessions.get(member.socketId);
-        if (prevSession) {
-          this.sessions.set(member.socketId, {
-            ...prevSession,
-            roomId: undefined,
-          });
-        }
-
-        await this.cinemaRooms.upsertDevice(member.deviceId, {
-          deviceType: member.deviceType,
-          state: 'idle',
-          roomId: null,
-          socketId: member.socketId,
-        });
-      }
-    } else {
-      const updatedRoom = await this.cinemaRooms.removeMemberBySocket(
-        session.roomId,
-        client.id,
-      );
-      if (updatedRoom) {
-        this.emitRoomMembers(session.roomId, updatedRoom);
-        this.server.to(session.roomId).emit('room:user_left', {
-          roomId: session.roomId,
-          deviceId: session.deviceId,
-          socketId: client.id,
-        });
-      }
     }
 
     await this.cinemaRooms.upsertDevice(session.deviceId, {
@@ -542,6 +490,14 @@ export class SignalingGateway {
     });
 
     await client.join(room.roomId);
+
+    console.info('[RoomLifecycle] create', {
+      roomId: room.roomId,
+      socketId: client.id,
+      deviceId,
+      sourceType,
+      persistent: Boolean(persistent),
+    });
 
     const inviteLink = `${this.appLinkBase}/join?token=${inviteToken}`;
     client.emit('room:created', {

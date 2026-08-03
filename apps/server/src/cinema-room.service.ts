@@ -358,7 +358,12 @@ export class CinemaRoomService {
     const room = await this.getRoom(roomId);
     if (!room) return null;
     const members = room.members.filter((member) => activeSocketIds.has(member.socketId));
-    if (members.length === room.members.length) return room;
+    if (members.length === room.members.length) {
+      // Member synchronization doubles as a heartbeat for temporary rooms.
+      // A paused but actively occupied room must not expire underneath users.
+      await this.saveRoom(room);
+      return room;
+    }
     room.members = members;
     room.updatedAt = Date.now();
     await this.saveRoom(room);
