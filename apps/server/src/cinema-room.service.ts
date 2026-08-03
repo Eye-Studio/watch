@@ -266,6 +266,8 @@ export class CinemaRoomService {
         ownerDisplayName: room.ownerDisplayName,
         relationship: room.ownerUserId === userId ? 'mine' : friends.includes(room.ownerUserId!) || friendPresent ? 'friend' : following.includes(room.ownerUserId!) ? 'following' : 'visited',
         sourceType: room.source.sourceType,
+        durationMs: room.source.durationMs ?? 0,
+        playback: room.playback,
         onlineMembers: onlineMembers.length,
         currentDevicePresent: Boolean(currentDeviceId && onlineMembers.some((member) => member.deviceId === currentDeviceId)),
         previewUrl: room.preview?.dataUrl ?? null,

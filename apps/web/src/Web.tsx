@@ -18,6 +18,8 @@ import TonalityIcon from '@mui/icons-material/Tonality';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Socket } from 'socket.io-client';
 import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
@@ -74,6 +76,24 @@ type DiscoveryRoom = {
   onlineMembers: number;
   currentDevicePresent?: boolean;
   previewUrl?: string | null;
+  durationMs?: number;
+  playback?: {
+    positionMs: number;
+    paused: boolean;
+    anchorStartedAtMs?: number | null;
+    anchorPositionMs?: number | null;
+    updatedAt: number;
+  };
+};
+
+const getDiscoveryPlaybackPosition = (room: DiscoveryRoom, now: number) => {
+  const playback = room.playback;
+  if (!playback) return 0;
+  const base = playback.anchorPositionMs ?? playback.positionMs ?? 0;
+  const position = playback.paused || !playback.anchorStartedAtMs
+    ? playback.positionMs ?? base
+    : base + Math.max(0, now - playback.anchorStartedAtMs);
+  return Math.min(Math.max(0, position), Math.max(0, room.durationMs ?? position));
 };
 
 const VIEWER_PREFERENCES_KEY = 'watch:viewer-preferences:v1';
@@ -179,6 +199,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [participantsMutedForMe, setParticipantsMutedForMe] = useState(initialViewerPreferences.participantsMutedForMe);
   const [showOtherReactions, setShowOtherReactions] = useState(initialViewerPreferences.showOtherReactions);
   const [availableRooms, setAvailableRooms] = useState<DiscoveryRoom[]>([]);
+  const [discoveryClock, setDiscoveryClock] = useState(() => Date.now());
   const [flyingReactions, setFlyingReactions] = useState<FlyingReaction[]>([]);
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
@@ -382,6 +403,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     const timer = window.setInterval(loadRooms, 5_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [deviceId, showPlayer]);
+
+  useEffect(() => {
+    if (!availableRooms.some((room) => room.playback && !room.playback.paused)) return;
+    const timer = window.setInterval(() => setDiscoveryClock(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [availableRooms]);
   const {
     urlLoaderOverlayRef,
     urlLoaderLabelRef,
@@ -1671,13 +1698,25 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               >
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
-                  {availableRooms.map((room) => <Paper key={room.roomId} elevation={0} sx={{ display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
+                  {availableRooms.map((room) => {
+                    const positionMs = getDiscoveryPlaybackPosition(room, discoveryClock);
+                    const durationMs = Math.max(0, room.durationMs ?? 0);
+                    const playing = Boolean(room.playback && !room.playback.paused);
+                    const withHours = durationMs >= 3_600_000;
+                    const progress = durationMs > 0 ? Math.min(100, (positionMs / durationMs) * 100) : 0;
+                    return <Paper key={room.roomId} elevation={0} sx={{ position: 'relative', display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, pb: 1.25, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
                     <Box sx={{ position: 'relative', width: '100%', aspectRatio: '16 / 9', bgcolor: 'rgba(0,0,0,.34)', backgroundImage: room.previewUrl ? `url(${room.previewUrl})` : 'linear-gradient(135deg, rgba(73,95,130,.28), rgba(8,10,15,.72))', backgroundSize: 'cover', backgroundPosition: 'center', borderRadius: '9px' }}>
                       <Stack direction="row" spacing={.35} alignItems="center" sx={{ position: 'absolute', right: 5, top: 5, px: .65, py: .2, borderRadius: 999, bgcolor: 'rgba(4,7,11,.72)', backdropFilter: 'blur(8px)' }}><GroupsRoundedIcon sx={{ fontSize: 14 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography></Stack>
                     </Box>
                     <Box sx={{ minWidth: 0 }}>
                       <Typography fontWeight={800} noWrap>{room.ownerDisplayName || 'Моя комната'}</Typography>
                       <Typography variant="caption" sx={{ display: 'block', mt: .25, color: 'rgba(255,255,255,.52)' }}>{({ mine: 'На моём устройстве', friend: 'Комната с другом', following: 'Комната подписки', visited: 'Вы уже смотрели вместе' })[room.relationship]}</Typography>
+                      <Stack direction="row" spacing={.45} alignItems="center" sx={{ mt: .45, color: playing ? '#72e8a5' : 'rgba(255,255,255,.78)' }}>
+                        {playing ? <PlayArrowRoundedIcon sx={{ fontSize: 16 }} /> : <PauseRoundedIcon sx={{ fontSize: 15 }} />}
+                        <Typography variant="caption" sx={{ fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', color: 'inherit' }}>
+                          {durationMs > 0 ? `${formatPlaybackClock(positionMs, withHours)} / ${formatPlaybackClock(durationMs, withHours)}` : 'Прямой эфир'}
+                        </Typography>
+                      </Stack>
                       {room.currentDevicePresent
                         ? <Typography variant="caption" sx={{ display: 'block', mt: .75, color: '#72e8a5', fontWeight: 800 }}>Вы здесь</Typography>
                         : null}
@@ -1692,7 +1731,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                       }}
                       sx={{ gridColumn: { xs: '2', sm: 'auto' }, justifySelf: 'end', minWidth: 0, px: 1.25, color: '#fff', bgcolor: 'rgba(255,255,255,.09)', borderRadius: '9px' }}
                     >Войти</Button>}
-                  </Paper>)}
+                    {durationMs > 0 && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: 'rgba(255,255,255,.08)' }}><Box sx={{ width: `${progress}%`, height: '100%', bgcolor: playing ? '#42d98b' : 'rgba(255,255,255,.9)', boxShadow: playing ? '0 0 9px rgba(66,217,139,.65)' : 'none', transition: playing ? 'width 1s linear' : 'width 180ms ease' }}/></Box>}
+                  </Paper>})}
                 </Stack> : <Typography variant="body2" sx={{ px: .5, color: 'rgba(255,255,255,.5)' }}>Сейчас доступных комнат нет</Typography>}
               </Paper>
               </Box>
