@@ -34,7 +34,7 @@ export const useUrlLoader = ({
       urlLoaderLabelRef.current.textContent = urlLoaderLabelTextRef.current;
     }
     if (urlLoaderOverlayRef.current) {
-      urlLoaderOverlayRef.current.style.display = urlLoaderVisibleRef.current ? 'flex' : 'none';
+      urlLoaderOverlayRef.current.style.display = 'flex';
       urlLoaderOverlayRef.current.style.opacity = urlLoaderVisibleRef.current ? '1' : '0';
       urlLoaderOverlayRef.current.style.pointerEvents = urlLoaderVisibleRef.current ? 'auto' : 'none';
     }

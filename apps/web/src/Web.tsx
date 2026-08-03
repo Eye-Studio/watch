@@ -361,6 +361,26 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     (roomId && hasPlayableSource) ||
     (sourceType === 'url' && sourceMediaUrl),
   );
+  const [lobbyMounted, setLobbyMounted] = useState(() => !showPlayer);
+  const [lobbyVisible, setLobbyVisible] = useState(false);
+
+  useEffect(() => {
+    let frame = 0;
+    let timer = 0;
+    if (showPlayer) {
+      setLobbyVisible(false);
+      timer = window.setTimeout(() => setLobbyMounted(false), 340);
+    } else {
+      setLobbyMounted(true);
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => setLobbyVisible(true));
+      });
+    }
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [showPlayer]);
 
   useEffect(() => {
     if (showPlayer) return;
@@ -1588,14 +1608,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         }}
       >
         <Stack spacing={2.5} sx={{ minHeight: '100%' }}>
-          {!showPlayer && (
+          {lobbyMounted && (
             <Box
               sx={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: 5,
                 minHeight: '100vh',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 py: { xs: 9, md: 7 },
+                pointerEvents: lobbyVisible ? 'auto' : 'none',
               }}
             >
               <Box sx={{ width: '100%', maxWidth: 980, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(272px, 420px) minmax(320px, 520px)' }, gap: { xs: 2, md: 3 }, alignItems: { xs: 'start', md: 'stretch' }, justifyContent: 'center' }}>
@@ -1607,6 +1631,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   maxWidth: { xs: 'calc(100vw - 48px)', sm: 420 },
                   boxSizing: 'border-box',
                   height: { md: '100%' },
+                  opacity: lobbyVisible ? 1 : 0,
+                  transform: lobbyVisible ? 'translate3d(0,0,0)' : { xs: 'translate3d(0,-32px,0)', md: 'translate3d(-48px,0,0)' },
+                  transition: 'opacity 300ms ease, transform 340ms cubic-bezier(.22,1,.36,1)',
+                  willChange: 'transform, opacity',
                   justifySelf: 'center',
                   mx: 'auto',
                   px: { xs: 1.5, md: 2 },
@@ -1646,7 +1674,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   Copy link
                 </Button>
               </Stack>
-              <Paper elevation={0} sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}>
+              <Paper elevation={0} sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', opacity: lobbyVisible ? 1 : 0, transform: lobbyVisible ? 'translate3d(0,0,0)' : { xs: 'translate3d(0,32px,0)', md: 'translate3d(48px,0,0)' }, transition: 'opacity 300ms ease, transform 340ms cubic-bezier(.22,1,.36,1)', willChange: 'transform, opacity', p: { xs: 1.25, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}>
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
                   {availableRooms.map((room) => <Paper key={room.roomId} elevation={0} sx={{ display: 'grid', gridTemplateColumns: { xs: '96px minmax(0,1fr)', sm: '112px minmax(0,1fr) auto' }, gap: 1.25, alignItems: 'center', p: 1, overflow: 'hidden', color: '#fff', bgcolor: 'rgba(255,255,255,.055)', border: '1px solid rgba(255,255,255,.07)', borderRadius: '12px' }}>
@@ -1836,7 +1864,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   alignItems: 'center',
                   justifyContent: 'center',
                   bgcolor: 'rgba(0, 0, 0, 0.42)',
-                  transition: 'opacity 160ms ease',
+                  transition: 'opacity 260ms ease',
                   zIndex: 2,
                 }}
               >

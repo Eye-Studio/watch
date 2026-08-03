@@ -15,7 +15,19 @@ export const WatchLoader: React.FC<WatchLoaderProps> = ({
   labelRef,
   compact = false,
 }) => (
-  <Stack spacing={compact ? 0.75 : 1.5} alignItems="center" justifyContent="center">
+  <Stack
+    spacing={compact ? 0.75 : 1.5}
+    alignItems="center"
+    justifyContent="center"
+    sx={{
+      animation: 'watchLoaderAppear 260ms ease-out both',
+      '@keyframes watchLoaderAppear': {
+        from: { opacity: 0, transform: 'translateY(5px) scale(.98)' },
+        to: { opacity: 1, transform: 'translateY(0) scale(1)' },
+      },
+      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+    }}
+  >
     <Box sx={{ display: 'grid', placeItems: 'center' }}>
       <SvgLogo invert animate simple size={logoSize} />
     </Box>
