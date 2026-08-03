@@ -130,6 +130,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const consumedJoinMediaUrlRef = useRef<string | null>(null);
   const availableRoomsRequestRef = useRef(0);
+  const socketAuthUserIdRef = useRef<string | null>(null);
 
   const deviceId = useMemo(() => getDeviceId(), []);
   const deviceType = useMemo(() => guessDeviceType(), []);
@@ -193,6 +194,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
   const [socialUnread, setSocialUnread] = useState(0);
+
+  useEffect(() => {
+    const nextUserId = authUser?.id ?? null;
+    if (socketAuthUserIdRef.current === nextUserId) return;
+    socketAuthUserIdRef.current = nextUserId;
+    const socket = socketRef.current;
+    if (!socket) return;
+    socket.disconnect().connect();
+  }, [authUser?.id]);
   const [roomMemberSocketIds, setRoomMemberSocketIds] = useState<string[]>([]);
   const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
   const [participantsVisible, setParticipantsVisible] = useState(initialViewerPreferences.participantsVisible);
