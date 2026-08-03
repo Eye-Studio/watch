@@ -7,6 +7,8 @@ import {
   DialogContent,
   IconButton,
   Stack,
+  Tab,
+  Tabs,
   Typography,
 } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
@@ -39,7 +41,7 @@ export type WatchUser = {
   avatarUrl: string | null;
 };
 
-type Device = { id: string; name: string; type: string; platform?: 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'unknown'; client?: 'app' | 'pwa' | 'chrome' | 'yandex' | 'safari' | 'firefox' | 'edge' | 'browser'; formFactor?: 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car'; lastSeenAt: number; online?: boolean };
+export type Device = { id: string; name: string; type: string; platform?: 'ios' | 'android' | 'macos' | 'windows' | 'linux' | 'unknown'; client?: 'app' | 'pwa' | 'chrome' | 'yandex' | 'safari' | 'firefox' | 'edge' | 'browser'; formFactor?: 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car'; lastSeenAt: number; online?: boolean };
 type Room = { roomId: string; inviteToken?: string; ownerDisplayName?: string; relationship: 'mine' | 'friend' | 'following' | 'visited'; sourceType: string; onlineMembers: number; currentDevicePresent?: boolean; previewUrl?: string | null; closingAt?: number | null };
 type SocialNotification = { id: string; type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected'; createdAt: number; actor: WatchUser };
 type Social = { following: WatchUser[]; followers: WatchUser[]; friends: WatchUser[]; incoming: WatchUser[]; outgoing: WatchUser[]; visited: WatchUser[]; visitors: WatchUser[]; rooms: Room[]; notifications?: SocialNotification[] };
@@ -73,7 +75,7 @@ const SocialPeople = ({ title, people, social, onFollow, onUnfollow, onFriend, o
   </Stack> : <Typography variant="body2" color="rgba(255,255,255,.56)" mt={.7}>Пока никого</Typography>}
 </Box>;
 
-const currentDeviceMetadata = () => {
+export const currentDeviceMetadata = () => {
   const ua = navigator.userAgent;
   const client = /YaBrowser/i.test(ua) ? 'yandex' : /Edg/i.test(ua) ? 'edge' : /Firefox/i.test(ua) ? 'firefox' : /Chrome|CriOS/i.test(ua) ? 'chrome' : /Safari/i.test(ua) ? 'safari' : 'browser';
   const platform = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) ? 'ios' : /Mac/i.test(ua) ? 'macos' : /Windows/i.test(ua) ? 'windows' : /Linux/i.test(ua) ? 'linux' : 'unknown';
@@ -84,7 +86,7 @@ const currentDeviceMetadata = () => {
   return { name: `${standalone ? 'Watch PWA' : labels[client]} · ${platforms[platform]}`, type: standalone ? 'pwa' : 'unknown', platform, client: standalone ? 'pwa' : client, formFactor } as const;
 };
 
-const DeviceIcon = ({ device }: { device: Device }) => {
+export const DeviceIcon = ({ device }: { device: Device }) => {
   const MainIcon = device.formFactor === 'projector' ? IconDeviceProjector : device.formFactor === 'car' ? IconCar : device.formFactor === 'tv' ? IconDeviceTv : device.formFactor === 'desktop' ? IconDeviceLaptop : device.formFactor === 'tablet' ? IconDeviceTablet : device.formFactor === 'phone' ? IconDeviceMobile : device.type === 'tv' ? IconDeviceTv : IconDeviceMobile;
   const PlatformIcon = device.platform === 'android' ? IconBrandAndroid : device.platform === 'ios' || device.platform === 'macos' ? IconBrandApple : device.platform === 'windows' ? IconBrandWindows : device.platform === 'linux' ? IconBrandUbuntu : IconBrowser;
   const ClientIcon = ({ chrome: IconBrandChrome, yandex: IconBrandYandex, safari: IconBrandSafari, firefox: IconBrandFirefox, edge: IconBrandEdge, pwa: IconBrowser, app: IconApps, browser: IconBrowser } as const)[device.client ?? 'browser'];
@@ -115,17 +117,20 @@ const ProviderIcon = ({ provider }: { provider: 'google' | 'vk' | 'yandex' }) =>
   return <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" fill="#F8604A" rx="20"/><path fill="#fff" d="M22.776 31.5h4.178v-24h-6.078c-6.112 0-9.324 3.142-9.324 7.77 0 3.695 1.762 5.87 4.904 8.115L11 31.5h4.524l6.077-9.082-2.106-1.416c-2.555-1.726-3.799-3.073-3.799-5.974 0-2.555 1.796-4.282 5.215-4.282h1.864V31.5Z"/></svg>;
 };
 
-export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigate, onUnreadChange }: {
+export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigate, onUnreadChange, onScanQr, onRevokeDevice }: {
   open: boolean;
   onClose: () => void;
   user: WatchUser | null;
   onUserChange: (user: WatchUser | null) => void;
   onNavigate: (path: string) => void;
   onUnreadChange: (count: number) => void;
+  onScanQr: () => void;
+  onRevokeDevice: (deviceId: string) => Promise<void>;
 }) => {
   const [devices, setDevices] = useState<Device[]>([]);
   const [social, setSocial] = useState<Social | null>(null);
   const [recentNotifications, setRecentNotifications] = useState<SocialNotification[]>([]);
+  const [profileTab, setProfileTab] = useState(0);
   const loadSocial = useCallback(async () => {
     const socialResponse = await fetch(`/api/social?deviceId=${encodeURIComponent(getDeviceId())}`, { credentials: 'include' });
     if (socialResponse.ok) {
@@ -179,11 +184,14 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   const providerButton = (provider: 'yandex' | 'google' | 'vk') => (
     <Button key={provider} aria-label={`Войти через ${provider}`} title={provider} onClick={() => login(provider)} sx={{ minWidth: 0, minHeight: 68, borderRadius: '16px', bgcolor: provider === 'yandex' ? '#ffdc00' : provider === 'vk' ? '#447bba' : '#fff', '&:hover': { bgcolor: provider === 'yandex' ? '#ffe43b' : provider === 'vk' ? '#5189c8' : '#f2f2f2', transform: 'translateY(-1px)' } }}><Box sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: '#fff', color: provider === 'vk' ? '#447bba' : '#111', display: 'grid', placeItems: 'center', '& svg': { width: 24, height: 24, fill: 'currentColor' } }}><ProviderIcon provider={provider}/></Box></Button>
   );
+  const mobileScannerAvailable = ['phone', 'tablet'].includes(currentDeviceMetadata().formFactor);
   return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: 'calc(100dvh - 32px)', borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.72)', backgroundImage: 'radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.12), rgba(10,13,19,.82))', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,.22) transparent', '&::-webkit-scrollbar': { width: 8 }, '&::-webkit-scrollbar-track': { background: 'transparent', marginBlock: 12 }, '&::-webkit-scrollbar-thumb': { background: 'rgba(255,255,255,.2)', borderRadius: 999, border: '2px solid transparent', backgroundClip: 'padding-box' }, '&::-webkit-scrollbar-thumb:hover': { background: 'rgba(255,255,255,.34)', backgroundClip: 'padding-box' } } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)', WebkitBackdropFilter: 'blur(9px)' } } }}>
     <DialogContent sx={{ p: 2.5 }}><Stack spacing={2}>
       <Stack direction="row" alignItems="center"><Typography variant="h6" fontWeight={850}>{user ? 'Профиль' : 'Вход'}</Typography><IconButton onClick={onClose} sx={{ ml: 'auto', color: 'rgba(255,255,255,.75)' }}><CloseRoundedIcon/></IconButton></Stack>
-      {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box></> : <>
+      {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box>{mobileScannerAvailable && <Button variant="outlined" onClick={() => { onClose(); onScanQr(); }} sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.24)' }}>Scan QR</Button>}</> : <>
         <Stack direction="row" spacing={1.5} alignItems="center"><Avatar src={user.avatarUrl ?? undefined} sx={{ width: 62, height: 62, borderRadius: '16px' }}/><Box minWidth={0}><Typography variant="h6" fontWeight={850} noWrap>{user.displayName || 'Пользователь Watch'}</Typography><Typography color="rgba(255,255,255,.58)" noWrap>{user.email || `watch/${user.shareId}`}</Typography></Box></Stack>
+        <Tabs value={profileTab} onChange={(_, value) => setProfileTab(value)} variant="scrollable" allowScrollButtonsMobile sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38, color: 'rgba(255,255,255,.58)' }, '& .Mui-selected': { color: '#fff !important' } }}><Tab label="Профиль"/><Tab label="Друзья"/><Tab label="Подписки"/><Tab label="История"/></Tabs>
+        {profileTab === 0 && <>
         {Boolean(recentNotifications.length) && <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(78,168,255,.1)', border: '1px solid rgba(105,184,255,.24)' }}>
           <Typography fontWeight={800}>Что произошло</Typography>
           <Stack spacing={1} mt={1}>
@@ -193,7 +201,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
             </Stack>)}
           </Stack>
         </Box>}
-        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Stack key={device.id} direction="row" spacing={1.2} alignItems="center" mt={1}><DeviceIcon device={device}/><Box minWidth={0}><Typography variant="body2" color="rgba(255,255,255,.88)" noWrap>{device.name}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{device.formFactor || device.type}</Typography></Box></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
+        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Stack key={device.id} direction="row" spacing={1.2} alignItems="center" mt={1}><DeviceIcon device={device}/><Box minWidth={0} flex={1}><Typography variant="body2" color="rgba(255,255,255,.88)" noWrap>{device.name}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <Button size="small" sx={{ color: '#ff9ca5' }} onClick={async () => { await onRevokeDevice(device.id); await load(); }}>Отозвать</Button>}</Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}>
           <Typography fontWeight={750}>Открытые комнаты</Typography>
           {social?.rooms.length ? <Stack spacing={1} mt={1}>{social.rooms.map((room) => <Stack key={room.roomId} direction="row" spacing={1.25} alignItems="center" sx={{ p: 1, borderRadius: '12px', bgcolor: 'rgba(0,0,0,.18)' }}>
@@ -205,14 +213,20 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
                 ? <Typography variant="caption" color="rgba(255,255,255,.5)">Закрывается…</Typography>
                 : <Button size="small" disabled={!room.inviteToken} onClick={() => room.inviteToken && (onNavigate(`/join?token=${encodeURIComponent(room.inviteToken)}`), onClose())}>Войти</Button>}
           </Stack>)}</Stack> : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}
-        </Box>
+        </Box></>}
+        {profileTab === 1 && <>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social?.incoming.length ? social.incoming.map((person) => <Stack key={person.id} direction="row" spacing={1} alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 32, height: 32 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button><Button size="small" onClick={() => void reject(person.id)} sx={{ color: 'rgba(255,255,255,.58)' }}>Отклонить</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Новых заявок нет.</Typography>}</Box>
         <SocialPeople title="Друзья" people={social?.friends} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <SocialPeople title="Мои исходящие заявки" people={social?.outgoing} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        </>}
+        {profileTab === 2 && <>
         <SocialPeople title="На меня подписаны" people={social?.followers} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
         <SocialPeople title="Я подписан" people={social?.following} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
-        <SocialPeople title="Мои исходящие заявки" people={social?.outgoing} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        </>}
+        {profileTab === 3 && <>
         <SocialPeople title="Ко мне приходили смотреть" people={social?.visitors} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
         <SocialPeople title="Я приходил смотреть" people={social?.visited} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        </>}
         <Button fullWidth onClick={() => void logout()} sx={{ color: '#ff8994', bgcolor: 'rgba(255,80,100,.12)', border: '1px solid rgba(255,100,120,.25)', borderRadius: '14px' }}>Выйти</Button>
       </>}
     </Stack></DialogContent>

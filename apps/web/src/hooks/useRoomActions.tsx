@@ -388,6 +388,7 @@ export const useRoomActions = ({
 
   return {
     copyText,
+    openQrScanner: handleJoinQrAction,
     handleShowQrDialog,
     handleSpeedDialAction,
     speedDialActions,

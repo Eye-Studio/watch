@@ -17,9 +17,10 @@ interface ScannerInstanceLike {
 interface UseQrScannerOptions {
   onInviteToken: (token: string) => void;
   onWaiterToken: (token: string, mode: ScannerMode) => void;
+  onPairToken: (token: string) => void;
 }
 
-export const useQrScanner = ({ onInviteToken, onWaiterToken }: UseQrScannerOptions) => {
+export const useQrScanner = ({ onInviteToken, onWaiterToken, onPairToken }: UseQrScannerOptions) => {
   const scannerRegionRef = useRef<HTMLDivElement | null>(null);
   const scannerInstanceRef = useRef<ScannerInstanceLike | null>(null);
   const [scannerActive, setScannerActive] = useState(false);
@@ -57,11 +58,20 @@ export const useQrScanner = ({ onInviteToken, onWaiterToken }: UseQrScannerOptio
 
     let token = '';
     let waiterToken = '';
+    let pairToken = '';
     try {
       const parsed = new URL(text);
       token = (parsed.searchParams.get('token') ?? parsed.searchParams.get('inviteToken') ?? '').trim();
       waiterToken = (parsed.searchParams.get('waiterToken') ?? '').trim();
+      pairToken = (parsed.searchParams.get('pairToken') ?? '').trim();
     } catch {
+      return;
+    }
+
+    if (pairToken) {
+      onPairToken(pairToken);
+      stopScanner();
+      onResolved?.();
       return;
     }
 
@@ -77,7 +87,7 @@ export const useQrScanner = ({ onInviteToken, onWaiterToken }: UseQrScannerOptio
       stopScanner();
       onResolved?.();
     }
-  }, [onInviteToken, onWaiterToken, scannerMode, stopScanner]);
+  }, [onInviteToken, onPairToken, onWaiterToken, scannerMode, stopScanner]);
 
   const startScanner = useCallback(async (mode: ScannerMode, onResolved?: () => void) => {
     if (scannerLoading) return;

@@ -20,6 +20,7 @@ import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
+import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Socket } from 'socket.io-client';
 import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
@@ -51,7 +52,7 @@ import {
   normalizeDurationMs,
   webrtcLog,
 } from './utils/watch';
-import { AuthProfileDialog, type WatchUser } from './components/AuthProfileDialog';
+import { AuthProfileDialog, currentDeviceMetadata, DeviceIcon, type Device, type WatchUser } from './components/AuthProfileDialog';
 import { useParticipantMedia } from './hooks/useParticipantMedia';
 import { ParticipantAudio, ParticipantStrip } from './components/ParticipantStrip';
 import { RoomReactions, type FlyingReaction } from './components/RoomReactions';
@@ -143,6 +144,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const deviceType = useMemo(() => guessDeviceType(), []);
   const isSafariClient = useMemo(() => isSafariBrowser(), []);
   const isMobileClient = deviceType === 'phone';
+  const canScanQr = deviceType === 'phone' || deviceType === 'tablet';
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
 
   const getInviteTokenFromUrl = useCallback(() => {
@@ -204,6 +206,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [roomParticipantsOpen, setRoomParticipantsOpen] = useState(false);
   const [authUser, setAuthUser] = useState<WatchUser | null>(null);
   const [socialUnread, setSocialUnread] = useState(0);
+  const [accountDevices, setAccountDevices] = useState<Device[]>([]);
+  const [devicePairing, setDevicePairing] = useState<{ token: string; approvalUrl: string } | null>(null);
+  const [deviceQrExpanded, setDeviceQrExpanded] = useState(false);
 
   useEffect(() => {
     const nextUserId = authUser?.id ?? null;
@@ -365,6 +370,40 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [authUser]);
 
+  const refreshAccountDevices = useCallback(async () => {
+    if (!authUser) { setAccountDevices([]); return; }
+    const response = await fetch('/api/me', { credentials: 'include' });
+    if (!response.ok) return;
+    const payload = await response.json() as { devices?: Device[] };
+    setAccountDevices(payload.devices ?? []);
+  }, [authUser]);
+
+  useEffect(() => { void refreshAccountDevices(); }, [refreshAccountDevices]);
+
+  useEffect(() => {
+    if (roomId) { setDevicePairing(null); return; }
+    let cancelled = false;
+    void fetch('/api/device-pairings', {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId, ...currentDeviceMetadata() }),
+    }).then((response) => response.ok ? response.json() : null)
+      .then((pairing) => { if (!cancelled && pairing?.token && pairing?.approvalUrl) setDevicePairing(pairing); });
+    return () => { cancelled = true; };
+  }, [authUser?.id, deviceId, roomId]);
+
+  useEffect(() => {
+    if (!devicePairing) return;
+    let cancelled = false;
+    const poll = async () => {
+      const response = await fetch(`/api/device-pairings/${encodeURIComponent(devicePairing.token)}`, { credentials: 'include' });
+      if (!response.ok || cancelled) return;
+      const payload = await response.json() as { status?: string };
+      if (payload.status === 'approved') window.location.reload();
+    };
+    const timer = window.setInterval(() => void poll(), 1200);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [devicePairing]);
+
   useEffect(() => {
     sourceTypeRef.current = sourceType;
   }, [sourceType]);
@@ -382,7 +421,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!token) return null;
     return `${window.location.origin}/join?token=${encodeURIComponent(token)}`;
   }, [getInviteTokenFromUrl]);
-  const qrLink = roomId ? (roomInviteLink ?? inviteLinkFromUrl) : waiterLink;
+  const qrLink = roomId ? (roomInviteLink ?? inviteLinkFromUrl) : (devicePairing?.approvalUrl ?? waiterLink);
   const qrImageSrc = qrLink ? `/api/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
   const connectWithRoomOwner = useCallback(async (kind: 'follow' | 'friend-request') => {
     if (!roomOwner) return;
@@ -453,7 +492,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [roomId]);
 
   const refreshAvailableRooms = useCallback(() => {
-    if (showPlayer) return;
+    if (showPlayer || !authUser) { setAvailableRooms([]); return; }
     const requestId = ++availableRoomsRequestRef.current;
     void fetch(`/api/social?deviceId=${encodeURIComponent(deviceId)}`, { credentials: 'include' })
       .then((response) => response.ok ? response.json() : null)
@@ -463,7 +502,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         setAvailableRooms([...new Map(rooms.map((room) => [room.roomId, room])).values()]);
       })
       .catch(() => undefined);
-  }, [deviceId, showPlayer]);
+  }, [authUser, deviceId, showPlayer]);
 
   useEffect(() => {
     if (showPlayer) return;
@@ -566,10 +605,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   );
   const canSeekPlayback = canTransport;
   const canTogglePlayback = canTransport;
-  const qrTitle = !roomId ? 'Invite me' : 'We are here';
+  const qrTitle = !roomId ? 'QR код этого устройства' : 'Мы здесь';
   const qrHint = roomId
-    ? 'Scan this code to join my room.'
-    : 'Scan this code from any room participant device to add this waiter.';
+    ? 'Отсканируйте код, чтобы войти в комнату.'
+    : 'Отсканируйте устройство для авторизации или входа в комнату';
   const isMuted = playbackVolume <= 0.001;
 
   const getActivePlaybackElement = useCallback(() => {
@@ -1463,6 +1502,39 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const openLocalFilePicker = useCallback(() => {
     fileInputRef.current?.click();
   }, []);
+  const processPairToken = useCallback(async (pairToken: string) => {
+    const response = await fetch(`/api/device-pairings/${encodeURIComponent(pairToken)}/scan`, {
+      method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId, ...currentDeviceMetadata() }),
+    });
+    const payload = await response.json().catch(() => ({})) as { action?: string; pairToken?: string; message?: string };
+    if (!response.ok) { setErrorText(payload.message || 'Не удалось обработать QR-код'); return; }
+    if (payload.action === 'create-room' && payload.pairToken) {
+      socketRef.current?.emit('device:pair_room', { pairToken: payload.pairToken });
+      setStatus('Создаём комнату между устройствами…');
+      return;
+    }
+    if (payload.action === 'authorized-scanner') {
+      window.location.reload();
+      return;
+    }
+    setCopiedMessage('Устройство авторизуется');
+  }, [deviceId, setCopiedMessage, setErrorText]);
+  useEffect(() => {
+    const pairToken = new URLSearchParams(window.location.search).get('pairToken');
+    if (!pairToken) return;
+    window.history.replaceState({}, '', '/join');
+    void processPairToken(pairToken);
+  }, [processPairToken]);
+  const revokeDevice = useCallback(async (targetDeviceId: string) => {
+    const socket = socketRef.current;
+    if (socket?.connected) {
+      await socket.timeout(2000).emitWithAck('device:revoke', { deviceId: targetDeviceId }).catch(() => undefined);
+    }
+    const response = await fetch(`/api/devices/${encodeURIComponent(targetDeviceId)}`, { method: 'DELETE', credentials: 'include' });
+    if (!response.ok) throw new Error('Не удалось отозвать сессию');
+    await refreshAccountDevices();
+  }, [refreshAccountDevices]);
   const {
     scannerRegionRef,
     scannerActive,
@@ -1474,6 +1546,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     stopScanner,
     startScanner,
   } = useQrScanner({
+    onPairToken: (token) => { void processPairToken(token); },
     onInviteToken: (token) => {
       joinByInviteToken(token);
     },
@@ -1491,6 +1564,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     copyText,
     handleShowQrDialog,
     handleSpeedDialAction,
+    openQrScanner,
     speedDialActions,
   } = useRoomActions({
     dialogPush: pushDialog,
@@ -1788,7 +1862,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 <Typography variant="body2" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.72)' }}>
                   {qrHint}
                 </Typography>
-                {qrImageSrc && (
+                {isMobileClient && !deviceQrExpanded && !roomId ? (
+                  <Button variant="contained" onClick={() => setDeviceQrExpanded(true)} startIcon={<QrCodeScannerRoundedIcon/>}>QR код этого устройства</Button>
+                ) : qrImageSrc && (
                   <Box
                     component="img"
                     src={qrImageSrc}
@@ -1808,7 +1884,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   onClick={() => void copyText(qrLink)}
                   sx={{ color: '#111827', borderColor: 'rgba(17, 24, 39, 0.2)' }}
                 >
-                  Copy link
+                  Копировать ссылку
                 </Button>
               </Stack>
               <Paper
@@ -1816,7 +1892,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 onAnimationEnd={() => { if (playerTransitionVisible) setLobbyMounted(false); }}
                 sx={{ width: '100%', minHeight: { md: 0 }, height: { md: '100%' }, boxSizing: 'border-box', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: playerTransitionVisible ? { xs: 'lobbyRoomsExitMobile 340ms cubic-bezier(.4,0,1,1) both', md: 'lobbyRoomsExitDesktop 340ms cubic-bezier(.4,0,1,1) both' } : { xs: 'lobbyRoomsEnterMobile 340ms cubic-bezier(.22,1,.36,1) both', md: 'lobbyRoomsEnterDesktop 340ms cubic-bezier(.22,1,.36,1) both' }, willChange: 'transform, opacity', '@keyframes lobbyRoomsEnterDesktop': { from: { opacity: 0, transform: 'translate3d(48px,0,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitDesktop': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(48px,0,0)' } }, '@keyframes lobbyRoomsEnterMobile': { from: { opacity: 0, transform: 'translate3d(0,32px,0)' }, to: { opacity: 1, transform: 'translate3d(0,0,0)' } }, '@keyframes lobbyRoomsExitMobile': { from: { opacity: 1, transform: 'translate3d(0,0,0)' }, to: { opacity: 0, transform: 'translate3d(0,32px,0)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' }, p: { xs: 2, sm: 1.5 }, color: '#fff', bgcolor: 'rgba(12,16,23,.66)', border: '1px solid rgba(255,255,255,.11)', borderRadius: '16px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 26px 70px rgba(0,0,0,.34)' }}
               >
-                <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Доступные комнаты</Typography>
+                {canScanQr && <Button onClick={openQrScanner} startIcon={<QrCodeScannerRoundedIcon/>} variant="outlined" sx={{ mb: 1.5, color: '#fff', borderColor: 'rgba(255,255,255,.18)' }}>Scan QR</Button>}
+                {authUser && <>
+                <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Мои устройства</Typography>
+                <Stack spacing={.75} sx={{ mb: 2 }}>{accountDevices.map((device) => <Stack key={device.id} direction="row" spacing={1} alignItems="center" sx={{ p: .8, borderRadius: '12px', bgcolor: 'rgba(255,255,255,.05)' }}><DeviceIcon device={device}/><Typography variant="body2" noWrap sx={{ minWidth: 0, flex: 1 }}>{device.name}</Typography>{device.id !== deviceId && <Button size="small" onClick={() => void revokeDevice(device.id)} sx={{ color: '#ff9ca5' }}>Отозвать</Button>}</Stack>)}</Stack>
+                <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Недавние комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
                   {availableRooms.map((room) => {
                     const positionMs = getDiscoveryPlaybackPosition(room, discoveryClock);
@@ -1862,6 +1942,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     {!isLive && <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, bgcolor: 'rgba(255,255,255,.08)' }}><Box sx={{ width: `${progress}%`, height: '100%', bgcolor: playing ? '#42d98b' : 'rgba(255,255,255,.9)', boxShadow: playing ? '0 0 9px rgba(66,217,139,.65)' : 'none', transition: playing ? 'width 1s linear' : 'width 180ms ease' }}/></Box>}
                   </Paper>})}
                 </Stack> : <Typography variant="body2" sx={{ px: .5, color: 'rgba(255,255,255,.5)' }}>Сейчас доступных комнат нет</Typography>}
+                </>}
               </Paper>
               </Box>
             </Box>
@@ -2319,6 +2400,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         onUserChange={setAuthUser}
         onNavigate={replaceBrowserUrl}
         onUnreadChange={setSocialUnread}
+        onScanQr={openQrScanner}
+        onRevokeDevice={revokeDevice}
       />
       <input ref={fileInputRef} hidden type="file" accept="video/*" onChange={onPickVideoFile} />
       {!showPlayer && (!roomId || roomPersistent) && (

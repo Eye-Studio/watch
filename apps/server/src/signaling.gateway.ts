@@ -16,6 +16,7 @@ import { AccountsService } from './accounts.service';
 import { SessionService } from './session.service';
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { RedisService } from './redis.service';
 
 interface SignalPayload {
   to: string;
@@ -130,6 +131,7 @@ export class SignalingGateway {
     private readonly cinemaRooms: CinemaRoomService,
     private readonly sessionsService: SessionService,
     private readonly accounts: AccountsService,
+    private readonly redis: RedisService,
   ) {}
 
   private sessions = new Map<string, SocketSession>();
@@ -535,6 +537,19 @@ export class SignalingGateway {
     });
   }
 
+  @SubscribeMessage('device:revoke')
+  async handleDeviceRevoke(@ConnectedSocket() client: Socket, @MessageBody() payload: { deviceId?: string }) {
+    const actor = this.sessions.get(client.id);
+    if (!actor?.userId || !payload.deviceId) return;
+    const ownerId = await this.redis.getClient().get(`cinema:v1:device-owner:${payload.deviceId}`);
+    if (ownerId !== actor.userId) return this.emitError(client, 'FORBIDDEN', 'Device does not belong to this account');
+    const presenceRaw = await this.redis.getClient().get(`cinema:v1:device:${payload.deviceId}`);
+    const presence = presenceRaw ? JSON.parse(presenceRaw) as { socketId?: string } : null;
+    const target = presence?.socketId ? this.server.sockets.sockets.get(presence.socketId) : null;
+    if (target) target.emit('device:session_revoked', { deviceId: payload.deviceId });
+    return { ok: true };
+  }
+
   @SubscribeMessage('room:create')
   async handleRoomCreate(
     @ConnectedSocket() client: Socket,
@@ -772,6 +787,54 @@ export class SignalingGateway {
     if (!room || room.persistent || !room.members.some((member) => member.socketId === client.id)) return;
     this.roomCloseRequestedAt.set(roomId, Date.now());
     console.info('[RoomLifecycle] close:client-requested', { roomId, socketId: client.id, deviceId: session.deviceId });
+  }
+
+  @SubscribeMessage('device:pair_room')
+  async handleDevicePairRoom(@ConnectedSocket() client: Socket, @MessageBody() payload: { pairToken?: string }) {
+    if (!payload.pairToken) return;
+    const scannerSession = this.sessions.get(client.id);
+    if (!scannerSession) return this.emitError(client, 'DEVICE_NOT_REGISTERED', 'Register device first');
+    const key = `cinema:v1:pair:${payload.pairToken}`;
+    const raw = await this.redis.getClient().getDel(key);
+    if (!raw) return this.emitError(client, 'PAIRING_EXPIRED', 'Pairing expired');
+    const pairing = JSON.parse(raw) as { status?: string; deviceId?: string; scannerDeviceId?: string };
+    if (pairing.status !== 'room_pending' || pairing.scannerDeviceId !== scannerSession.deviceId || !pairing.deviceId) return this.emitError(client, 'PAIRING_INVALID', 'Pairing is invalid');
+    const presenceRaw = await this.redis.getClient().get(`cinema:v1:device:${pairing.deviceId}`);
+    const presence = presenceRaw ? JSON.parse(presenceRaw) as { socketId?: string } : null;
+    const targetSocket = presence?.socketId ? this.server.sockets.sockets.get(presence.socketId) : null;
+    const targetSession = targetSocket ? this.sessions.get(targetSocket.id) : null;
+    if (!targetSocket || !targetSession) return this.emitError(client, 'PAIRING_DEVICE_OFFLINE', 'Scanned device is offline');
+
+    for (const [socket, session] of [[client, scannerSession], [targetSocket, targetSession]] as const) {
+      if (session.roomId) {
+        await this.cinemaRooms.removeMemberBySocket(session.roomId, socket.id);
+        await socket.leave(session.roomId);
+      }
+    }
+    const owner = scannerSession.userId ? await this.accounts.getUser(scannerSession.userId) : null;
+    const { room, inviteToken } = await this.cinemaRooms.createRoom({
+      sourceType: 'none', ownerUserId: owner?.id, ownerDeviceId: scannerSession.deviceId,
+      ownerShareId: owner?.shareId, ownerDisplayName: owner?.displayName, ownerAvatarUrl: owner?.avatarUrl,
+    });
+    let updated = room;
+    for (const [socket, session] of [[client, scannerSession], [targetSocket, targetSession]] as const) {
+      const profile = session.userId ? await this.accounts.getUser(session.userId) : null;
+      updated = await this.cinemaRooms.addMember(room.roomId, {
+        deviceId: session.deviceId, socketId: socket.id, deviceType: session.deviceType,
+        userName: session.userName, userId: profile?.id, shareId: profile?.shareId,
+        displayName: profile?.displayName ?? null, avatarUrl: profile?.avatarUrl ?? null,
+      }) ?? updated;
+      this.sessions.set(socket.id, { ...session, roomId: room.roomId });
+      await socket.join(room.roomId);
+      await this.cinemaRooms.upsertDevice(session.deviceId, { deviceType: session.deviceType, state: 'in_room', roomId: room.roomId, socketId: socket.id });
+    }
+    const inviteLink = `${this.appLinkBase}/join?token=${inviteToken}`;
+    for (const socket of [client, targetSocket]) {
+      socket.emit('room:created', { roomId: room.roomId, inviteToken, inviteLink });
+      socket.emit('room:joined', { room: this.publicRoom(updated), inviteToken, inviteLink, capabilities: this.getPlaybackCapabilities('none') });
+    }
+    this.emitRoomMembers(room.roomId, updated);
+    this.emitRoomsChanged('device-paired-room', room.roomId);
   }
 
   @SubscribeMessage('waiter:register')

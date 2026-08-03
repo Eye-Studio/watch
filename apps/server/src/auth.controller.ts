@@ -66,12 +66,45 @@ export class AuthController {
   async logout(@Req() req: Request, @Res() res: Response) { await this.sessions.destroy(req); this.sessions.clearCookie(res); return res.json({ ok: true }); }
 
   @Post('api/device-pairings')
-  async beginPairing(@Body() body: { deviceId?: string; name?: string; type?: string }) {
+  async beginPairing(@Body() body: { deviceId?: string; name?: string; type?: string; platform?: string; client?: string; formFactor?: string }, @Req() req: Request) {
     if (!body.deviceId) throw new BadRequestException('deviceId is required');
     const token = randomBytes(32).toString('base64url');
     const code = String(Math.floor(100000 + Math.random() * 900000));
-    await this.redis.getClient().set(`cinema:v1:pair:${token}`, JSON.stringify({ ...body, code, status: 'pending' }), { EX: 600 });
-    return { token, code, approvalUrl: `${process.env.FRONTEND_URL ?? 'http://localhost:3100'}/pair?token=${token}`, expiresIn: 600 };
+    const userId = await this.sessions.getUserId(req);
+    await this.redis.getClient().set(`cinema:v1:pair:${token}`, JSON.stringify({ ...body, code, status: 'pending', userId }), { EX: 600 });
+    return { token, code, approvalUrl: `${process.env.FRONTEND_URL ?? 'http://localhost:3100'}/join?pairToken=${token}`, expiresIn: 600 };
+  }
+
+  @Post('api/device-pairings/:token/scan')
+  async scanPairing(@Param('token') token: string, @Body() body: { deviceId?: string; name?: string; type?: string; platform?: string; client?: string; formFactor?: string }, @Req() req: Request, @Res() res: Response) {
+    if (!body.deviceId) throw new BadRequestException('deviceId is required');
+    const client = this.redis.getClient();
+    const lock = await client.set(`cinema:v1:pair-scan:${token}`, body.deviceId, { NX: true, EX: 30 });
+    if (lock !== 'OK') throw new BadRequestException('QR code is already being processed');
+    const key = `cinema:v1:pair:${token}`;
+    const raw = await client.get(key);
+    if (!raw) throw new BadRequestException('Pairing expired');
+    const pairing = JSON.parse(raw) as Record<string, unknown> & { deviceId: string; userId?: string; status?: string };
+    if (pairing.deviceId === body.deviceId) throw new BadRequestException('Cannot scan this device itself');
+    const scannerUserId = await this.sessions.getUserId(req);
+    const targetUserId = typeof pairing.userId === 'string' ? pairing.userId : null;
+    if (Boolean(scannerUserId) !== Boolean(targetUserId)) {
+      const userId = scannerUserId ?? targetUserId!;
+      const receivingDevice = scannerUserId ? pairing : body;
+      await this.accounts.saveDevice(userId, {
+        id: String(receivingDevice.deviceId), name: String(receivingDevice.name || receivingDevice.deviceId), type: String(receivingDevice.type || 'unknown') as never,
+        platform: receivingDevice.platform as never, client: receivingDevice.client as never, formFactor: receivingDevice.formFactor as never,
+      });
+      if (scannerUserId) {
+        await client.set(key, JSON.stringify({ ...pairing, status: 'approved', userId }), { EX: 120 });
+        return res.json({ action: 'authorize-target' });
+      }
+      this.sessions.setCookie(res, await this.sessions.create(userId, body.deviceId));
+      await client.del(key);
+      return res.json({ action: 'authorized-scanner' });
+    }
+    await client.set(key, JSON.stringify({ ...pairing, status: 'room_pending', scannerDeviceId: body.deviceId, scannerUserId }), { EX: 120 });
+    return res.json({ action: 'create-room', pairToken: token });
   }
   @Post('api/device-pairings/:token/approve')
   async approvePairing(@Param('token') token: string, @Req() req: Request) {
@@ -85,10 +118,12 @@ export class AuthController {
     await this.redis.getClient().set(key, JSON.stringify(pairing), { EX: 120 }); return { ok: true };
   }
   @Get('api/device-pairings/:token')
-  async pairingStatus(@Param('token') token: string) {
+  async pairingStatus(@Param('token') token: string, @Res() res: Response) {
     const key = `cinema:v1:pair:${token}`; const raw = await this.redis.getClient().get(key); if (!raw) throw new BadRequestException('Pairing expired');
-    const pairing = JSON.parse(raw); if (pairing.status !== 'approved') return { status: 'pending' };
-    await this.redis.getClient().del(key); return { status: 'approved', accessToken: await this.sessions.create(pairing.userId, pairing.deviceId) };
+    const pairing = JSON.parse(raw); if (pairing.status !== 'approved') return res.json({ status: pairing.status ?? 'pending' });
+    await this.redis.getClient().del(key);
+    this.sessions.setCookie(res, await this.sessions.create(pairing.userId, pairing.deviceId));
+    return res.json({ status: 'approved' });
   }
   @Delete('api/devices/:deviceId')
   async removeDevice(@Param('deviceId') deviceId: string, @Req() req: Request) { const userId = await this.userId(req); await this.accounts.removeDevice(userId, deviceId); await this.sessions.revokeDevice(userId, deviceId); return { ok: true }; }

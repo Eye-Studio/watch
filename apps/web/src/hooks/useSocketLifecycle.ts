@@ -221,6 +221,11 @@ export const useSocketLifecycle = ({
 
     socket.on('rooms:changed', onRoomsChanged);
 
+    socket.on('device:session_revoked', () => {
+      void fetch('/api/logout', { method: 'POST', credentials: 'include' })
+        .finally(() => window.location.reload());
+    });
+
     socket.on('room:created', (payload?: RoomCreatedPayload) => {
       if (!payload?.roomId || !payload.inviteLink) return;
       setRoomId(payload.roomId);
