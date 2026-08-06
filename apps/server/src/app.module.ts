@@ -11,6 +11,7 @@ import { AuthController } from './auth.controller';
 import { OAuthService } from './oauth.service';
 import { SessionService } from './session.service';
 import { SocialController } from './social.controller';
+import { AppleIdentityService } from './apple-identity.service';
 
 @Module({
   imports: [],
@@ -23,6 +24,7 @@ import { SocialController } from './social.controller';
     AccountsService,
     OAuthService,
     SessionService,
+    AppleIdentityService,
   ],
 })
 export class AppModule {}

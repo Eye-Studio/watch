@@ -2,13 +2,15 @@ import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query,
 import { randomBytes } from 'crypto';
 import type { Request, Response } from 'express';
 import { AccountsService } from './accounts.service';
+import { AppleIdentityService } from './apple-identity.service';
+import { CinemaRoomService } from './cinema-room.service';
 import { OAuthService } from './oauth.service';
 import { RedisService } from './redis.service';
 import { SessionService } from './session.service';
 
 @Controller()
 export class AuthController {
-  constructor(private readonly oauth: OAuthService, private readonly sessions: SessionService, private readonly accounts: AccountsService, private readonly redis: RedisService) {}
+  constructor(private readonly oauth: OAuthService, private readonly sessions: SessionService, private readonly accounts: AccountsService, private readonly redis: RedisService, private readonly rooms: CinemaRoomService, private readonly appleIdentity: AppleIdentityService) {}
   private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
 
   @Get('auth/:provider')
@@ -18,6 +20,11 @@ export class AuthController {
     if (!query.code) return res.redirect(await this.oauth.start(name, query.returnTo));
     if (!query.state) throw new BadRequestException('Invalid OAuth callback');
     const result = await this.oauth.callback(name, query.code, query.state, query.device_id);
+    if (result.returnTo === 'watch://oauth') {
+      const mobileCode = randomBytes(32).toString('base64url');
+      await this.redis.getClient().set(`cinema:v1:mobile-auth:${mobileCode}`, result.user.id, { EX: 120 });
+      return res.redirect(`watch://oauth?ok=true&code=${encodeURIComponent(mobileCode)}`);
+    }
     this.sessions.setCookie(res, await this.sessions.create(result.user.id));
     if (result.returnTo?.startsWith('/') && !result.returnTo.startsWith('//')) {
       return res.redirect(new URL(result.returnTo, process.env.FRONTEND_URL ?? 'http://localhost:3100').toString());
@@ -42,6 +49,51 @@ export class AuthController {
   async socketTicket(@Req() req: Request) {
     return { ticket: await this.sessions.createSocketTicket(await this.userId(req)) };
   }
+  @Post('api/mobile-session')
+  async mobileSession(@Body() body: {
+    code?: string; deviceId?: string; name?: string;
+    type?: 'ios' | 'android' | 'tv';
+    platform?: 'ios' | 'android';
+    client?: 'app';
+    formFactor?: 'phone' | 'tablet' | 'tv' | 'projector' | 'car';
+  }) {
+    if (!body.code || !body.deviceId) throw new BadRequestException('code and deviceId are required');
+    const key = `cinema:v1:mobile-auth:${body.code}`;
+    const userId = await this.redis.getClient().getDel(key);
+    if (!userId) throw new BadRequestException('Mobile authorization expired');
+    const platform = body.platform === 'ios' || body.type === 'ios' ? 'ios' : 'android';
+    const type = body.type ?? (platform === 'ios' ? 'ios' : 'android');
+    await this.accounts.saveDevice(userId, {
+      id: body.deviceId,
+      name: body.name?.trim() || `${platform === 'ios' ? 'iPhone' : 'Android'} · ${body.deviceId.slice(-4)}`,
+      type,
+      platform,
+      client: body.client ?? 'app',
+      formFactor: body.formFactor ?? (type === 'tv' ? 'tv' : 'phone'),
+    });
+    return { accessToken: await this.sessions.create(userId, body.deviceId) };
+  }
+  @Post('api/mobile-session/apple')
+  async appleNative(@Body() body: {
+    identityToken?: string; authorizationCode?: string; nonce?: string; deviceId?: string; name?: string;
+    givenName?: string; familyName?: string; email?: string; formFactor?: 'phone' | 'tablet';
+  }) {
+    if (!body.identityToken || !body.authorizationCode || !body.nonce || !body.deviceId) throw new BadRequestException('identityToken, authorizationCode, nonce and deviceId are required');
+    this.appleIdentity.assertTokenExchangeConfigured();
+    const identity = await this.appleIdentity.verify(body.identityToken, body.nonce);
+    const displayName = [body.givenName?.trim(), body.familyName?.trim()].filter(Boolean).join(' ') || null;
+    const { user } = await this.accounts.findOrCreate('apple', identity.subject, {
+      displayName,
+      email: identity.email ?? body.email?.trim() ?? null,
+    });
+    await this.appleIdentity.exchangeAuthorizationCode(user.id, body.authorizationCode);
+    await this.accounts.saveDevice(user.id, {
+      id: body.deviceId,
+      name: body.name?.trim() || `iPhone · ${body.deviceId.slice(-4)}`,
+      type: 'ios', platform: 'ios', client: 'app', formFactor: body.formFactor ?? 'phone',
+    });
+    return { accessToken: await this.sessions.create(user.id, body.deviceId), user };
+  }
   @Post('api/devices/current')
   async registerCurrentDevice(@Body() body: {
     deviceId?: string; name?: string; type?: 'pwa' | 'ios' | 'android' | 'tv' | 'unknown';
@@ -64,6 +116,18 @@ export class AuthController {
   }
   @Post('api/logout')
   async logout(@Req() req: Request, @Res() res: Response) { await this.sessions.destroy(req); this.sessions.clearCookie(res); return res.json({ ok: true }); }
+  @Delete('api/account')
+  async deleteAccount(@Body() body: { confirmation?: string }, @Req() req: Request, @Res() res: Response) {
+    if (body.confirmation !== 'DELETE') throw new BadRequestException('confirmation must be DELETE');
+    const userId = await this.userId(req);
+    try { await this.appleIdentity.revokeUser(userId); } catch { console.error('Apple token revocation failed during account deletion'); }
+    await this.redis.getClient().del(`cinema:v1:apple-refresh:${userId}`);
+    await this.rooms.anonymizeUser(userId);
+    await this.accounts.deleteAccount(userId);
+    await this.sessions.revokeUser(userId);
+    this.sessions.clearCookie(res);
+    return res.json({ ok: true });
+  }
 
   @Post('api/device-pairings')
   async beginPairing(@Body() body: { deviceId?: string; name?: string; type?: string; platform?: string; client?: string; formFactor?: string }, @Req() req: Request) {
@@ -122,8 +186,9 @@ export class AuthController {
     const key = `cinema:v1:pair:${token}`; const raw = await this.redis.getClient().get(key); if (!raw) throw new BadRequestException('Pairing expired');
     const pairing = JSON.parse(raw); if (pairing.status !== 'approved') return res.json({ status: pairing.status ?? 'pending' });
     await this.redis.getClient().del(key);
-    this.sessions.setCookie(res, await this.sessions.create(pairing.userId, pairing.deviceId));
-    return res.json({ status: 'approved' });
+    const accessToken = await this.sessions.create(pairing.userId, pairing.deviceId);
+    this.sessions.setCookie(res, accessToken);
+    return res.json({ status: 'approved', accessToken });
   }
   @Delete('api/devices/:deviceId')
   async removeDevice(@Param('deviceId') deviceId: string, @Req() req: Request) { const userId = await this.userId(req); await this.accounts.removeDevice(userId, deviceId); await this.sessions.revokeDevice(userId, deviceId); return { ok: true }; }

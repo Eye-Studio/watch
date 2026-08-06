@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { RedisService } from './redis.service';
 
@@ -119,6 +119,20 @@ export class CinemaRoomService {
     return randomBytes(6).toString('base64url');
   }
 
+  private assertAllowedMediaUrl(mediaUrl?: string) {
+    if (!mediaUrl) return;
+    let parsed: URL;
+    try { parsed = new URL(mediaUrl); } catch { throw new BadRequestException('Invalid media URL'); }
+    if (!['https:', 'http:'].includes(parsed.protocol)) throw new BadRequestException('Unsupported media URL protocol');
+    const blockedHosts = (process.env.CONTENT_BLOCKED_HOSTS ?? '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
+    const hostname = parsed.hostname.toLowerCase();
+    if (blockedHosts.some((blocked) => hostname === blocked || hostname.endsWith(`.${blocked}`))) throw new BadRequestException('Media source is blocked');
+    let normalized = mediaUrl.toLowerCase();
+    try { normalized = decodeURIComponent(mediaUrl).toLowerCase(); } catch { /* compare the original malformed encoding */ }
+    const blockedTerms = (process.env.CONTENT_BLOCKED_TERMS ?? '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
+    if (blockedTerms.some((term) => normalized.includes(term))) throw new BadRequestException('Media source is blocked');
+  }
+
   private inviteToken() {
     return randomBytes(24).toString('base64url');
   }
@@ -189,6 +203,7 @@ export class CinemaRoomService {
     ownerDisplayName?: string | null;
     ownerAvatarUrl?: string | null;
   }) {
+    this.assertAllowedMediaUrl(params.mediaUrl);
     const now = Date.now();
     const roomId = this.roomToken();
     const inviteToken = this.inviteToken();
@@ -501,6 +516,35 @@ export class CinemaRoomService {
     return room;
   }
 
+  async anonymizeUser(userId: string) {
+    const rooms = await this.listRooms();
+    for (const room of rooms) {
+      let changed = false;
+      if (room.ownerUserId === userId) {
+        room.ownerUserId = undefined;
+        room.ownerShareId = undefined;
+        room.ownerDisplayName = null;
+        room.ownerAvatarUrl = null;
+        changed = true;
+      }
+      const admins = (room.adminUserIds ?? []).filter((id) => id !== userId);
+      if (admins.length !== (room.adminUserIds ?? []).length) { room.adminUserIds = admins; changed = true; }
+      for (const member of room.members) {
+        if (member.userId !== userId) continue;
+        member.userId = undefined;
+        member.shareId = undefined;
+        member.displayName = null;
+        member.avatarUrl = null;
+        member.userName = 'Deleted user';
+        changed = true;
+      }
+      for (const item of room.queue ?? []) {
+        if (item.addedByUserId === userId) { item.addedByUserId = undefined; changed = true; }
+      }
+      if (changed) { room.updatedAt = Date.now(); await this.saveRoomState(room); }
+    }
+  }
+
   async isMember(roomId: string, deviceId: string) {
     const room = await this.getRoom(roomId);
     if (!room) return false;
@@ -516,6 +560,7 @@ export class CinemaRoomService {
       publisherSocketId?: string;
     },
   ) {
+    this.assertAllowedMediaUrl(source.mediaUrl);
     const room = await this.getRoom(roomId);
     if (!room) return null;
 
@@ -603,6 +648,7 @@ export class CinemaRoomService {
   }
 
   async addQueueItem(roomId: string, item: Omit<RoomQueueItem, 'id' | 'addedAt'>) {
+    this.assertAllowedMediaUrl(item.mediaUrl);
     const room = await this.getRoom(roomId);
     if (!room) return null;
     const created: RoomQueueItem = { ...item, id: this.roomToken(), addedAt: Date.now() };
@@ -614,6 +660,7 @@ export class CinemaRoomService {
   }
 
   async updateQueueItem(roomId: string, itemId: string, patch: Pick<RoomQueueItem, 'mediaUrl' | 'title'>) {
+    this.assertAllowedMediaUrl(patch.mediaUrl);
     const room = await this.getRoom(roomId);
     if (!room) return null;
     const item = room.queue?.find((entry) => entry.id === itemId);

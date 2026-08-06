@@ -131,4 +131,22 @@ export class SessionService {
     if (ids.length) await this.redis.getClient().del(ids.map((id) => `cinema:v1:session:${id}`));
     await this.redis.getClient().del(key);
   }
+
+  async revokeUser(userId: string) {
+    const client = this.redis.getClient();
+    let cursor = '0';
+    const sessionKeys: string[] = [];
+    do {
+      const result = await client.scan(cursor, { MATCH: 'cinema:v1:session:*', COUNT: 200 });
+      cursor = result.cursor;
+      if (result.keys.length) {
+        const values = await client.mGet(result.keys);
+        values.forEach((raw, index) => {
+          if (!raw) return;
+          try { if ((JSON.parse(raw) as { userId?: string }).userId === userId) sessionKeys.push(result.keys[index]); } catch { /* ignore malformed expired sessions */ }
+        });
+      }
+    } while (cursor !== '0');
+    if (sessionKeys.length) await client.del(sessionKeys);
+  }
 }

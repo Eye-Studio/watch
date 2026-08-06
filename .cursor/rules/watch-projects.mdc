@@ -1,0 +1,23 @@
+---
+description: Watch web/server architecture, protocol and cross-client invariants
+globs: "**/*"
+alwaysApply: true
+---
+
+# Watch web/server
+
+This repository is the canonical Watch server protocol and web client.
+
+Before substantial work, read `/Users/freefaint/.codex/skills/watch-projects/SKILL.md` and the domain-specific files it routes to under `/Users/freefaint/.codex/skills/watch-projects/references/`.
+
+Key rules:
+
+- Search Android `/Users/freefaint/AndroidStudioProjects/cine` and iOS `/Users/freefaint/dev/ios/cine` before changing socket/API payloads.
+- Keep movie `signal` and conference `participant:signal` separate.
+- Keep device identity and authenticated user identity separate and transmit both.
+- Preserve distinct audio/video send/receive/subscription state.
+- Use the server as authority for rooms, roles, queue, playback and discovery.
+- Keep controls and participants consistent with `PlayerBottomChrome.tsx` and `ParticipantStrip.tsx`.
+- Do not expose secrets or commit/push unless explicitly requested.
+- For store releases, follow `references/store-release.md`; require public legal/deletion URLs, in-app deletion, UGC report/block, accurate privacy declarations and review fixtures without committed credentials.
+- Build affected packages and run `git diff --check` before handoff.

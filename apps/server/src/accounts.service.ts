@@ -9,6 +9,16 @@ export class AccountsService implements OnModuleInit {
   private userKey(id: string) { return `cinema:v1:user:${id}`; }
   private deviceKey(userId: string) { return `cinema:v1:user:${userId}:devices`; }
   private notificationsKey(userId: string) { return `cinema:v1:user:${userId}:notifications-unread`; }
+  private blockedKey(userId: string) { return `cinema:v1:user:${userId}:blocked`; }
+
+  private async assertInteractionAllowed(userId: string, targetId: string) {
+    const client = this.redis.getClient();
+    const [blockedByUser, blockedByTarget] = await Promise.all([
+      client.sIsMember(this.blockedKey(userId), targetId),
+      client.sIsMember(this.blockedKey(targetId), userId),
+    ]);
+    if (blockedByUser || blockedByTarget) throw new BadRequestException('Interaction is blocked');
+  }
 
   async onModuleInit() {
     const client = this.redis.getClient();
@@ -105,6 +115,7 @@ export class AccountsService implements OnModuleInit {
     const target = await this.getByShareId(shareId);
     if (!target) throw new NotFoundException('User not found');
     if (target.id === userId) throw new BadRequestException('Cannot follow yourself');
+    await this.assertInteractionAllowed(userId, target.id);
     const client = this.redis.getClient();
     if (await client.sIsMember(`cinema:v1:user:${userId}:following`, target.id)) return target;
     await client.multi()
@@ -163,6 +174,7 @@ export class AccountsService implements OnModuleInit {
     const target = await this.getByShareId(shareId);
     if (!target) throw new NotFoundException('User not found');
     if (target.id === userId) throw new BadRequestException('Cannot friend yourself');
+    await this.assertInteractionAllowed(userId, target.id);
     if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friends`, target.id)) return { status: 'friends' };
     if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friend-outgoing`, target.id)) return { status: 'outgoing_pending' };
     if (await this.redis.getClient().sIsMember(`cinema:v1:user:${userId}:friend-incoming`, target.id)) {
@@ -243,7 +255,7 @@ export class AccountsService implements OnModuleInit {
       client.zRange(`cinema:v1:user:${userId}:visitors`, 0, 99, { REV: true }),
       client.lRange(this.notificationsKey(userId), 0, 99),
     ]);
-    const load = (ids: string[]) => Promise.all(ids.map((id) => this.getUser(id))).then((v) => v.filter(Boolean));
+    const load = (ids: string[]) => Promise.all(ids.map((id) => this.getUser(id))).then((users) => users.filter((user): user is UserProfile => Boolean(user)));
     const notifications = await Promise.all(notificationRows.map(async (raw) => {
       try {
         const event = JSON.parse(raw) as { id: string; type: string; actorId: string; createdAt: number };
@@ -251,11 +263,133 @@ export class AccountsService implements OnModuleInit {
         return actor ? { id: event.id, type: event.type, createdAt: event.createdAt, actor } : null;
       } catch { return null; }
     }));
+    const blockedIds = new Set(await client.sMembers(this.blockedKey(userId)));
+    const withoutBlocked = <T extends { id: string }>(users: T[]) => users.filter((user) => !blockedIds.has(user.id));
     return {
-      following: await load(followingIds), followers: await load(followerIds), friends: await load(friendIds),
+      following: withoutBlocked(await load(followingIds)), followers: withoutBlocked(await load(followerIds)), friends: withoutBlocked(await load(friendIds)),
       incoming: await load(incomingIds), outgoing: await load(outgoingIds),
-      visited: await load(visitedIds), visitors: await load(visitorIds),
+      visited: withoutBlocked(await load(visitedIds)), visitors: withoutBlocked(await load(visitorIds)),
       notifications: notifications.filter(Boolean),
     };
+  }
+
+  async block(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    if (target.id === userId) throw new BadRequestException('Cannot block yourself');
+    const client = this.redis.getClient();
+    await client.multi()
+      .sAdd(this.blockedKey(userId), target.id)
+      .sRem(`cinema:v1:user:${userId}:following`, target.id)
+      .sRem(`cinema:v1:user:${target.id}:followers`, userId)
+      .sRem(`cinema:v1:user:${target.id}:following`, userId)
+      .sRem(`cinema:v1:user:${userId}:followers`, target.id)
+      .sRem(`cinema:v1:user:${userId}:friends`, target.id)
+      .sRem(`cinema:v1:user:${target.id}:friends`, userId)
+      .sRem(`cinema:v1:user:${userId}:friend-incoming`, target.id)
+      .sRem(`cinema:v1:user:${userId}:friend-outgoing`, target.id)
+      .sRem(`cinema:v1:user:${target.id}:friend-incoming`, userId)
+      .sRem(`cinema:v1:user:${target.id}:friend-outgoing`, userId)
+      .zRem(`cinema:v1:user:${userId}:visited`, target.id)
+      .zRem(`cinema:v1:user:${userId}:visitors`, target.id)
+      .zRem(`cinema:v1:user:${target.id}:visited`, userId)
+      .zRem(`cinema:v1:user:${target.id}:visitors`, userId)
+      .exec();
+    return target;
+  }
+
+  async unblock(userId: string, shareId: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    await this.redis.getClient().sRem(this.blockedKey(userId), target.id);
+  }
+
+  async listBlocked(userId: string) {
+    const users = await Promise.all((await this.redis.getClient().sMembers(this.blockedKey(userId))).map((id) => this.getUser(id)));
+    return users.filter(Boolean);
+  }
+
+  async report(userId: string, shareId: string, reason: string, details?: string) {
+    const target = await this.getByShareId(shareId);
+    if (!target) throw new NotFoundException('User not found');
+    if (target.id === userId) throw new BadRequestException('Cannot report yourself');
+    const normalizedReason = reason.trim();
+    if (!normalizedReason || normalizedReason.length > 80) throw new BadRequestException('Invalid report reason');
+    const normalizedDetails = details?.trim().slice(0, 2000) || null;
+    const report = { id: randomUUID(), reporterUserId: userId, reportedUserId: target.id, reason: normalizedReason, details: normalizedDetails, createdAt: Date.now(), status: 'open' };
+    const client = this.redis.getClient();
+    await client.rPush('cinema:v1:moderation:reports', JSON.stringify(report));
+    await client.lTrim('cinema:v1:moderation:reports', -10_000, -1);
+    return { id: report.id, status: report.status };
+  }
+
+  async reportRoom(userId: string, roomId: string, reason: string, details?: string) {
+    const normalizedReason = reason.trim();
+    if (!normalizedReason || normalizedReason.length > 80) throw new BadRequestException('Invalid report reason');
+    const report = { id: randomUUID(), reporterUserId: userId, reportedRoomId: roomId, reason: normalizedReason, details: details?.trim().slice(0, 2000) || null, createdAt: Date.now(), status: 'open' };
+    const client = this.redis.getClient();
+    await client.rPush('cinema:v1:moderation:reports', JSON.stringify(report));
+    await client.lTrim('cinema:v1:moderation:reports', -10_000, -1);
+    return { id: report.id, status: report.status };
+  }
+
+  async listReports() {
+    const client = this.redis.getClient();
+    const [rows, resolved] = await Promise.all([
+      client.lRange('cinema:v1:moderation:reports', 0, -1),
+      client.sMembers('cinema:v1:moderation:reports:resolved'),
+    ]);
+    const resolvedIds = new Set(resolved);
+    return rows.flatMap((raw) => {
+      try { const report = JSON.parse(raw) as { id: string }; return [{ ...report, status: resolvedIds.has(report.id) ? 'resolved' : 'open' }]; }
+      catch { return []; }
+    }).sort((a, b) => Number((b as { createdAt?: number }).createdAt ?? 0) - Number((a as { createdAt?: number }).createdAt ?? 0));
+  }
+
+  async resolveReport(reportId: string) {
+    await this.redis.getClient().sAdd('cinema:v1:moderation:reports:resolved', reportId);
+  }
+
+  async deleteAccount(userId: string) {
+    const client = this.redis.getClient();
+    const user = await this.getUser(userId);
+    if (!user) return;
+    const [following, followers, friends, incoming, outgoing, visited, visitors, devices] = await Promise.all([
+      client.sMembers(`cinema:v1:user:${userId}:following`), client.sMembers(`cinema:v1:user:${userId}:followers`),
+      client.sMembers(`cinema:v1:user:${userId}:friends`), client.sMembers(`cinema:v1:user:${userId}:friend-incoming`),
+      client.sMembers(`cinema:v1:user:${userId}:friend-outgoing`), client.zRange(`cinema:v1:user:${userId}:visited`, 0, -1),
+      client.zRange(`cinema:v1:user:${userId}:visitors`, 0, -1), client.hKeys(this.deviceKey(userId)),
+    ]);
+    const tx = client.multi();
+    for (const id of following) tx.sRem(`cinema:v1:user:${id}:followers`, userId);
+    for (const id of followers) tx.sRem(`cinema:v1:user:${id}:following`, userId);
+    for (const id of friends) tx.sRem(`cinema:v1:user:${id}:friends`, userId);
+    for (const id of incoming) tx.sRem(`cinema:v1:user:${id}:friend-outgoing`, userId);
+    for (const id of outgoing) tx.sRem(`cinema:v1:user:${id}:friend-incoming`, userId);
+    for (const id of visited) tx.zRem(`cinema:v1:user:${id}:visitors`, userId);
+    for (const id of visitors) tx.zRem(`cinema:v1:user:${id}:visited`, userId);
+    for (const deviceId of devices) tx.del(`cinema:v1:device-owner:${deviceId}`);
+    await tx.exec();
+
+    let cursor = '0';
+    do {
+      const result = await client.scan(cursor, { MATCH: 'cinema:v1:oauth:*', COUNT: 200 });
+      cursor = result.cursor;
+      if (result.keys.length) {
+        const values = await client.mGet(result.keys);
+        const owned = result.keys.filter((_, index) => values[index] === userId);
+        if (owned.length) await client.del(owned);
+      }
+    } while (cursor !== '0');
+
+    const keys: string[] = [];
+    cursor = '0';
+    do {
+      const result = await client.scan(cursor, { MATCH: `cinema:v1:user:${userId}*`, COUNT: 200 });
+      cursor = result.cursor;
+      keys.push(...result.keys);
+    } while (cursor !== '0');
+    keys.push(this.userKey(userId), `cinema:v1:share:${user.shareId}`);
+    if (keys.length) await client.del([...new Set(keys)]);
   }
 }

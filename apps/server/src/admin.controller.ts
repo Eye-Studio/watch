@@ -10,12 +10,14 @@ import {
 import type { Request } from 'express';
 import { CinemaRoomService } from './cinema-room.service';
 import { SignalingGateway } from './signaling.gateway';
+import { AccountsService } from './accounts.service';
 
 @Controller('api/admin')
 export class AdminController {
   constructor(
     private readonly cinemaRooms: CinemaRoomService,
     private readonly signalingGateway: SignalingGateway,
+    private readonly accounts: AccountsService,
   ) {}
 
   private assertAuthorized(request: Request) {
@@ -83,5 +85,18 @@ export class AdminController {
     }
 
     return { ok: true, roomId };
+  }
+
+  @Get('reports')
+  async reports(@Req() request: Request) {
+    this.assertAuthorized(request);
+    return { reports: await this.accounts.listReports() };
+  }
+
+  @Post('reports/:reportId/resolve')
+  async resolveReport(@Req() request: Request, @Param('reportId') reportId: string) {
+    this.assertAuthorized(request);
+    await this.accounts.resolveReport(reportId);
+    return { ok: true };
   }
 }
