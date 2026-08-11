@@ -32,6 +32,7 @@ import {
   IconDeviceTv,
 } from '@tabler/icons-react';
 import { getDeviceId } from '../utils/watch';
+import { GlassConfirmDialog, type ConfirmationRequest } from './GlassConfirmDialog';
 
 export type WatchUser = {
   id: string;
@@ -54,7 +55,7 @@ const notificationText = (notification: SocialNotification) => {
   return `${name} подписался(-ась) на вас`;
 };
 
-const SocialPeople = ({ title, people, social, onFollow, onUnfollow, onFriend, onRemoveFriend }: { title: string; people?: WatchUser[]; social: Social | null; onFollow: (person: WatchUser) => void; onUnfollow: (person: WatchUser) => void; onFriend: (person: WatchUser) => void; onRemoveFriend: (person: WatchUser) => void }) => <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}>
+const SocialPeople = ({ title, people, social, onFollow, onUnfollow, onFriend, onCancelFriend, onRemoveFriend }: { title: string; people?: WatchUser[]; social: Social | null; onFollow: (person: WatchUser) => void; onUnfollow: (person: WatchUser) => void; onFriend: (person: WatchUser) => void; onCancelFriend: (person: WatchUser) => void; onRemoveFriend: (person: WatchUser) => void }) => <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}>
   <Typography fontWeight={750}>{title}</Typography>
   {people?.length ? <Stack spacing={1} mt={1}>
     {people.map((person) => {
@@ -68,7 +69,7 @@ const SocialPeople = ({ title, people, social, onFollow, onUnfollow, onFriend, o
         </Stack>
         <Stack direction="row" spacing={.5}>
           <Button size="small" onClick={() => following ? onUnfollow(person) : onFollow(person)}>{following ? 'Отписаться' : 'Подписаться'}</Button>
-          {friend ? <Button size="small" onClick={() => onRemoveFriend(person)} sx={{ color: '#ff9ca5' }}>Удалить из друзей</Button> : outgoing ? <Button size="small" disabled>Заявка отправлена</Button> : <Button size="small" onClick={() => onFriend(person)}>В друзья</Button>}
+          {friend ? <Button size="small" onClick={() => onRemoveFriend(person)} sx={{ color: '#ff9ca5' }}>Удалить из друзей</Button> : outgoing ? <Button size="small" onClick={() => onCancelFriend(person)} sx={{ color: 'rgba(255,255,255,.62)' }}>Отменить заявку</Button> : <Button size="small" onClick={() => onFriend(person)}>В друзья</Button>}
         </Stack>
       </Stack>;
     })}
@@ -131,6 +132,8 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   const [social, setSocial] = useState<Social | null>(null);
   const [recentNotifications, setRecentNotifications] = useState<SocialNotification[]>([]);
   const [profileTab, setProfileTab] = useState(0);
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  const confirm = (title: string, message: string, confirmLabel: string, onConfirm: () => void | Promise<void>) => setConfirmation({ title, message, confirmLabel, onConfirm });
   const loadSocial = useCallback(async () => {
     const socialResponse = await fetch(`/api/social?deviceId=${encodeURIComponent(getDeviceId())}`, { credentials: 'include' });
     if (socialResponse.ok) {
@@ -162,8 +165,10 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
       const response = await fetch('/api/social/read', { method: 'POST', credentials: 'include' });
       if (response.ok) onUnreadChange(0);
     })();
-    const refreshTimer = window.setInterval(() => void loadSocial(), 3_000);
-    return () => window.clearInterval(refreshTimer);
+    const refreshTimer = window.setInterval(() => void load(), 2_500);
+    const refreshOnFocus = () => void load();
+    window.addEventListener('focus', refreshOnFocus);
+    return () => { window.clearInterval(refreshTimer); window.removeEventListener('focus', refreshOnFocus); };
   }, [load, loadSocial, onUnreadChange, open, user?.id]);
   useEffect(() => { if (!open) setRecentNotifications([]); }, [open]);
   useEffect(() => {
@@ -174,18 +179,19 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
     const popup = window.open(`/auth/${provider}`, 'watch_oauth', 'popup=yes,width=520,height=720');
     if (popup) onClose();
   };
-  const logout = async () => { const response = await fetch('/api/logout', { method: 'POST', credentials: 'include' }); if (response.ok) { onUserChange(null); setDevices([]); setSocial(null); onClose(); } };
+  const logout = () => confirm('Выйти из аккаунта?', 'Сессия на этом устройстве завершится.', 'Выйти', async () => { const response = await fetch('/api/logout', { method: 'POST', credentials: 'include' }); if (response.ok) { onUserChange(null); setDevices([]); setSocial(null); onClose(); } });
   const accept = async (id: string) => { const response = await fetch(`/api/friend-requests/${encodeURIComponent(id)}/accept`, { method: 'POST', credentials: 'include' }); if (response.ok) await load(); };
-  const reject = async (id: string) => { const response = await fetch(`/api/friend-requests/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); };
+  const reject = (id: string, name: string) => confirm('Отклонить заявку?', `Заявка от ${name} будет отклонена.`, 'Отклонить', async () => { const response = await fetch(`/api/friend-requests/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); });
   const follow = async (person: WatchUser) => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/follow`, { method: 'POST', credentials: 'include' }); if (response.ok) await load(); };
-  const unfollow = async (person: WatchUser) => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/follow`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); };
+  const unfollow = (person: WatchUser) => confirm('Отписаться?', `Вы перестанете видеть обновления ${person.displayName || person.email || 'пользователя'}.`, 'Отписаться', async () => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/follow`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); });
   const requestFriend = async (person: WatchUser) => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/friend-request`, { method: 'POST', credentials: 'include' }); if (response.ok) await load(); };
-  const removeFriend = async (person: WatchUser) => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/friend`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); };
+  const cancelFriend = (person: WatchUser) => confirm('Отменить заявку?', `Заявка пользователю ${person.displayName || person.email || 'Watch'} будет отозвана.`, 'Отменить заявку', async () => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/friend-request`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); });
+  const removeFriend = (person: WatchUser) => confirm('Удалить из друзей?', `${person.displayName || person.email || 'Пользователь'} будет удалён из списка друзей.`, 'Удалить', async () => { const response = await fetch(`/api/profiles/${encodeURIComponent(person.shareId)}/friend`, { method: 'DELETE', credentials: 'include' }); if (response.ok) await load(); });
   const providerButton = (provider: 'yandex' | 'google' | 'vk') => (
     <Button key={provider} aria-label={`Войти через ${provider}`} title={provider} onClick={() => login(provider)} sx={{ minWidth: 0, minHeight: 68, borderRadius: '16px', bgcolor: provider === 'yandex' ? '#ffdc00' : provider === 'vk' ? '#447bba' : '#fff', '&:hover': { bgcolor: provider === 'yandex' ? '#ffe43b' : provider === 'vk' ? '#5189c8' : '#f2f2f2', transform: 'translateY(-1px)' } }}><Box sx={{ width: 36, height: 36, borderRadius: '50%', bgcolor: '#fff', color: provider === 'vk' ? '#447bba' : '#111', display: 'grid', placeItems: 'center', '& svg': { width: 24, height: 24, fill: 'currentColor' } }}><ProviderIcon provider={provider}/></Box></Button>
   );
   const mobileScannerAvailable = ['phone', 'tablet'].includes(currentDeviceMetadata().formFactor);
-  return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: 'calc(100dvh - 32px)', borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.72)', backgroundImage: 'radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.12), rgba(10,13,19,.82))', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,.22) transparent', '&::-webkit-scrollbar': { width: 8 }, '&::-webkit-scrollbar-track': { background: 'transparent', marginBlock: 12 }, '&::-webkit-scrollbar-thumb': { background: 'rgba(255,255,255,.2)', borderRadius: 999, border: '2px solid transparent', backgroundClip: 'padding-box' }, '&::-webkit-scrollbar-thumb:hover': { background: 'rgba(255,255,255,.34)', backgroundClip: 'padding-box' } } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)', WebkitBackdropFilter: 'blur(9px)' } } }}>
+  return <><Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: 'calc(100dvh - 32px)', borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.72)', backgroundImage: 'radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.12), rgba(10,13,19,.82))', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,.22) transparent', '&::-webkit-scrollbar': { width: 8 }, '&::-webkit-scrollbar-track': { background: 'transparent', marginBlock: 12 }, '&::-webkit-scrollbar-thumb': { background: 'rgba(255,255,255,.2)', borderRadius: 999, border: '2px solid transparent', backgroundClip: 'padding-box' }, '&::-webkit-scrollbar-thumb:hover': { background: 'rgba(255,255,255,.34)', backgroundClip: 'padding-box' } } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)', WebkitBackdropFilter: 'blur(9px)' } } }}>
     <DialogContent sx={{ p: 2.5 }}><Stack spacing={2}>
       <Stack direction="row" alignItems="center"><Typography variant="h6" fontWeight={850}>{user ? 'Профиль' : 'Вход'}</Typography><IconButton onClick={onClose} sx={{ ml: 'auto', color: 'rgba(255,255,255,.75)' }}><CloseRoundedIcon/></IconButton></Stack>
       {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box>{mobileScannerAvailable && <Button variant="outlined" onClick={() => { onClose(); onScanQr(); }} sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.24)' }}>Scan QR</Button>}</> : <>
@@ -201,7 +207,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
             </Stack>)}
           </Stack>
         </Box>}
-        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Stack key={device.id} direction="row" spacing={1.2} alignItems="center" mt={1}><DeviceIcon device={device}/><Box minWidth={0} flex={1}><Typography variant="body2" color="rgba(255,255,255,.88)" noWrap>{device.name}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <Button size="small" sx={{ color: '#ff9ca5' }} onClick={async () => { await onRevokeDevice(device.id); await load(); }}>Отозвать</Button>}</Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
+        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}><Typography fontWeight={750}>Мои устройства</Typography>{devices.length ? devices.map((device) => <Stack key={device.id} direction="row" spacing={1.2} alignItems="center" mt={1}><DeviceIcon device={device}/><Box minWidth={0} flex={1}><Typography variant="body2" color="rgba(255,255,255,.88)" noWrap>{device.name}</Typography><Typography variant="caption" color="rgba(255,255,255,.45)">{device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <Button size="small" sx={{ color: '#ff9ca5' }} onClick={() => confirm('Отозвать сессию?', `${device.name} будет немедленно отключено от аккаунта.`, 'Отозвать', async () => { await onRevokeDevice(device.id); await load(); })}>Отозвать</Button>}</Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Это устройство появится после подключения.</Typography>}</Box>
         <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.1)' }}>
           <Typography fontWeight={750}>Открытые комнаты</Typography>
           {social?.rooms.length ? <Stack spacing={1} mt={1}>{social.rooms.map((room) => <Stack key={room.roomId} direction="row" spacing={1.25} alignItems="center" sx={{ p: 1, borderRadius: '12px', bgcolor: 'rgba(0,0,0,.18)' }}>
@@ -215,20 +221,20 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
           </Stack>)}</Stack> : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Активных комнат пока нет.</Typography>}
         </Box></>}
         {profileTab === 1 && <>
-        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social?.incoming.length ? social.incoming.map((person) => <Stack key={person.id} direction="row" spacing={1} alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 32, height: 32 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button><Button size="small" onClick={() => void reject(person.id)} sx={{ color: 'rgba(255,255,255,.58)' }}>Отклонить</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Новых заявок нет.</Typography>}</Box>
-        <SocialPeople title="Друзья" people={social?.friends} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
-        <SocialPeople title="Мои исходящие заявки" people={social?.outgoing} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <Box sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'rgba(255,255,255,.07)', border: '1px solid rgba(255,255,255,.08)' }}><Typography fontWeight={750}>Заявки в друзья</Typography>{social?.incoming.length ? social.incoming.map((person) => <Stack key={person.id} direction="row" spacing={1} alignItems="center" mt={1}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 32, height: 32 }}/><Typography variant="body2" flex={1}>{person.displayName || person.email || 'Пользователь'}</Typography><Button size="small" onClick={() => void accept(person.id)}>Принять</Button><Button size="small" onClick={() => reject(person.id, person.displayName || person.email || 'пользователя')} sx={{ color: 'rgba(255,255,255,.58)' }}>Отклонить</Button></Stack>) : <Typography variant="body2" color="rgba(255,255,255,.5)" mt={.7}>Новых заявок нет.</Typography>}</Box>
+        <SocialPeople title="Друзья" people={social?.friends} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onCancelFriend={(person) => void cancelFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <SocialPeople title="Мои исходящие заявки" people={social?.outgoing} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onCancelFriend={(person) => void cancelFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
         </>}
         {profileTab === 2 && <>
-        <SocialPeople title="На меня подписаны" people={social?.followers} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
-        <SocialPeople title="Я подписан" people={social?.following} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <SocialPeople title="На меня подписаны" people={social?.followers} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onCancelFriend={(person) => void cancelFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <SocialPeople title="Я подписан" people={social?.following} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onCancelFriend={(person) => void cancelFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
         </>}
         {profileTab === 3 && <>
-        <SocialPeople title="Ко мне приходили смотреть" people={social?.visitors} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
-        <SocialPeople title="Я приходил смотреть" people={social?.visited} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <SocialPeople title="Ко мне приходили смотреть" people={social?.visitors} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onCancelFriend={(person) => void cancelFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
+        <SocialPeople title="Я приходил смотреть" people={social?.visited} social={social} onFollow={(person) => void follow(person)} onUnfollow={(person) => void unfollow(person)} onFriend={(person) => void requestFriend(person)} onCancelFriend={(person) => void cancelFriend(person)} onRemoveFriend={(person) => void removeFriend(person)}/>
         </>}
-        <Button fullWidth onClick={() => void logout()} sx={{ color: '#ff8994', bgcolor: 'rgba(255,80,100,.12)', border: '1px solid rgba(255,100,120,.25)', borderRadius: '14px' }}>Выйти</Button>
+        <Button fullWidth onClick={logout} sx={{ color: '#ff8994', bgcolor: 'rgba(255,80,100,.12)', border: '1px solid rgba(255,100,120,.25)', borderRadius: '14px' }}>Выйти</Button>
       </>}
     </Stack></DialogContent>
-  </Dialog>;
+  </Dialog><GlassConfirmDialog request={confirmation} onClose={() => setConfirmation(null)}/></>;
 };

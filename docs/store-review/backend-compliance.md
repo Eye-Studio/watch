@@ -62,4 +62,6 @@ User and room reports are available to Basic-authenticated admins at `GET /api/a
 - Confirm rights for every sample video, screenshot and store preview. Watch must not advertise or bundle unauthorized movie streams.
 - Publish a real legal entity/contact and jurisdiction-appropriate policy text; the repository copy is a technical baseline, not legal advice.
 - Define and implement a documented retention/deletion schedule for moderation and infrastructure logs.
-- Complete Apple token exchange/revocation for Sign in with Apple using server-only credentials before claiming provider-token revocation on account deletion.
+- Configure and runtime-test the implemented Apple token exchange/revocation using server-only production credentials before claiming provider-token revocation on account deletion.
+
+For mobile OAuth callbacks and APNs/FCM production setup, follow `docs/mobile-push-production.md`.

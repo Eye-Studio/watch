@@ -169,7 +169,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       right: 12,
       bottom: 12,
       zIndex: 1305,
-      transform: !forceHidden && (visible || reactionPickerOpen || qrPreviewOpen) ? 'translateY(0)' : 'translateY(130%)',
+      transform: !forceHidden && (visible || isPlaybackPaused || reactionPickerOpen || qrPreviewOpen) ? 'translateY(0)' : 'translateY(130%)',
       transition: 'transform 220ms ease',
       ...(desktopHoverEnabled
         ? {
@@ -264,7 +264,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             <Tooltip
               arrow
               placement="top"
-              open={qrPreviewOpen}
+              open={isPlaybackPaused || qrPreviewOpen}
               enterDelay={80}
               leaveDelay={180}
               onOpen={() => {
@@ -272,6 +272,10 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 onChromeInteractionStart?.();
               }}
               onClose={() => {
+                if (isPlaybackPaused) {
+                  setQrPreviewOpen(false);
+                  return;
+                }
                 setQrPreviewOpen(false);
                 onChromeInteractionEnd?.();
               }}

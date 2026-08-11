@@ -2,14 +2,17 @@ import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from
 import { randomBytes, randomUUID } from 'crypto';
 import { RedisService } from './redis.service';
 import { UserDevice, UserProfile } from './auth.types';
+import { PushNotificationService } from './push-notification.service';
+import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
 
 @Injectable()
 export class AccountsService implements OnModuleInit {
-  constructor(private readonly redis: RedisService) {}
+  constructor(private readonly redis: RedisService, private readonly push: PushNotificationService, private readonly roomNotifications: RoomLifecycleNotificationService) {}
   private userKey(id: string) { return `cinema:v1:user:${id}`; }
   private deviceKey(userId: string) { return `cinema:v1:user:${userId}:devices`; }
   private notificationsKey(userId: string) { return `cinema:v1:user:${userId}:notifications-unread`; }
   private blockedKey(userId: string) { return `cinema:v1:user:${userId}:blocked`; }
+  private socialNotificationId(type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected', actorId: string) { return `social:${type}:${actorId}`; }
 
   private async assertInteractionAllowed(userId: string, targetId: string) {
     const client = this.redis.getClient();
@@ -39,8 +42,31 @@ export class AccountsService implements OnModuleInit {
 
   private async notify(userId: string, type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected', actorId: string) {
     const client = this.redis.getClient();
-    await client.lPush(this.notificationsKey(userId), JSON.stringify({ id: randomUUID(), type, actorId, createdAt: Date.now() }));
+    const notificationId = this.socialNotificationId(type, actorId);
+    const actor = await this.getUser(actorId);
+    const actorName = actor?.displayName?.trim() || 'Пользователь Watch';
+    const body = ({
+      followed: `${actorName} подписался на вас`,
+      friend_request: `${actorName} отправил вам заявку в друзья`,
+      friend_accepted: `${actorName} принял вашу заявку в друзья`,
+      friend_rejected: `${actorName} отклонил вашу заявку в друзья`,
+    })[type];
+    const key = this.notificationsKey(userId);
+    const rows = await client.lRange(key, 0, 99);
+    const stale = rows.filter((raw) => { try { return (JSON.parse(raw) as { notificationId?: string }).notificationId === notificationId; } catch { return false; } });
+    if (stale.length) await Promise.all(stale.map((raw) => client.lRem(key, 0, raw)));
+    await client.lPush(key, JSON.stringify({ id: notificationId, notificationId, type, actorId, createdAt: Date.now() }));
     await client.lTrim(this.notificationsKey(userId), 0, 99);
+    void this.push.sendToUser(userId, { type, action: 'show', notificationId, title: 'Watch', body }).catch(() => console.warn('[Push] social notification delivery failed', { type }));
+  }
+
+  private async cancelNotification(userId: string, type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected', actorId: string) {
+    const client = this.redis.getClient(); const key = this.notificationsKey(userId);
+    const rows = await client.lRange(key, 0, 99);
+    const notificationId = this.socialNotificationId(type, actorId);
+    const matching = rows.filter((raw) => { try { const event = JSON.parse(raw) as { notificationId?: string; type?: string; actorId?: string }; return event.notificationId === notificationId || (event.type === type && event.actorId === actorId); } catch { return false; } });
+    if (matching.length) await Promise.all(matching.map((raw) => client.lRem(key, 0, raw)));
+    void this.push.sendToUser(userId, { type, action: 'cancel', notificationId }).catch(() => console.warn('[Push] social notification cancellation failed', { type }));
   }
 
   async findOrCreate(provider: string, providerUserId: string, profile: Partial<UserProfile>) {
@@ -109,6 +135,7 @@ export class AccountsService implements OnModuleInit {
     const client = this.redis.getClient();
     await client.hDel(this.deviceKey(userId), deviceId);
     if (await client.get(`cinema:v1:device-owner:${deviceId}`) === userId) await client.del(`cinema:v1:device-owner:${deviceId}`);
+    await this.push.removeDevice(deviceId);
   }
 
   async follow(userId: string, shareId: string) {
@@ -129,10 +156,15 @@ export class AccountsService implements OnModuleInit {
 
   async unfollow(userId: string, shareId: string) {
     const target = await this.getByShareId(shareId);
-    if (target) await this.redis.getClient().multi()
-      .sRem(`cinema:v1:user:${userId}:following`, target.id)
-      .sRem(`cinema:v1:user:${target.id}:followers`, userId)
-      .exec();
+    if (target) {
+      await this.redis.getClient().multi()
+        .sRem(`cinema:v1:user:${userId}:following`, target.id)
+        .sRem(`cinema:v1:user:${target.id}:followers`, userId)
+        .sRem(`cinema:v1:user:${target.id}:unread-followers`, userId)
+        .exec();
+      await this.cancelNotification(target.id, 'followed', userId);
+      await this.roomNotifications.relationshipRemoved(userId, target.id);
+    }
   }
 
   async recordRoomVisit(visitorUserId: string, ownerUserId?: string) {
@@ -198,6 +230,7 @@ export class AccountsService implements OnModuleInit {
     tx.sRem(`cinema:v1:user:${userId}:unread-friend-requests`, senderId);
     tx.sAdd(`cinema:v1:user:${userId}:friends`, senderId).sAdd(`cinema:v1:user:${senderId}:friends`, userId);
     await tx.exec();
+    await this.cancelNotification(userId, 'friend_request', senderId);
     await this.notify(senderId, 'friend_accepted', userId);
   }
 
@@ -209,13 +242,28 @@ export class AccountsService implements OnModuleInit {
       .sRem(`cinema:v1:user:${senderId}:friend-outgoing`, userId)
       .sRem(`cinema:v1:user:${userId}:unread-friend-requests`, senderId)
       .exec();
+    if (existed) await this.cancelNotification(userId, 'friend_request', senderId);
     if (existed) await this.notify(senderId, 'friend_rejected', userId);
   }
 
-  async rejectFriendByShareId(userId: string, shareId: string) {
+  async cancelOrRejectFriendByShareId(userId: string, shareId: string) {
     const target = await this.getByShareId(shareId);
     if (!target) throw new NotFoundException('User not found');
-    await this.rejectFriend(userId, target.id);
+    const client = this.redis.getClient();
+    if (await client.sIsMember(`cinema:v1:user:${userId}:friend-incoming`, target.id)) {
+      await this.rejectFriend(userId, target.id);
+      return { status: 'rejected' };
+    }
+    if (await client.sIsMember(`cinema:v1:user:${userId}:friend-outgoing`, target.id)) {
+      await client.multi()
+        .sRem(`cinema:v1:user:${userId}:friend-outgoing`, target.id)
+        .sRem(`cinema:v1:user:${target.id}:friend-incoming`, userId)
+        .sRem(`cinema:v1:user:${target.id}:unread-friend-requests`, userId)
+        .exec();
+      await this.cancelNotification(target.id, 'friend_request', userId);
+      return { status: 'withdrawn' };
+    }
+    return { status: 'not_found' };
   }
 
   async removeFriend(userId: string, shareId: string) {
@@ -225,6 +273,10 @@ export class AccountsService implements OnModuleInit {
       .sRem(`cinema:v1:user:${userId}:friends`, target.id)
       .sRem(`cinema:v1:user:${target.id}:friends`, userId)
       .exec();
+    await Promise.all([
+      this.roomNotifications.relationshipRemoved(userId, target.id),
+      this.roomNotifications.relationshipRemoved(target.id, userId),
+    ]);
   }
 
   async socialUnread(userId: string) {
@@ -295,6 +347,14 @@ export class AccountsService implements OnModuleInit {
       .zRem(`cinema:v1:user:${target.id}:visited`, userId)
       .zRem(`cinema:v1:user:${target.id}:visitors`, userId)
       .exec();
+    await Promise.all([
+      this.roomNotifications.relationshipRemoved(userId, target.id),
+      this.roomNotifications.relationshipRemoved(target.id, userId),
+      this.cancelNotification(userId, 'friend_request', target.id),
+      this.cancelNotification(target.id, 'friend_request', userId),
+      this.cancelNotification(userId, 'followed', target.id),
+      this.cancelNotification(target.id, 'followed', userId),
+    ]);
     return target;
   }
 
@@ -368,7 +428,7 @@ export class AccountsService implements OnModuleInit {
     for (const id of outgoing) tx.sRem(`cinema:v1:user:${id}:friend-incoming`, userId);
     for (const id of visited) tx.zRem(`cinema:v1:user:${id}:visitors`, userId);
     for (const id of visitors) tx.zRem(`cinema:v1:user:${id}:visited`, userId);
-    for (const deviceId of devices) tx.del(`cinema:v1:device-owner:${deviceId}`);
+    for (const deviceId of devices) tx.del(`cinema:v1:device-owner:${deviceId}`).del(`cinema:v1:push-device:${deviceId}`);
     await tx.exec();
 
     let cursor = '0';

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type Hls from 'hls.js';
+import type { MediaInfo, MediaPlayerClass, Representation } from 'dashjs';
 import type { AudioTrackOption, QualityOption, SourceType } from '../types/watch';
 import { formatQualityLabel } from '../utils/watch';
+import {
+  createPeerHlsFragmentLoader,
+  HlsSegmentStore,
+  type HlsPeerMode,
+  type HlsPeerTransport,
+} from '../media/p2pHls';
 
 interface NativeAudioTrackLike {
   id?: string;
@@ -38,6 +45,9 @@ interface UseUrlPlaybackOptions {
   setErrorText: (value: string | null) => void;
   closeQualityMenu: () => void;
   closeAudioMenu: () => void;
+  hlsPeerMode?: HlsPeerMode;
+  hlsPeerTransport?: HlsPeerTransport | null;
+  hlsSegmentStore?: HlsSegmentStore;
 }
 
 export const useUrlPlayback = ({
@@ -61,6 +71,9 @@ export const useUrlPlayback = ({
   setErrorText,
   closeQualityMenu,
   closeAudioMenu,
+  hlsPeerMode,
+  hlsPeerTransport,
+  hlsSegmentStore,
 }: UseUrlPlaybackOptions) => {
   const [qualityOptions, setQualityOptions] = useState<QualityOption[]>([]);
   const [selectedQualityLevel, setSelectedQualityLevel] = useState(-1);
@@ -68,6 +81,10 @@ export const useUrlPlayback = ({
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
 
   const hlsRef = useRef<Hls | null>(null);
+  const dashRef = useRef<MediaPlayerClass | null>(null);
+  const dashRepresentationsRef = useRef<Representation[]>([]);
+  const dashAudioTracksRef = useRef<MediaInfo[]>([]);
+  const dashAutoQualityRef = useRef(true);
   const usingNativeAudioTracksRef = useRef(false);
 
   const clearPlaybackVariantOptions = useCallback(() => {
@@ -86,6 +103,14 @@ export const useUrlPlayback = ({
       hls.destroy();
       hlsRef.current = null;
     }
+    const dash = dashRef.current;
+    if (dash) {
+      dash.destroy();
+      dashRef.current = null;
+    }
+    dashRepresentationsRef.current = [];
+    dashAudioTracksRef.current = [];
+    dashAutoQualityRef.current = true;
   }, []);
 
   const onSelectQualityLevel = useCallback((level: number) => {
@@ -93,6 +118,16 @@ export const useUrlPlayback = ({
     const hls = hlsRef.current;
     if (hls) {
       hls.currentLevel = level;
+    } else {
+      const dash = dashRef.current;
+      if (dash) {
+        dashAutoQualityRef.current = level === -1;
+        dash.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: level === -1 } } } });
+        const representation = dashRepresentationsRef.current[level];
+        if (representation) {
+          dash.setRepresentationForTypeById('video', representation.id, true);
+        }
+      }
     }
     closeQualityMenu();
   }, [closeQualityMenu]);
@@ -102,6 +137,13 @@ export const useUrlPlayback = ({
     const hls = hlsRef.current;
     if (hls) {
       hls.audioTrack = trackIndex;
+      closeAudioMenu();
+      return;
+    }
+    const dash = dashRef.current;
+    const dashTrack = dashAudioTracksRef.current[trackIndex];
+    if (dash && dashTrack) {
+      dash.setCurrentTrack(dashTrack);
       closeAudioMenu();
       return;
     }
@@ -294,6 +336,13 @@ export const useUrlPlayback = ({
     let nativeFallbackTimer: number | null = null;
     let nativeActivityAtMs = Date.now();
     const nativeInitAtMs = Date.now();
+    const isDashSource = (() => {
+      try {
+        return new URL(sourceMediaUrl, window.location.href).pathname.toLowerCase().endsWith('.mpd');
+      } catch {
+        return sourceMediaUrl.split(/[?#]/, 1)[0]?.toLowerCase().endsWith('.mpd') ?? false;
+      }
+    })();
 
     const hasNativeResponse = () => {
       if (video.readyState >= HTMLMediaElement.HAVE_METADATA) return true;
@@ -341,10 +390,24 @@ export const useUrlPlayback = ({
       }
 
       if (HlsCtor.isSupported()) {
+        const peerFragmentLoader = hlsPeerMode && hlsPeerTransport
+          ? createPeerHlsFragmentLoader({
+            mode: hlsPeerMode,
+            transport: hlsPeerTransport,
+            store: hlsSegmentStore ?? new HlsSegmentStore({ retentionSeconds: 30 }),
+            originLoader: HlsCtor.DefaultConfig.loader as unknown as Parameters<
+              typeof createPeerHlsFragmentLoader
+            >[0]['originLoader'],
+          })
+          : undefined;
         const hls = new HlsCtor({
-          capLevelToPlayerSize: true,
+          capLevelToPlayerSize: !hlsPeerMode,
           enableWorker: true,
+          startPosition: Math.max(0, playbackPositionMsRef.current / 1_000),
+          ...(hlsPeerMode ? { startLevel: 0 } : {}),
+          ...(peerFragmentLoader ? { fLoader: peerFragmentLoader } : {}),
         });
+        if (hlsPeerMode) hls.autoLevelCapping = 0;
         hlsRef.current = hls;
         logUrlPlaybackDebug('hls:attach');
         hls.attachMedia(video);
@@ -356,12 +419,13 @@ export const useUrlPlayback = ({
         });
         hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
           logUrlPlaybackDebug('hls:manifest-parsed');
-          const nextQualityOptions: QualityOption[] = hls.levels.map((level, index) => ({
+          const availableLevels = hlsPeerMode ? hls.levels.slice(0, 1) : hls.levels;
+          const nextQualityOptions: QualityOption[] = availableLevels.map((level, index) => ({
             level: index,
             label: formatQualityLabel(level.height, level.bitrate, `Level ${index + 1}`),
           }));
           setQualityOptions(nextQualityOptions);
-          setSelectedQualityLevel(hls.currentLevel);
+          setSelectedQualityLevel(hlsPeerMode ? 0 : hls.currentLevel);
 
           const nextAudioOptions: AudioTrackOption[] = hls.audioTracks.map((track, index) => ({
             index,
@@ -432,6 +496,89 @@ export const useUrlPlayback = ({
       }
     };
 
+    const loadWithDash = async () => {
+      cleanupHlsPlayer();
+      clearPlaybackVariantOptions();
+      usingNativeAudioTracksRef.current = false;
+      setUrlLoaderVisibility(true, 'Preparing video...');
+
+      const DashModule = await import('dashjs').catch(() => null);
+      if (cancelled || !DashModule) {
+        if (!cancelled) setErrorText('Unable to load the DASH player');
+        return;
+      }
+      if (!DashModule.supportsMediaSource()) {
+        setErrorText('MPEG-DASH is not supported by this browser');
+        return;
+      }
+
+      video.removeAttribute('src');
+      video.load();
+      const dash = DashModule.MediaPlayer().create() as MediaPlayerClass;
+      dashRef.current = dash;
+      dash.updateSettings({
+        streaming: {
+          abr: {
+            autoSwitchBitrate: { audio: true, video: true },
+            limitBitrateByPortal: true,
+            usePixelRatioInLimitBitrateByPortal: true,
+          },
+        },
+      });
+
+      dash.on(DashModule.MediaPlayer.events.STREAM_INITIALIZED, () => {
+        if (cancelled || dashRef.current !== dash) return;
+        const representations = dash.getRepresentationsByType('video')
+          .slice()
+          .sort((left, right) => left.bitrateInKbit - right.bitrateInKbit);
+        dashRepresentationsRef.current = representations;
+        setQualityOptions(representations.map((representation, index) => ({
+          level: index,
+          label: formatQualityLabel(
+            representation.height,
+            representation.bandwidth || representation.bitrateInKbit * 1000,
+            `Level ${index + 1}`,
+          ),
+        })));
+        setSelectedQualityLevel(-1);
+
+        const tracks = dash.getTracksFor('audio');
+        dashAudioTracksRef.current = tracks;
+        setAudioTrackOptions(tracks.map((track, index) => ({
+          index,
+          label: track.labels?.[0]?.text || track.lang || `Track ${index + 1}`,
+        })));
+        const currentTrack = dash.getCurrentTrackFor('audio');
+        setSelectedAudioTrackIndex(Math.max(0, tracks.findIndex((track) => track.id === currentTrack?.id)));
+        applyPlaybackToUrlVideo(playbackPositionMsRef.current, isPlaybackPausedRef.current);
+        if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
+          void tryAutoplayUrlVideo(video);
+        }
+      });
+      dash.on(DashModule.MediaPlayer.events.QUALITY_CHANGE_RENDERED, (event) => {
+        if (event.mediaType !== 'video') return;
+        const index = dashRepresentationsRef.current.findIndex(
+          (representation) => representation.id === event.newRepresentation.id,
+        );
+        if (index >= 0 && !dashAutoQualityRef.current) {
+          setSelectedQualityLevel(index);
+        }
+      });
+      dash.on(DashModule.MediaPlayer.events.TRACK_CHANGE_RENDERED, (event) => {
+        if (event.mediaType !== 'audio') return;
+        const index = dashAudioTracksRef.current.findIndex((track) => track.id === event.newMediaInfo.id);
+        if (index >= 0) setSelectedAudioTrackIndex(index);
+      });
+      dash.on(DashModule.MediaPlayer.events.BUFFER_EMPTY, (event) => {
+        if (event.mediaType === 'video') maybeShowUrlBufferingLoader('Buffering video...');
+      });
+      dash.on(DashModule.MediaPlayer.events.ERROR, (event) => {
+        const detail = 'error' in event ? String(event.error) : 'playback';
+        setErrorText(`DASH error: ${detail}`);
+      });
+      dash.initialize(video, sourceMediaUrl, false);
+    };
+
     const markNativeReady = () => {
       nativeReady = true;
       nativeActivityAtMs = Date.now();
@@ -482,6 +629,24 @@ export const useUrlPlayback = ({
     cleanupHlsPlayer();
     clearPlaybackVariantOptions();
     usingNativeAudioTracksRef.current = false;
+    if (isDashSource) {
+      void loadWithDash();
+      return () => {
+        cancelled = true;
+        cleanupHlsPlayer();
+        clearPlaybackVariantOptions();
+      };
+    }
+    if (hlsPeerMode && hlsPeerTransport) {
+      video.removeAttribute('src');
+      video.load();
+      void loadWithHlsFallback(`p2p-${hlsPeerMode}`);
+      return () => {
+        cancelled = true;
+        cleanupHlsPlayer();
+        clearPlaybackVariantOptions();
+      };
+    }
     if (video.getAttribute('src') !== sourceMediaUrl) {
       video.removeAttribute('src');
       video.src = sourceMediaUrl;
@@ -542,6 +707,9 @@ export const useUrlPlayback = ({
     cleanupHlsPlayer,
     applyPlaybackToUrlVideo,
     isPlaybackPausedRef,
+    hlsPeerMode,
+    hlsPeerTransport,
+    hlsSegmentStore,
     logUrlPlaybackDebug,
     maybeShowUrlBufferingLoader,
     pendingUrlAutoplayRef,

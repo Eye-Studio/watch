@@ -23,6 +23,8 @@ import { SvgLogo } from '../components/SvgLogo';
 import { lightTheme } from '../theme/watchTheme';
 import type { AdminRoomRecord } from '../types/watch';
 import { appBackdropGradient } from '../utils/watch';
+import { useState } from 'react';
+import { GlassConfirmDialog, type ConfirmationRequest } from '../components/GlassConfirmDialog';
 
 const describeAdminRoomState = (room: AdminRoomRecord) => {
   if (room.sourceType === 'none') return 'Empty';
@@ -60,7 +62,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onRefresh,
   onKillRoom,
   onLogin,
-}) => (
+}) => {
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  return (
   <ThemeProvider theme={lightTheme}>
     <Box sx={{ minHeight: '100vh', background: appBackdropGradient, px: { xs: 2, md: 4 }, py: { xs: 3, md: 5 } }}>
       <Stack spacing={3}>
@@ -211,7 +215,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         color="error"
                         variant="contained"
                         disabled={loading}
-                        onClick={() => onKillRoom(room.roomId)}
+                        onClick={() => setConfirmation({ title: 'Закрыть комнату?', message: `Комната ${room.roomId} будет принудительно закрыта для всех участников.`, confirmLabel: 'Закрыть', onConfirm: () => onKillRoom(room.roomId) })}
                       >
                         Kill
                       </Button>
@@ -244,6 +248,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </Button>
         </DialogActions>
       </Dialog>
+      <GlassConfirmDialog request={confirmation} onClose={() => setConfirmation(null)}/>
     </Box>
   </ThemeProvider>
-);
+  );
+};

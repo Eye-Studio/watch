@@ -1,8 +1,9 @@
 import { CinemaRoom, CinemaRoomService } from './cinema-room.service';
 
 describe('CinemaRoomService member pruning', () => {
+  const lifecycle = { memberEntered: jest.fn(), memberLeft: jest.fn(), roomClosed: jest.fn() };
   it('removes socket ids that are no longer connected', async () => {
-    const service = new CinemaRoomService({} as never);
+    const service = new CinemaRoomService({} as never, lifecycle as never);
     const room = {
       roomId: 'room-1',
       createdAt: 1,
@@ -44,7 +45,7 @@ describe('CinemaRoomService member pruning', () => {
       })),
       get: jest.fn(async () => null),
     };
-    const service = new CinemaRoomService({ getClient: () => client } as never);
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
     const room = {
       roomId: 'room-with-friend',
       inviteToken: 'invite',
@@ -68,7 +69,7 @@ describe('CinemaRoomService member pruning', () => {
   });
 
   it('attaches an authenticated profile to a member already in the room', async () => {
-    const service = new CinemaRoomService({} as never);
+    const service = new CinemaRoomService({} as never, lifecycle as never);
     const room = {
       roomId: 'room-1',
       createdAt: 1,
@@ -106,7 +107,7 @@ describe('CinemaRoomService member pruning', () => {
       get: jest.fn(async (key: string) => store.get(key) ?? null),
       set: jest.fn(async (key: string, value: string) => { store.set(key, value); return 'OK'; }),
     };
-    const service = new CinemaRoomService({ getClient: () => client } as never);
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
     const room = {
       roomId: 'room-queue',
       ownerUserId: 'owner-user',

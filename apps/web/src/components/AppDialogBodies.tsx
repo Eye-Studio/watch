@@ -65,7 +65,7 @@ export const OpenUrlDialogForm: React.FC<FormProps<{ url?: string }>> = ({ value
     autoFocus
     fullWidth
     size="small"
-    label="Video URL (mp4/m3u/m3u8)"
+    label="Video URL (mp4/m3u/m3u8/mpd)"
     value={typeof value.url === 'string' ? value.url : ''}
     onChange={(event) => onChange({ ...value, url: event.target.value })}
     error={Boolean(getFieldError(errors, 'url'))}

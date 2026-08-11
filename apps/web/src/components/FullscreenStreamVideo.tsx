@@ -9,6 +9,7 @@ interface FullscreenStreamVideoProps {
   videoRef?: React.RefObject<HTMLVideoElement | null>;
   onClick?: () => void;
   onFrameReady?: () => void;
+  pictureInPictureEnabled?: boolean;
 }
 
 export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
@@ -20,6 +21,7 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
   videoRef,
   onClick,
   onFrameReady,
+  pictureInPictureEnabled = false,
 }) => {
   const fallbackRef = useRef<HTMLVideoElement | null>(null);
   const ref = videoRef ?? fallbackRef;
@@ -45,7 +47,7 @@ export const FullscreenStreamVideo: React.FC<FullscreenStreamVideoProps> = ({
       playsInline
       autoPlay
       muted={muted}
-      disablePictureInPicture
+      disablePictureInPicture={!pictureInPictureEnabled}
       disableRemotePlayback
       onClick={onClick}
       onLoadedData={() => { setFrameVisible(true); onFrameReady?.(); }}

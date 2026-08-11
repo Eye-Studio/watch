@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { RedisService } from './redis.service';
+import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
 
 export type DeviceType = 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car';
 export type DeviceState = 'idle' | 'waiter' | 'in_room' | 'offline';
@@ -93,7 +94,7 @@ export class CinemaRoomService {
     process.env.DEVICE_STATE_TTL_SEC ?? 86400,
   );
 
-  constructor(private readonly redisService: RedisService) {}
+  constructor(private readonly redisService: RedisService, private readonly lifecycleNotifications: RoomLifecycleNotificationService) {}
 
   private roomKey(roomId: string) {
     return `cinema:v1:room:${roomId}`;
@@ -423,6 +424,7 @@ export class CinemaRoomService {
     if (!room) return null;
 
     const now = Date.now();
+    const userWasPresent = Boolean(member.userId && room.members.some((existing) => existing.userId === member.userId));
     // Replace by socketId only (same tab re-join). Allow multiple members per deviceId (e.g. two tabs).
     room.members = room.members.filter(
       (existing) => existing.socketId !== member.socketId,
@@ -434,6 +436,7 @@ export class CinemaRoomService {
     room.everOccupied = true;
     room.updatedAt = now;
     await this.saveRoom(room);
+    if (member.userId && !userWasPresent) await this.lifecycleNotifications.memberEntered(room, member.userId);
 
     return room;
   }
@@ -442,6 +445,7 @@ export class CinemaRoomService {
     const room = await this.getRoom(roomId);
     if (!room) return null;
 
+    const removedUserId = room.members.find((member) => member.socketId === socketId)?.userId;
     const prevLen = room.members.length;
     room.members = room.members.filter(
       (member) => member.socketId !== socketId,
@@ -450,6 +454,7 @@ export class CinemaRoomService {
 
     room.updatedAt = Date.now();
     await this.saveRoom(room);
+    if (removedUserId && !room.members.some((member) => member.userId === removedUserId)) await this.lifecycleNotifications.memberLeft(roomId, removedUserId);
     return room;
   }
 
@@ -462,6 +467,8 @@ export class CinemaRoomService {
     if (!room) return null;
     const member = room.members.find((item) => item.socketId === socketId);
     if (!member) return room;
+    const previousUserId = member.userId;
+    const userWasPresent = Boolean(profile.userId && room.members.some((item) => item.socketId !== socketId && item.userId === profile.userId));
     const changed = member.userId !== profile.userId
       || member.shareId !== profile.shareId
       || member.displayName !== profile.displayName
@@ -470,12 +477,15 @@ export class CinemaRoomService {
     Object.assign(member, profile);
     room.updatedAt = Date.now();
     await this.saveRoom(room);
+    if (previousUserId && previousUserId !== profile.userId && !room.members.some((item) => item.userId === previousUserId)) await this.lifecycleNotifications.memberLeft(roomId, previousUserId);
+    if (profile.userId && previousUserId !== profile.userId && !userWasPresent) await this.lifecycleNotifications.memberEntered(room, profile.userId);
     return room;
   }
 
   async pruneMembers(roomId: string, activeSocketIds: Set<string>) {
     const room = await this.getRoom(roomId);
     if (!room) return null;
+    const previousUserIds = new Set(room.members.flatMap((member) => member.userId ? [member.userId] : []));
     const members = room.members.filter((member) => activeSocketIds.has(member.socketId));
     if (members.length === room.members.length) {
       // Member synchronization doubles as a heartbeat for temporary rooms.
@@ -486,6 +496,8 @@ export class CinemaRoomService {
     room.members = members;
     room.updatedAt = Date.now();
     await this.saveRoom(room);
+    const remainingUserIds = new Set(members.flatMap((member) => member.userId ? [member.userId] : []));
+    await Promise.all([...previousUserIds].filter((userId) => !remainingUserIds.has(userId)).map((userId) => this.lifecycleNotifications.memberLeft(roomId, userId)));
     return room;
   }
 
@@ -493,6 +505,7 @@ export class CinemaRoomService {
     const room = await this.getRoom(roomId);
     if (!room) return null;
 
+    const removedUserIds = new Set(room.members.filter((member) => member.deviceId === deviceId).flatMap((member) => member.userId ? [member.userId] : []));
     const prevLen = room.members.length;
     room.members = room.members.filter(
       (member) => member.deviceId !== deviceId,
@@ -501,6 +514,7 @@ export class CinemaRoomService {
 
     room.updatedAt = Date.now();
     await this.saveRoom(room);
+    await Promise.all([...removedUserIds].filter((userId) => !room.members.some((member) => member.userId === userId)).map((userId) => this.lifecycleNotifications.memberLeft(roomId, userId)));
     return room;
   }
 
@@ -513,6 +527,7 @@ export class CinemaRoomService {
       keysToDelete.push(this.inviteKey(room.inviteToken));
     }
     await client.del(keysToDelete);
+    await this.lifecycleNotifications.roomClosed(roomId);
     return room;
   }
 

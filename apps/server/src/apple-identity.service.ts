@@ -52,7 +52,9 @@ export class AppleIdentityService {
     const clientId = process.env.APPLE_CLIENT_ID?.trim();
     const teamId = process.env.APPLE_TEAM_ID?.trim();
     const keyId = process.env.APPLE_KEY_ID?.trim();
-    const privateKey = process.env.APPLE_PRIVATE_KEY?.replace(/\\n/g, '\n').trim();
+    const privateKey = process.env.APPLE_PRIVATE_KEY_B64
+      ? Buffer.from(process.env.APPLE_PRIVATE_KEY_B64, 'base64').toString('utf8').trim()
+      : process.env.APPLE_PRIVATE_KEY?.replace(/\\n/g, '\n').trim();
     const encryptionKey = Buffer.from(process.env.APPLE_TOKEN_ENCRYPTION_KEY ?? '', 'base64');
     if (!clientId || !teamId || !keyId || !privateKey || encryptionKey.length !== 32) throw new ServiceUnavailableException('Apple token exchange is not configured');
     return { clientId, teamId, keyId, privateKey, encryptionKey };

@@ -21,6 +21,11 @@ import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
+import MovieRoundedIcon from '@mui/icons-material/MovieRounded';
+import VisibilityRoundedIcon from '@mui/icons-material/VisibilityRounded';
+import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded';
+import VolumeOffRoundedIcon from '@mui/icons-material/VolumeOffRounded';
+import PictureInPictureAltRoundedIcon from '@mui/icons-material/PictureInPictureAltRounded';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Socket } from 'socket.io-client';
 import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
@@ -32,6 +37,8 @@ import { useLocalMediaPublishing } from './hooks/useLocalMediaPublishing';
 import { useRoomActions } from './hooks/useRoomActions';
 import { useSocketLifecycle } from './hooks/useSocketLifecycle';
 import { useUrlPlayback } from './hooks/useUrlPlayback';
+import { HlsSegmentStore, type HlsPeerTransport } from './media/p2pHls';
+import type { PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
@@ -57,6 +64,8 @@ import { useParticipantMedia } from './hooks/useParticipantMedia';
 import { ParticipantAudio, ParticipantStrip } from './components/ParticipantStrip';
 import { RoomReactions, type FlyingReaction } from './components/RoomReactions';
 import { RoomParticipantsDialog } from './components/RoomParticipantsDialog';
+import { GlassConfirmDialog, type ConfirmationRequest } from './components/GlassConfirmDialog';
+import { isStandalonePwa, MOBILE_ROOM_VIEW_KEY, parseMobileRoomViewPreferences, type MobileRoomViewMode } from './utils/mobileViewMode';
 
 interface FullscreenElementLike extends HTMLElement {
   webkitRequestFullscreen?: () => Promise<void> | void;
@@ -131,9 +140,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const sourceTypeRef = useRef<SourceType | null>(null);
   const sourceMediaUrlRef = useRef<string | null>(null);
   const sourcePublisherSocketIdRef = useRef<string | null>(null);
+  const participantSegmentTransportRef = useRef<PeerSegmentTransport | null>(null);
+  const hlsSegmentStoreRef = useRef(new HlsSegmentStore({ retentionSeconds: 30 }));
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
+  const participantPipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const participantSpeakerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const participantSelfVideoRef = useRef<HTMLVideoElement | null>(null);
+  const participantPipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const consumedJoinMediaUrlRef = useRef<string | null>(null);
   const pendingJoinTokenRef = useRef<string | null>(null);
@@ -144,8 +159,29 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const deviceType = useMemo(() => guessDeviceType(), []);
   const isSafariClient = useMemo(() => isSafariBrowser(), []);
   const isMobileClient = deviceType === 'phone';
+  const isMobileViewModeClient = useMemo(() => deviceType === 'phone' || deviceType === 'tablet' || isStandalonePwa(), [deviceType]);
   const canScanQr = deviceType === 'phone' || deviceType === 'tablet';
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
+  const hlsPeerTransport = useMemo<HlsPeerTransport>(() => ({
+    requestSegment: async (request, signal) => {
+      const peerId = sourcePublisherSocketIdRef.current;
+      const transport = participantSegmentTransportRef.current;
+      if (!peerId) throw new Error('HLS source peer is unknown');
+      if (!transport) throw new Error('HLS peer transport is not ready');
+      const channelDeadline = Date.now() + 8_000;
+      while (!transport.availablePeers().includes(peerId)) {
+        if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
+        if (Date.now() >= channelDeadline) throw new Error('HLS source peer channel is unavailable');
+        await new Promise((resolve) => window.setTimeout(resolve, 100));
+      }
+      if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
+      console.info('[P2PHLS] segment:request', { peerId, key: request.key });
+      const data = await transport.request(peerId, request.key, { timeoutMs: 8_000 });
+      if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
+      console.info('[P2PHLS] segment:received', { peerId, key: request.key, bytes: data.byteLength });
+      return data;
+    },
+  }), []);
 
   const getInviteTokenFromUrl = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
@@ -255,6 +291,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [participantsMutedForMe, setParticipantsMutedForMe] = useState(initialViewerPreferences.participantsMutedForMe);
   const [largeParticipantTiles, setLargeParticipantTiles] = useState(initialViewerPreferences.largeParticipantTiles);
   const [showOtherReactions, setShowOtherReactions] = useState(initialViewerPreferences.showOtherReactions);
+  const initialMobileRoomView = useMemo(() => parseMobileRoomViewPreferences(localStorage.getItem(MOBILE_ROOM_VIEW_KEY)), []);
+  const [mobileRoomViewMode, setMobileRoomViewMode] = useState<MobileRoomViewMode>(initialMobileRoomView.mode);
+  const [mobileMovieMuted, setMobileMovieMuted] = useState(initialMobileRoomView.movieMuted);
+  const [mobileMovieOverlayHidden, setMobileMovieOverlayHidden] = useState(initialMobileRoomView.movieOverlayHidden);
+  const [mobilePipStatus, setMobilePipStatus] = useState<string | null>(null);
+  const [activeSpeakerPeerId, setActiveSpeakerPeerId] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  const confirmSensitiveAction = useCallback((title: string, message: string, confirmLabel: string, onConfirm: () => void | Promise<void>) => setConfirmation({ title, message, confirmLabel, onConfirm }), []);
   const [availableRooms, setAvailableRooms] = useState<DiscoveryRoom[]>([]);
   const [discoveryClock, setDiscoveryClock] = useState(() => Date.now());
   const [urlVideoFrameVisible, setUrlVideoFrameVisible] = useState(false);
@@ -350,15 +394,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [roomId]);
 
   useEffect(() => {
-    const handlePageHide = (event: PageTransitionEvent) => {
-      if (event.persisted || !roomId || roomPersistent) return;
-      socketRef.current?.emit('room:close', { roomId });
-    };
-    window.addEventListener('pagehide', handlePageHide);
-    return () => window.removeEventListener('pagehide', handlePageHide);
-  }, [roomId, roomPersistent]);
-
-  useEffect(() => {
     if (!authUser) { setSocialUnread(0); return; }
     let cancelled = false;
     const refresh = () => void fetch('/api/social/unread', { credentials: 'include' })
@@ -378,7 +413,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setAccountDevices(payload.devices ?? []);
   }, [authUser]);
 
-  useEffect(() => { void refreshAccountDevices(); }, [refreshAccountDevices]);
+  useEffect(() => {
+    void refreshAccountDevices();
+    if (!authUser) return;
+    const timer = window.setInterval(() => void refreshAccountDevices(), 3_000);
+    const refreshOnFocus = () => void refreshAccountDevices();
+    window.addEventListener('focus', refreshOnFocus);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refreshOnFocus); };
+  }, [authUser, refreshAccountDevices]);
 
   useEffect(() => {
     if (roomId) { setDevicePairing(null); return; }
@@ -447,6 +489,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (response.ok) setRoomOwnerRelationship((current) => current ? { ...current, incoming: false } : current);
     setCopiedMessage(response.ok ? 'Заявка отклонена' : 'Не удалось отклонить заявку');
   }, [roomOwner, setCopiedMessage]);
+  const cancelRoomOwnerFriendRequest = useCallback(async () => {
+    if (!roomOwner) return;
+    const response = await fetch(`/api/profiles/${encodeURIComponent(roomOwner.shareId)}/friend-request`, { method: 'DELETE', credentials: 'include' });
+    if (response.ok) setRoomOwnerRelationship((current) => current ? { ...current, outgoing: false } : current);
+    setCopiedMessage(response.ok ? 'Заявка отменена' : 'Не удалось отменить заявку');
+  }, [roomOwner, setCopiedMessage]);
   const removeRoomOwnerFriend = useCallback(async () => {
     if (!roomOwner) return;
     const response = await fetch(`/api/profiles/${encodeURIComponent(roomOwner.shareId)}/friend`, { method: 'DELETE', credentials: 'include' });
@@ -468,8 +516,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     <Typography variant="caption" sx={{ alignSelf: 'center', color: 'rgba(255,255,255,.68)', whiteSpace: 'nowrap' }}>Хозяин: {roomOwner?.displayName || 'пользователь Watch'}</Typography>
     {!roomOwnerRelationship?.following && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('follow')}>Подписаться</Button>}
     {!roomOwnerRelationship?.friend && !roomOwnerRelationship?.outgoing && <Button size="small" color="inherit" onClick={() => void connectWithRoomOwner('friend-request')}>{roomOwnerRelationship?.incoming ? 'Принять' : 'В друзья'}</Button>}
-    {Boolean(roomOwnerRelationship?.incoming) && <Button size="small" color="inherit" onClick={() => void rejectRoomOwnerFriendRequest()}>Отклонить</Button>}
-    {roomOwnerRelationship?.friend && <Button size="small" color="inherit" onClick={() => void removeRoomOwnerFriend()}>Удалить из друзей</Button>}
+    {Boolean(roomOwnerRelationship?.outgoing) && <Button size="small" color="inherit" onClick={() => confirmSensitiveAction('Отменить заявку?', 'Отправленная заявка в друзья будет отозвана.', 'Отменить заявку', cancelRoomOwnerFriendRequest)}>Отменить заявку</Button>}
+    {Boolean(roomOwnerRelationship?.incoming) && <Button size="small" color="inherit" onClick={() => confirmSensitiveAction('Отклонить заявку?', `Заявка от ${roomOwner?.displayName || 'пользователя Watch'} будет отклонена.`, 'Отклонить', rejectRoomOwnerFriendRequest)}>Отклонить</Button>}
+    {roomOwnerRelationship?.friend && <Button size="small" color="inherit" onClick={() => confirmSensitiveAction('Удалить из друзей?', `${roomOwner?.displayName || 'Пользователь Watch'} будет удалён из списка друзей.`, 'Удалить', removeRoomOwnerFriend)}>Удалить из друзей</Button>}
   </> : null;
   const hasPlayableSource = sourceType !== null && sourceType !== 'none';
   const canTransport = hasPlayableSource && sourceType !== 'webrtc_camera';
@@ -535,6 +584,17 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     pendingUrlAutoplayRef,
     setUrlAutoplayOnMount,
   });
+  const p2pHlsMode = useMemo(() => {
+    if (!roomId || sourceType !== 'url' || !sourceMediaUrl || !sourcePublisherSocketId) return undefined;
+    let pathname = sourceMediaUrl.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+    try {
+      pathname = new URL(sourceMediaUrl, window.location.href).pathname.toLowerCase();
+    } catch {
+      // Use the query-free fallback pathname above.
+    }
+    if (!pathname.endsWith('.m3u8') && !pathname.endsWith('.m3u')) return undefined;
+    return socketRef.current?.id === sourcePublisherSocketId ? 'seed' as const : 'peer' as const;
+  }, [roomId, sourceMediaUrl, sourcePublisherSocketId, sourceType]);
   const {
     qualityOptions,
     selectedQualityLevel,
@@ -574,6 +634,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setErrorText,
     closeQualityMenu,
     closeAudioMenu,
+    hlsPeerMode: p2pHlsMode,
+    hlsPeerTransport,
+    hlsSegmentStore: hlsSegmentStoreRef.current,
   });
   const clearMobileChromeHideTimer = useCallback(() => {
     if (mobileChromeHideTimerRef.current !== null) {
@@ -610,11 +673,32 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     ? 'Отсканируйте код, чтобы войти в комнату.'
     : 'Отсканируйте устройство для авторизации или входа в комнату';
   const isMuted = playbackVolume <= 0.001;
+  const mobileParticipantsMode = isMobileViewModeClient && mobileRoomViewMode === 'participants';
 
   const getActivePlaybackElement = useCallback(() => {
     if (sourceType === 'url') return urlVideoRef.current;
     return streamVideoRef.current;
   }, [sourceType]);
+
+  const requestMobilePictureInPicture = useCallback(async () => {
+    const target = mobileParticipantsMode ? participantPipVideoRef.current : getActivePlaybackElement();
+    if (!target || !document.pictureInPictureEnabled || typeof target.requestPictureInPicture !== 'function') {
+      const message = 'PiP недоступен в этом браузере; воспроизведение внутри комнаты продолжится';
+      setMobilePipStatus(message);
+      setCopiedMessage(message);
+      return;
+    }
+    try {
+      await target.requestPictureInPicture();
+      const message = mobileParticipantsMode ? 'В PiP показывается активный участник; ваше маленькое окно зависит от поддержки браузера' : null;
+      setMobilePipStatus(message);
+      if (message) setCopiedMessage(message);
+    } catch {
+      const message = 'Браузер не разрешил PiP; воспроизведение внутри комнаты продолжится';
+      setMobilePipStatus(message);
+      setCopiedMessage(message);
+    }
+  }, [getActivePlaybackElement, mobileParticipantsMode, setCopiedMessage]);
 
   const updateBufferedPlayback = useCallback((video: HTMLVideoElement) => {
     let bufferedEndSeconds = 0;
@@ -1583,7 +1667,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     joinByInviteToken,
     createRoomForSource,
     handlePlayUrl,
-    handleExitRoom,
+    handleExitRoom: () => confirmSensitiveAction('Выйти из комнаты?', 'Вы покинете просмотр и конференцию на этом устройстве.', 'Выйти', handleExitRoom),
     startCamera,
     openLocalFilePicker,
     scannerLoading,
@@ -1705,16 +1789,33 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     peerSocketIds: roomMemberSocketIds,
     visibleVideoPeerIds: participantVisibleVideoPeerIds,
     fullVideoPeerId: participantFullVideoPeerId,
-    videoPanelVisible: participantsVisible,
+    videoPanelVisible: participantsVisible || mobileParticipantsMode,
     largeParticipantTiles,
     receiveAudio: !participantsMutedForMe,
     pushToTalkEnabled: deviceType === 'desktop',
     onError: setErrorText,
   });
+  participantSegmentTransportRef.current = participantMedia.segmentTransport;
 
   useEffect(() => {
-    if (!participantsVisible || !roomId) { setParticipantVisibleVideoPeerIds([]); setParticipantFullVideoPeerId(null); }
-  }, [participantsVisible, roomId]);
+    hlsSegmentStoreRef.current.clear();
+  }, [roomId, sourceMediaUrl]);
+
+  useEffect(() => {
+    const transport = participantMedia.segmentTransport;
+    transport.setProvider(p2pHlsMode === 'seed'
+      ? (key) => {
+        const segment = hlsSegmentStoreRef.current.get(key);
+        console.info('[P2PHLS]', segment ? 'segment:served' : 'segment:missing', { key, bytes: segment?.data.byteLength ?? 0 });
+        return segment?.data ?? null;
+      }
+      : null);
+    return () => { transport.setProvider(null); };
+  }, [participantMedia.segmentTransport, p2pHlsMode, roomId, sourceMediaUrl]);
+
+  useEffect(() => {
+    if ((!participantsVisible && !mobileParticipantsMode) || !roomId) { setParticipantVisibleVideoPeerIds([]); setParticipantFullVideoPeerId(null); }
+  }, [mobileParticipantsMode, participantsVisible, roomId]);
 
   useEffect(() => {
     localStorage.setItem(VIEWER_PREFERENCES_KEY, JSON.stringify({
@@ -1724,6 +1825,111 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       largeParticipantTiles,
     }));
   }, [largeParticipantTiles, participantsMutedForMe, participantsVisible, showOtherReactions]);
+
+  useEffect(() => {
+    localStorage.setItem(MOBILE_ROOM_VIEW_KEY, JSON.stringify({
+      mode: mobileRoomViewMode,
+      movieMuted: mobileMovieMuted,
+      movieOverlayHidden: mobileMovieOverlayHidden,
+    }));
+  }, [mobileMovieMuted, mobileMovieOverlayHidden, mobileRoomViewMode]);
+
+  useEffect(() => {
+    if (!mobileParticipantsMode) { setActiveSpeakerPeerId(null); return; }
+    const entries = Object.entries(participantMedia.remoteStreams).filter(([, stream]) => stream.getAudioTracks().some((track) => track.readyState === 'live'));
+    if (!entries.length) { setActiveSpeakerPeerId(null); return; }
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass) { setActiveSpeakerPeerId(entries[0][0]); return; }
+    const context = new AudioContextClass();
+    const meters = entries.map(([peerId, stream]) => {
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      context.createMediaStreamSource(stream).connect(analyser);
+      return { peerId, analyser, samples: new Uint8Array(analyser.fftSize) };
+    });
+    const pickSpeaker = () => {
+      let winner = meters[0]?.peerId ?? null;
+      let winnerLevel = -1;
+      meters.forEach((meter) => {
+        meter.analyser.getByteTimeDomainData(meter.samples);
+        const level = meter.samples.reduce((sum, value) => { const sample = (value - 128) / 128; return sum + sample * sample; }, 0) / meter.samples.length;
+        if (level > winnerLevel) { winner = meter.peerId; winnerLevel = level; }
+      });
+      setActiveSpeakerPeerId(winner);
+    };
+    pickSpeaker();
+    const timer = window.setInterval(pickSpeaker, 350);
+    return () => { window.clearInterval(timer); void context.close(); };
+  }, [mobileParticipantsMode, participantMedia.remoteStreams]);
+
+  useEffect(() => {
+    const outputVideo = participantPipVideoRef.current;
+    const speakerVideo = participantSpeakerVideoRef.current;
+    const selfVideo = participantSelfVideoRef.current;
+    const canvas = participantPipCanvasRef.current;
+    if (!outputVideo || !speakerVideo || !selfVideo || !canvas) return;
+    const speakerStream = activeSpeakerPeerId ? participantMedia.remoteStreams[activeSpeakerPeerId] ?? null : participantMedia.localStream;
+    speakerVideo.srcObject = speakerStream;
+    selfVideo.srcObject = participantMedia.localStream;
+    void speakerVideo.play().catch(() => undefined);
+    void selfVideo.play().catch(() => undefined);
+    const captureStream = canvas.captureStream?.bind(canvas);
+    if (captureStream) {
+      outputVideo.srcObject = captureStream(12);
+    } else {
+      outputVideo.srcObject = speakerStream;
+    }
+    void outputVideo.play().catch(() => undefined);
+  }, [activeSpeakerPeerId, participantMedia.localStream, participantMedia.remoteStreams]);
+
+  useEffect(() => {
+    if (!mobileParticipantsMode) return;
+    const canvas = participantPipCanvasRef.current;
+    const speakerVideo = participantSpeakerVideoRef.current;
+    const selfVideo = participantSelfVideoRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !speakerVideo || !selfVideo || !context || typeof canvas.captureStream !== 'function') return;
+    const drawCover = (video: HTMLVideoElement, x: number, y: number, width: number, height: number) => {
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return;
+      const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
+      const sourceWidth = width / scale;
+      const sourceHeight = height / scale;
+      context.drawImage(video, (video.videoWidth - sourceWidth) / 2, (video.videoHeight - sourceHeight) / 2, sourceWidth, sourceHeight, x, y, width, height);
+    };
+    const draw = () => {
+      context.fillStyle = '#05070b';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      drawCover(speakerVideo, 0, 0, canvas.width, canvas.height);
+      if (selfVideo.srcObject && selfVideo.srcObject !== speakerVideo.srcObject) {
+        const width = 150;
+        const height = 112;
+        const x = canvas.width - width - 16;
+        const y = canvas.height - height - 16;
+        context.save();
+        context.beginPath();
+        context.roundRect(x, y, width, height, 16);
+        context.clip();
+        drawCover(selfVideo, x, y, width, height);
+        context.restore();
+        context.strokeStyle = 'rgba(255,255,255,.82)';
+        context.lineWidth = 3;
+        context.strokeRect(x, y, width, height);
+      }
+    };
+    draw();
+    const timer = window.setInterval(draw, 1000 / 12);
+    return () => window.clearInterval(timer);
+  }, [activeSpeakerPeerId, mobileParticipantsMode, participantMedia.localStream]);
+
+  useEffect(() => {
+    if (!isMobileViewModeClient || !showPlayer) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'hidden') return;
+      void requestMobilePictureInPicture();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isMobileViewModeClient, requestMobilePictureInPicture, showPlayer]);
 
   useEffect(() => {
     if (participantFullVideoPeerId && !roomMemberSocketIds.includes(participantFullVideoPeerId)) setParticipantFullVideoPeerId(null);
@@ -1895,7 +2101,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 {canScanQr && <Button onClick={openQrScanner} startIcon={<QrCodeScannerRoundedIcon/>} variant="outlined" sx={{ mb: 1.5, color: '#fff', borderColor: 'rgba(255,255,255,.18)' }}>Scan QR</Button>}
                 {authUser && <>
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Мои устройства</Typography>
-                <Stack spacing={.75} sx={{ mb: 2 }}>{accountDevices.map((device) => <Stack key={device.id} direction="row" spacing={1} alignItems="center" sx={{ p: .8, borderRadius: '12px', bgcolor: 'rgba(255,255,255,.05)' }}><DeviceIcon device={device}/><Typography variant="body2" noWrap sx={{ minWidth: 0, flex: 1 }}>{device.name}</Typography>{device.id !== deviceId && <Button size="small" onClick={() => void revokeDevice(device.id)} sx={{ color: '#ff9ca5' }}>Отозвать</Button>}</Stack>)}</Stack>
+                <Stack spacing={.75} sx={{ mb: 2 }}>{accountDevices.map((device) => <Stack key={device.id} direction="row" spacing={1} alignItems="center" sx={{ p: .8, borderRadius: '12px', bgcolor: 'rgba(255,255,255,.05)' }}><DeviceIcon device={device}/><Typography variant="body2" noWrap sx={{ minWidth: 0, flex: 1 }}>{device.name}</Typography>{device.id !== deviceId && <Button size="small" onClick={() => confirmSensitiveAction('Отозвать сессию?', `${device.name} будет немедленно отключено от аккаунта.`, 'Отозвать', () => revokeDevice(device.id))} sx={{ color: '#ff9ca5' }}>Отозвать</Button>}</Stack>)}</Stack>
                 <Typography variant="h6" fontWeight={850} sx={{ px: .5, mb: 1.25 }}>Недавние комнаты</Typography>
                 {availableRooms.length ? <Stack spacing={1} sx={{ minHeight: 0, overflowY: 'auto', pr: .25 }}>
                   {availableRooms.map((room) => {
@@ -2012,17 +2218,37 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
             <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
           </IconButton>
+          {isMobileViewModeClient && roomId && (
+            <Paper
+              onPointerDown={(event) => event.stopPropagation()}
+              sx={{ position: 'fixed', top: { xs: 62, sm: 12 }, left: '50%', zIndex: 1314, transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translate(-50%, 0)' : 'translate(-50%, calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', display: 'flex', alignItems: 'center', gap: .35, p: .4, maxWidth: { xs: 'calc(100vw - 24px)', sm: 'calc(100vw - 320px)' }, overflowX: 'auto', color: '#fff', bgcolor: 'rgba(12,16,23,.68)', border: '1px solid rgba(255,255,255,.12)', borderRadius: '13px', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)' }}
+              title={mobilePipStatus ?? 'В фоне браузер попробует открыть PiP выбранного режима'}
+            >
+              <IconButton aria-label="Видео" onClick={() => setMobileRoomViewMode('video')} size="small" sx={{ color: mobileRoomViewMode === 'video' ? '#fff' : 'rgba(255,255,255,.48)', bgcolor: mobileRoomViewMode === 'video' ? 'rgba(255,255,255,.14)' : 'transparent' }}><MovieRoundedIcon fontSize="small"/></IconButton>
+              <IconButton aria-label="Участники" onClick={() => setMobileRoomViewMode('participants')} size="small" sx={{ color: mobileRoomViewMode === 'participants' ? '#fff' : 'rgba(255,255,255,.48)', bgcolor: mobileRoomViewMode === 'participants' ? 'rgba(255,255,255,.14)' : 'transparent' }}><GroupsRoundedIcon fontSize="small"/></IconButton>
+              <IconButton aria-label="Картинка в картинке" onClick={() => void requestMobilePictureInPicture()} size="small" sx={{ color: 'rgba(255,255,255,.75)' }}><PictureInPictureAltRoundedIcon fontSize="small"/></IconButton>
+              {mobileParticipantsMode && <>
+                <IconButton aria-label={mobileMovieMuted ? 'Включить звук фильма' : 'Выключить звук фильма'} onClick={() => setMobileMovieMuted((value) => !value)} size="small" sx={{ color: mobileMovieMuted ? '#ff6570' : 'rgba(255,255,255,.75)' }}>{mobileMovieMuted ? <VolumeOffRoundedIcon fontSize="small"/> : <VolumeUpIcon fontSize="small"/>}</IconButton>
+                <IconButton aria-label={mobileMovieOverlayHidden ? 'Показать фильм' : 'Скрыть фильм'} onClick={() => setMobileMovieOverlayHidden((value) => !value)} size="small" sx={{ color: mobileMovieOverlayHidden ? '#ff6570' : 'rgba(255,255,255,.75)' }}>{mobileMovieOverlayHidden ? <VisibilityOffRoundedIcon fontSize="small"/> : <VisibilityRoundedIcon fontSize="small"/>}</IconButton>
+              </>}
+            </Paper>
+          )}
           <Box
-            sx={{ position: 'absolute', inset: 0 }}
+            sx={mobileParticipantsMode ? {
+              position: 'fixed', top: 62, left: 12, width: { xs: '42vw', sm: 280 }, aspectRatio: '16 / 9', zIndex: 1305,
+              overflow: 'hidden', borderRadius: '12px', border: '1px solid rgba(255,255,255,.2)', boxShadow: '0 12px 36px rgba(0,0,0,.46)',
+              opacity: mobileMovieOverlayHidden ? 0 : 1, visibility: mobileMovieOverlayHidden ? 'hidden' : 'visible', pointerEvents: mobileMovieOverlayHidden ? 'none' : 'auto',
+              transform: mobileMovieOverlayHidden ? 'scale(.92)' : 'scale(1)', transformOrigin: 'top left', transition: 'opacity 180ms ease, transform 180ms ease, visibility 0s linear 180ms',
+            } : { position: 'absolute', inset: 0 }}
           >
             {sourceType === 'url' && (
               <Box
                 component="video"
                 ref={urlVideoRef}
-                muted={safariUrlAutoplayMuted || isMuted}
+                muted={safariUrlAutoplayMuted || isMuted || (mobileParticipantsMode && mobileMovieMuted)}
                 playsInline
                 autoPlay={urlAutoplayOnMount}
-                disablePictureInPicture
+                disablePictureInPicture={!isMobileViewModeClient}
                 disableRemotePlayback
                 preload="auto"
                 onLoadStart={() => setUrlVideoFrameVisible(false)}
@@ -2167,25 +2393,27 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             {sourceType !== 'url' && localPreviewStream && (
               <FullscreenStreamVideo
                 stream={localPreviewStream}
-                muted={isMuted}
+                muted={isMuted || (mobileParticipantsMode && mobileMovieMuted)}
                 volume={playbackVolume}
                 brightness={playerBrightness}
                 contrast={playerContrast}
                 videoRef={streamVideoRef}
                 onClick={handlePlayerSurfaceTap}
                 onFrameReady={() => setStreamVideoFrameVisible(true)}
+                pictureInPictureEnabled={isMobileViewModeClient}
               />
             )}
             {sourceType !== 'url' && !localPreviewStream && activeRemoteStream && (
               <FullscreenStreamVideo
                 stream={activeRemoteStream}
-                muted={isMuted}
+                muted={isMuted || (mobileParticipantsMode && mobileMovieMuted)}
                 volume={playbackVolume}
                 brightness={playerBrightness}
                 contrast={playerContrast}
                 videoRef={streamVideoRef}
                 onClick={handlePlayerSurfaceTap}
                 onFrameReady={() => setStreamVideoFrameVisible(true)}
+                pictureInPictureEnabled={isMobileViewModeClient}
               />
             )}
             {sourceType !== 'url' && (localPreviewStream || activeRemoteStream) && !streamVideoFrameVisible && (
@@ -2266,10 +2494,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </Paper>
             )}
           </Box>
-          {participantsVisible && roomId && (
+          {(participantsVisible || mobileParticipantsMode) && roomId && (
             <ParticipantStrip
               peerIds={roomMemberSocketIds}
               members={roomMembers}
+              localSocketId={socketRef.current?.id ?? null}
               localAvatarUrl={authUser?.avatarUrl ?? null}
               localStream={participantMedia.localStream}
               remoteStreams={participantMedia.remoteStreams}
@@ -2286,6 +2515,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               fullVideoPeerId={participantFullVideoPeerId}
               controlsVisible={isMobileClient ? bottomChromeVisible : !desktopChromeIdle}
               desktopHoverEnabled={false}
+              fullScreen={mobileParticipantsMode}
               onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
               onFullVideoPeerChange={setParticipantFullVideoPeerId}
               onLargeTilesChange={setLargeParticipantTiles}
@@ -2293,6 +2523,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               onMicrophoneToggle={() => void participantMedia.setMicrophone(!participantMedia.microphoneEnabled)}
               onMuteAllToggle={() => setParticipantsMutedForMe((muted) => !muted)}
             />
+          )}
+          {isMobileViewModeClient && roomId && (
+            <Box aria-hidden="true" sx={{ position: 'fixed', width: 2, height: 2, left: 0, bottom: 0, opacity: .001, pointerEvents: 'none', overflow: 'hidden' }}>
+              <video ref={participantPipVideoRef} autoPlay playsInline muted disableRemotePlayback style={{ width: 2, height: 2 }}/>
+              <video ref={participantSpeakerVideoRef} autoPlay playsInline muted style={{ width: 2, height: 2 }}/>
+              <video ref={participantSelfVideoRef} autoPlay playsInline muted style={{ width: 2, height: 2 }}/>
+              <canvas ref={participantPipCanvasRef} width={640} height={360} style={{ width: 2, height: 2 }}/>
+            </Box>
           )}
           <PlayerBottomChrome
             visible={isMobileClient ? bottomChromeVisible : !desktopChromeIdle}
@@ -2423,6 +2661,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         onSelectAudioTrack={onSelectAudioTrack}
         clearScannerError={() => setScannerError(null)}
       />
+      <GlassConfirmDialog request={confirmation} onClose={() => setConfirmation(null)}/>
       </Box>
     </ThemeProvider>
   );

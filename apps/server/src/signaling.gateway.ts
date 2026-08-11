@@ -140,6 +140,7 @@ export class SignalingGateway {
   private roomCloseRequestedAt = new Map<string, number>();
   private emptyRoomSweepTimer: NodeJS.Timeout | null = null;
   private emptyRoomSweepRunning = false;
+  private readonly emptyRoomReconnectGraceMs = Math.max(5_000, Number(process.env.EMPTY_ROOM_RECONNECT_GRACE_MS ?? 120_000));
 
   afterInit() {
     this.emptyRoomSweepTimer = setInterval(() => { void this.sweepEmptyRooms(); }, 500);
@@ -192,7 +193,8 @@ export class SignalingGateway {
         }
         const emptySince = this.emptyRoomSince.get(room.roomId) ?? this.roomCloseRequestedAt.get(room.roomId) ?? Date.now();
         this.emptyRoomSince.set(room.roomId, emptySince);
-        if (Date.now() - emptySince < 5_000) continue;
+        const graceMs = this.roomCloseRequestedAt.has(room.roomId) ? 5_000 : this.emptyRoomReconnectGraceMs;
+        if (Date.now() - emptySince < graceMs) continue;
         console.info('[RoomLifecycle] close:empty-timeout', { roomId: room.roomId, emptyForMs: Date.now() - emptySince });
         await this.cinemaRooms.closeRoom(room.roomId);
         this.emitRoomsChanged('room-closed', room.roomId);

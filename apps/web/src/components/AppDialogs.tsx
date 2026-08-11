@@ -202,7 +202,7 @@ export const AppDialogs: React.FC<AppDialogsProps> = ({
           margin="dense"
           fullWidth
           size="small"
-          label="Video URL (mp4/m3u/m3u8)"
+          label="Video URL (mp4/m3u/m3u8/mpd)"
           value={urlToPlay}
           onChange={(event) => setUrlToPlay(event.target.value)}
         />

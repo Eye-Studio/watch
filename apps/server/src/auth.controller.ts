@@ -11,6 +11,8 @@ import { SessionService } from './session.service';
 @Controller()
 export class AuthController {
   constructor(private readonly oauth: OAuthService, private readonly sessions: SessionService, private readonly accounts: AccountsService, private readonly redis: RedisService, private readonly rooms: CinemaRoomService, private readonly appleIdentity: AppleIdentityService) {}
+  private readonly pairingPendingTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_PENDING_TTL_SEC ?? 900));
+  private readonly pairingApprovedTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_APPROVED_TTL_SEC ?? 900));
   private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
 
   @Get('auth/:provider')
@@ -20,10 +22,15 @@ export class AuthController {
     if (!query.code) return res.redirect(await this.oauth.start(name, query.returnTo));
     if (!query.state) throw new BadRequestException('Invalid OAuth callback');
     const result = await this.oauth.callback(name, query.code, query.state, query.device_id);
-    if (result.returnTo === 'watch://oauth') {
+    const frontendOrigin = new URL(process.env.FRONTEND_URL ?? 'http://localhost:3100').origin;
+    const httpsMobileCallback = `${frontendOrigin}/mobile/oauth`;
+    if (result.returnTo === 'watch://oauth' || result.returnTo === httpsMobileCallback) {
       const mobileCode = randomBytes(32).toString('base64url');
       await this.redis.getClient().set(`cinema:v1:mobile-auth:${mobileCode}`, result.user.id, { EX: 120 });
-      return res.redirect(`watch://oauth?ok=true&code=${encodeURIComponent(mobileCode)}`);
+      const callback = new URL(result.returnTo);
+      callback.searchParams.set('ok', 'true');
+      callback.searchParams.set('code', mobileCode);
+      return res.redirect(callback.toString());
     }
     this.sessions.setCookie(res, await this.sessions.create(result.user.id));
     if (result.returnTo?.startsWith('/') && !result.returnTo.startsWith('//')) {
@@ -115,7 +122,13 @@ export class AuthController {
     return { device };
   }
   @Post('api/logout')
-  async logout(@Req() req: Request, @Res() res: Response) { await this.sessions.destroy(req); this.sessions.clearCookie(res); return res.json({ ok: true }); }
+  async logout(@Req() req: Request, @Res() res: Response) {
+    const session = await this.sessions.resolve(this.sessions.getSessionId(req));
+    await this.sessions.destroy(req);
+    if (session?.deviceId) await this.accounts.removeDevice(session.userId, session.deviceId);
+    this.sessions.clearCookie(res);
+    return res.json({ ok: true });
+  }
   @Delete('api/account')
   async deleteAccount(@Body() body: { confirmation?: string }, @Req() req: Request, @Res() res: Response) {
     if (body.confirmation !== 'DELETE') throw new BadRequestException('confirmation must be DELETE');
@@ -135,8 +148,8 @@ export class AuthController {
     const token = randomBytes(32).toString('base64url');
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const userId = await this.sessions.getUserId(req);
-    await this.redis.getClient().set(`cinema:v1:pair:${token}`, JSON.stringify({ ...body, code, status: 'pending', userId }), { EX: 600 });
-    return { token, code, approvalUrl: `${process.env.FRONTEND_URL ?? 'http://localhost:3100'}/join?pairToken=${token}`, expiresIn: 600 };
+    await this.redis.getClient().set(`cinema:v1:pair:${token}`, JSON.stringify({ ...body, code, status: 'pending', userId }), { EX: this.pairingPendingTtlSec });
+    return { token, code, approvalUrl: `${process.env.FRONTEND_URL ?? 'http://localhost:3100'}/join?pairToken=${token}`, expiresIn: this.pairingPendingTtlSec };
   }
 
   @Post('api/device-pairings/:token/scan')
@@ -160,14 +173,18 @@ export class AuthController {
         platform: receivingDevice.platform as never, client: receivingDevice.client as never, formFactor: receivingDevice.formFactor as never,
       });
       if (scannerUserId) {
-        await client.set(key, JSON.stringify({ ...pairing, status: 'approved', userId }), { EX: 120 });
+        // Prepare the target session before publishing the approved state. The target
+        // may retry this GET when a response is lost, so the access token must stay
+        // stable instead of being created after destructively consuming the pairing.
+        const accessToken = await this.sessions.create(userId, pairing.deviceId);
+        await client.set(key, JSON.stringify({ ...pairing, status: 'approved', userId, accessToken }), { EX: this.pairingApprovedTtlSec });
         return res.json({ action: 'authorize-target' });
       }
       this.sessions.setCookie(res, await this.sessions.create(userId, body.deviceId));
       await client.del(key);
       return res.json({ action: 'authorized-scanner' });
     }
-    await client.set(key, JSON.stringify({ ...pairing, status: 'room_pending', scannerDeviceId: body.deviceId, scannerUserId }), { EX: 120 });
+    await client.set(key, JSON.stringify({ ...pairing, status: 'room_pending', scannerDeviceId: body.deviceId, scannerUserId }), { EX: this.pairingApprovedTtlSec });
     return res.json({ action: 'create-room', pairToken: token });
   }
   @Post('api/device-pairings/:token/approve')
@@ -179,14 +196,18 @@ export class AuthController {
       id: pairing.deviceId, name: pairing.name || pairing.deviceId, type: pairing.type || 'unknown',
       platform: pairing.platform, client: pairing.client, formFactor: pairing.formFactor,
     });
-    await this.redis.getClient().set(key, JSON.stringify(pairing), { EX: 120 }); return { ok: true };
+    pairing.accessToken = await this.sessions.create(userId, pairing.deviceId);
+    await this.redis.getClient().set(key, JSON.stringify(pairing), { EX: this.pairingApprovedTtlSec }); return { ok: true };
   }
   @Get('api/device-pairings/:token')
   async pairingStatus(@Param('token') token: string, @Res() res: Response) {
     const key = `cinema:v1:pair:${token}`; const raw = await this.redis.getClient().get(key); if (!raw) throw new BadRequestException('Pairing expired');
     const pairing = JSON.parse(raw); if (pairing.status !== 'approved') return res.json({ status: pairing.status ?? 'pending' });
-    await this.redis.getClient().del(key);
-    const accessToken = await this.sessions.create(pairing.userId, pairing.deviceId);
+    // Do not delete an approved pairing on its first read. HTTP delivery is not an
+    // acknowledgement: Android TV must be able to repeat the poll after a dropped
+    // response and receive the exact same session token.
+    const accessToken = pairing.accessToken ?? await this.sessions.create(pairing.userId, pairing.deviceId);
+    if (!pairing.accessToken) await this.redis.getClient().set(key, JSON.stringify({ ...pairing, accessToken }), { EX: this.pairingApprovedTtlSec });
     this.sessions.setCookie(res, accessToken);
     return res.json({ status: 'approved', accessToken });
   }
