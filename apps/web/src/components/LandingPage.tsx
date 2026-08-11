@@ -245,8 +245,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       })
       .catch(() => undefined);
     loadRooms();
-    const timer = window.setInterval(loadRooms, 3_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const refreshOnFocus = () => loadRooms();
+    window.addEventListener('focus', refreshOnFocus);
+    return () => { cancelled = true; window.removeEventListener('focus', refreshOnFocus); };
   }, []);
   useEffect(() => {
     if (!rooms.some((room) => room.playback && !room.playback.paused)) return;

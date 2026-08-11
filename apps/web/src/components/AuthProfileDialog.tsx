@@ -165,10 +165,9 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
       const response = await fetch('/api/social/read', { method: 'POST', credentials: 'include' });
       if (response.ok) onUnreadChange(0);
     })();
-    const refreshTimer = window.setInterval(() => void load(), 2_500);
     const refreshOnFocus = () => void load();
     window.addEventListener('focus', refreshOnFocus);
-    return () => { window.clearInterval(refreshTimer); window.removeEventListener('focus', refreshOnFocus); };
+    return () => window.removeEventListener('focus', refreshOnFocus);
   }, [load, loadSocial, onUnreadChange, open, user?.id]);
   useEffect(() => { if (!open) setRecentNotifications([]); }, [open]);
   useEffect(() => {

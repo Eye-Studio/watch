@@ -415,9 +415,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       .then((response) => response.ok ? response.json() : null)
       .then((payload) => { if (!cancelled && payload) setSocialUnread(Math.max(0, Number(payload.total) || 0)); });
     refresh();
-    const timer = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
-    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+    return () => { cancelled = true; window.removeEventListener('focus', refresh); };
   }, [authUser]);
 
   const refreshAccountDevices = useCallback(async () => {
@@ -431,10 +430,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   useEffect(() => {
     void refreshAccountDevices();
     if (!authUser) return;
-    const timer = window.setInterval(() => void refreshAccountDevices(), 3_000);
     const refreshOnFocus = () => void refreshAccountDevices();
     window.addEventListener('focus', refreshOnFocus);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', refreshOnFocus); };
+    return () => window.removeEventListener('focus', refreshOnFocus);
   }, [authUser, refreshAccountDevices]);
 
   useEffect(() => {
@@ -571,8 +569,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   useEffect(() => {
     if (showPlayer) return;
     refreshAvailableRooms();
-    const timer = window.setInterval(refreshAvailableRooms, 5_000);
-    return () => window.clearInterval(timer);
   }, [refreshAvailableRooms, showPlayer]);
 
   useEffect(() => {
@@ -610,6 +606,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!pathname.endsWith('.m3u8') && !pathname.endsWith('.m3u')) return undefined;
     return socketRef.current?.id === sourcePublisherSocketId ? 'seed' as const : 'peer' as const;
   }, [roomId, sourceMediaUrl, sourcePublisherSocketId, sourceType]);
+  const playerTransportLabel = useMemo<'direct' | 'hls' | 'dash' | 'p2p' | 'webrtc' | undefined>(() => {
+    if (!showPlayer || !sourceType || sourceType === 'none') return undefined;
+    if (sourceType === 'webrtc_file' || sourceType === 'webrtc_camera') return 'webrtc';
+    const rawPath = sourceMediaUrl?.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+    let pathname = rawPath;
+    try { pathname = new URL(sourceMediaUrl ?? '', window.location.href).pathname.toLowerCase(); } catch { /* use raw path */ }
+    if (pathname.endsWith('.mpd')) return 'dash';
+    if (pathname.endsWith('.m3u8') || pathname.endsWith('.m3u')) return p2pHlsMode ? 'p2p' : 'hls';
+    return 'direct';
+  }, [p2pHlsMode, showPlayer, sourceMediaUrl, sourceType]);
   const {
     qualityOptions,
     selectedQualityLevel,
@@ -2216,7 +2222,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201, cursor: !isMobileClient && desktopChromeIdle ? 'none' : undefined, animation: playerTransitionVisible ? 'playerShellEnter 360ms ease both' : 'playerShellExit 320ms ease both', '@keyframes playerShellEnter': { from: { opacity: 0 }, to: { opacity: 1 } }, '@keyframes playerShellExit': { from: { opacity: 1 }, to: { opacity: 0 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}
         >
           <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease' }}>
-            <WatchBrand />
+            <WatchBrand transportLabel={playerTransportLabel} />
           </Stack>
           {roomId && (
             <Paper component="button" onClick={() => setRoomParticipantsOpen(true)} aria-label={isOwnRoom ? 'Ваша комната' : `Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ appearance: 'none', position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: 1.1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', cursor: 'pointer', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, background-color 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.13)' }, '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 } }}>
