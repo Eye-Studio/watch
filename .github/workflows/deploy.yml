@@ -87,6 +87,13 @@ jobs:
             apps/web
           docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-frontend:${{ steps.meta.outputs.tag }}
 
+      - name: Build and push GeoIP nginx image
+        run: |
+          docker build -f deploy/nginx.Dockerfile \
+            -t ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-nginx:${{ steps.meta.outputs.tag }} \
+            deploy
+          docker push ghcr.io/${{ vars.GHCR_OWNER }}/${{ vars.GHCR_REPO }}-nginx:${{ steps.meta.outputs.tag }}
+
       - name: Notify Telegram (build failed)
         if: ${{ failure() && steps.telegram_start.outputs.message_id != '' }}
         continue-on-error: true

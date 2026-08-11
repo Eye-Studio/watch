@@ -137,6 +137,7 @@ export interface CreatePeerHlsLoaderOptions {
   transport: HlsPeerTransport;
   store: HlsSegmentStore;
   originLoader: LoaderConstructor;
+  onTransportChange?: (transport: 'origin' | 'peer') => void;
 }
 
 const createStats = (): LoaderStats => {
@@ -166,6 +167,7 @@ export const createPeerHlsFragmentLoader = ({
   transport,
   store,
   originLoader,
+  onTransportChange,
 }: CreatePeerHlsLoaderOptions): LoaderConstructor => class PeerHlsFragmentLoader
 implements Loader<FragmentLoaderContext> {
   context: FragmentLoaderContext | null = null;
@@ -193,6 +195,7 @@ implements Loader<FragmentLoaderContext> {
       this.origin.load(context, config, {
         ...callbacks,
         onSuccess: (response, stats, successContext, networkDetails) => {
+          onTransportChange?.('origin');
           const data = response.data;
           if (data instanceof ArrayBuffer) {
             const request = createHlsSegmentRequest(successContext);
@@ -254,6 +257,7 @@ implements Loader<FragmentLoaderContext> {
       };
       store.put(segment);
       void transport.publishSegment?.(segment);
+      onTransportChange?.('peer');
       callbacks.onSuccess({ url: context.url, data, code: 200 }, this.stats, context, null);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;

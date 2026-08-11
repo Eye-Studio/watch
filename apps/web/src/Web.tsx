@@ -606,20 +606,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!pathname.endsWith('.m3u8') && !pathname.endsWith('.m3u')) return undefined;
     return socketRef.current?.id === sourcePublisherSocketId ? 'seed' as const : 'peer' as const;
   }, [roomId, sourceMediaUrl, sourcePublisherSocketId, sourceType]);
-  const playerTransportLabel = useMemo<'direct' | 'hls' | 'dash' | 'p2p' | 'webrtc' | undefined>(() => {
-    if (!showPlayer || !sourceType || sourceType === 'none') return undefined;
-    if (sourceType === 'webrtc_file' || sourceType === 'webrtc_camera') return 'webrtc';
-    const rawPath = sourceMediaUrl?.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
-    let pathname = rawPath;
-    try { pathname = new URL(sourceMediaUrl ?? '', window.location.href).pathname.toLowerCase(); } catch { /* use raw path */ }
-    if (pathname.endsWith('.mpd')) return 'dash';
-    if (pathname.endsWith('.m3u8') || pathname.endsWith('.m3u')) return p2pHlsMode ? 'p2p' : 'hls';
-    return 'direct';
-  }, [p2pHlsMode, showPlayer, sourceMediaUrl, sourceType]);
   const {
     qualityOptions,
     selectedQualityLevel,
     audioTrackOptions,
+    activeHlsTransport,
     selectedAudioTrackIndex,
     clearPlaybackVariantOptions,
     cleanupHlsPlayer,
@@ -659,6 +650,19 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     hlsPeerTransport,
     hlsSegmentStore: hlsSegmentStoreRef.current,
   });
+  const playerTransportLabel = useMemo<'direct' | 'hls' | 'dash' | 'p2p' | 'webrtc' | undefined>(() => {
+    if (!showPlayer || !sourceType || sourceType === 'none') return undefined;
+    if (sourceType === 'webrtc_file' || sourceType === 'webrtc_camera') return 'webrtc';
+    const rawPath = sourceMediaUrl?.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+    let pathname = rawPath;
+    try { pathname = new URL(sourceMediaUrl ?? '', window.location.href).pathname.toLowerCase(); } catch { /* use raw path */ }
+    if (pathname.endsWith('.mpd')) return 'dash';
+    if (pathname.endsWith('.m3u8') || pathname.endsWith('.m3u')) {
+      if (activeHlsTransport === 'peer') return 'p2p';
+      return 'hls';
+    }
+    return 'direct';
+  }, [activeHlsTransport, showPlayer, sourceMediaUrl, sourceType]);
   const clearMobileChromeHideTimer = useCallback(() => {
     if (mobileChromeHideTimerRef.current !== null) {
       window.clearTimeout(mobileChromeHideTimerRef.current);

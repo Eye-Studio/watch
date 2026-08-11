@@ -133,6 +133,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   const [recentNotifications, setRecentNotifications] = useState<SocialNotification[]>([]);
   const [profileTab, setProfileTab] = useState(0);
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
+  const [foreignRegion, setForeignRegion] = useState(false);
   const confirm = (title: string, message: string, confirmLabel: string, onConfirm: () => void | Promise<void>) => setConfirmation({ title, message, confirmLabel, onConfirm });
   const loadSocial = useCallback(async () => {
     const socialResponse = await fetch(`/api/social?deviceId=${encodeURIComponent(getDeviceId())}`, { credentials: 'include' });
@@ -171,6 +172,14 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   }, [load, loadSocial, onUnreadChange, open, user?.id]);
   useEffect(() => { if (!open) setRecentNotifications([]); }, [open]);
   useEffect(() => {
+    if (!open || user) return;
+    let active = true;
+    fetch('/api/client-region').then((response) => response.ok ? response.json() : null)
+      .then((region: { foreign?: boolean } | null) => { if (active) setForeignRegion(region?.foreign === true); })
+      .catch(() => { if (active) setForeignRegion(false); });
+    return () => { active = false; };
+  }, [open, user]);
+  useEffect(() => {
     const handler = (event: MessageEvent<{ ok?: boolean }>) => { if (event.origin === window.location.origin && event.data?.ok) void load(); };
     window.addEventListener('message', handler); return () => window.removeEventListener('message', handler);
   }, [load]);
@@ -193,7 +202,7 @@ export const AuthProfileDialog = ({ open, onClose, user, onUserChange, onNavigat
   return <><Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" PaperProps={{ sx: { maxHeight: 'calc(100dvh - 32px)', borderRadius: '18px', color: '#fff', bgcolor: 'rgba(13,17,24,.72)', backgroundImage: 'radial-gradient(120% 120% at 0% 0%, rgba(255,255,255,.12), rgba(10,13,19,.82))', border: '1px solid rgba(255,255,255,.14)', boxShadow: '0 28px 90px rgba(0,0,0,.56)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,.22) transparent', '&::-webkit-scrollbar': { width: 8 }, '&::-webkit-scrollbar-track': { background: 'transparent', marginBlock: 12 }, '&::-webkit-scrollbar-thumb': { background: 'rgba(255,255,255,.2)', borderRadius: 999, border: '2px solid transparent', backgroundClip: 'padding-box' }, '&::-webkit-scrollbar-thumb:hover': { background: 'rgba(255,255,255,.34)', backgroundClip: 'padding-box' } } }} slotProps={{ backdrop: { sx: { bgcolor: 'rgba(3,5,10,.48)', backdropFilter: 'blur(9px)', WebkitBackdropFilter: 'blur(9px)' } } }}>
     <DialogContent sx={{ p: 2.5 }}><Stack spacing={2}>
       <Stack direction="row" alignItems="center"><Typography variant="h6" fontWeight={850}>{user ? 'Профиль' : 'Вход'}</Typography><IconButton onClick={onClose} sx={{ ml: 'auto', color: 'rgba(255,255,255,.75)' }}><CloseRoundedIcon/></IconButton></Stack>
-      {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 1.5 }}>{(['yandex','google','vk'] as const).map(providerButton)}</Box>{mobileScannerAvailable && <Button variant="outlined" onClick={() => { onClose(); onScanQr(); }} sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.24)' }}>Scan QR</Button>}</> : <>
+      {!user ? <><Typography color="rgba(255,255,255,.62)">Войди, чтобы видеть свои устройства, друзей и их комнаты.</Typography><Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${foreignRegion ? 3 : 2},1fr)`, gap: 1.5 }}>{(['yandex', ...(foreignRegion ? ['google'] as const : []), 'vk'] as const).map(providerButton)}</Box>{mobileScannerAvailable && <Button variant="outlined" onClick={() => { onClose(); onScanQr(); }} sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.24)' }}>Scan QR</Button>}</> : <>
         <Stack direction="row" spacing={1.5} alignItems="center"><Avatar src={user.avatarUrl ?? undefined} sx={{ width: 62, height: 62, borderRadius: '16px' }}/><Box minWidth={0}><Typography variant="h6" fontWeight={850} noWrap>{user.displayName || 'Пользователь Watch'}</Typography><Typography color="rgba(255,255,255,.58)" noWrap>{user.email || `watch/${user.shareId}`}</Typography></Box></Stack>
         <Tabs value={profileTab} onChange={(_, value) => setProfileTab(value)} variant="scrollable" allowScrollButtonsMobile sx={{ minHeight: 38, '& .MuiTab-root': { minHeight: 38, color: 'rgba(255,255,255,.58)' }, '& .Mui-selected': { color: '#fff !important' } }}><Tab label="Профиль"/><Tab label="Друзья"/><Tab label="Подписки"/><Tab label="История"/></Tabs>
         {profileTab === 0 && <>

@@ -79,6 +79,7 @@ export const useUrlPlayback = ({
   const [selectedQualityLevel, setSelectedQualityLevel] = useState(-1);
   const [audioTrackOptions, setAudioTrackOptions] = useState<AudioTrackOption[]>([]);
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
+  const [activeHlsTransport, setActiveHlsTransport] = useState<'origin' | 'peer' | null>(null);
 
   const hlsRef = useRef<Hls | null>(null);
   const dashRef = useRef<MediaPlayerClass | null>(null);
@@ -379,6 +380,7 @@ export const useUrlPlayback = ({
     const loadWithHlsFallback = async (reason: string) => {
       if (cancelled || hlsFallbackTriggered) return;
       hlsFallbackTriggered = true;
+      setActiveHlsTransport(null);
       cleanupHlsPlayer();
       clearPlaybackVariantOptions();
       usingNativeAudioTracksRef.current = false;
@@ -398,6 +400,7 @@ export const useUrlPlayback = ({
             originLoader: HlsCtor.DefaultConfig.loader as unknown as Parameters<
               typeof createPeerHlsFragmentLoader
             >[0]['originLoader'],
+            onTransportChange: setActiveHlsTransport,
           })
           : undefined;
         const hls = new HlsCtor({
@@ -629,6 +632,7 @@ export const useUrlPlayback = ({
     };
 
     cleanupHlsPlayer();
+    setActiveHlsTransport(null);
     clearPlaybackVariantOptions();
     usingNativeAudioTracksRef.current = false;
     if (isDashSource) {
@@ -735,6 +739,7 @@ export const useUrlPlayback = ({
     qualityOptions,
     selectedQualityLevel,
     audioTrackOptions,
+    activeHlsTransport,
     selectedAudioTrackIndex,
     clearPlaybackVariantOptions,
     cleanupHlsPlayer,

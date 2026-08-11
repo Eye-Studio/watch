@@ -15,6 +15,13 @@ export class AuthController {
   private readonly pairingApprovedTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_APPROVED_TTL_SEC ?? 900));
   private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
 
+  @Get('api/client-region')
+  async clientRegion(@Req() req: Request) {
+    const headerCountry = String(req.headers['cf-ipcountry'] ?? req.headers['x-country-code'] ?? '').trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(headerCountry)) return { countryCode: headerCountry, foreign: headerCountry !== 'RU' };
+    return { countryCode: null, foreign: false };
+  }
+
   @Get('auth/:provider')
   async auth(@Param('provider') name: string, @Query() query: Record<string, string>, @Res() res: Response) {
     if (!this.oauth.isProvider(name)) throw new BadRequestException('Unknown provider');

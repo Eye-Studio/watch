@@ -76,7 +76,7 @@ services:
     restart: unless-stopped
 
   nginx:
-    image: nginx:1.27-alpine
+    image: ghcr.io/${GHCR_OWNER}/${GHCR_REPO}-nginx:${IMAGE_TAG}
     ports:
       - "${PROJECT_WATCH_PORT:-3100}:80"
     volumes:

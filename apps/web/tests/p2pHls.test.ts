@@ -52,6 +52,7 @@ test('peer fragment loader obtains bytes from a peer and republishes them', asyn
   let originConstructed = false;
   let requestedKey = '';
   let published: CachedHlsSegment | null = null;
+  let activeTransport = '';
   class ForbiddenOriginLoader {
     constructor() { originConstructed = true; }
     load() { throw new Error('origin should not be loaded while peer succeeds'); }
@@ -70,6 +71,7 @@ test('peer fragment loader obtains bytes from a peer and republishes them', asyn
       },
       publishSegment: (segment) => { published = segment; },
     },
+    onTransportChange: (transport) => { activeTransport = transport; },
   });
   const loader = new LoaderClass({} as never);
   const data = await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -95,11 +97,13 @@ test('peer fragment loader obtains bytes from a peer and republishes them', asyn
   assert.deepEqual(new Uint8Array(data), Uint8Array.from([4, 2]));
   assert.ok(store.get(requestedKey));
   assert.equal((published as CachedHlsSegment | null)?.key, requestedKey);
+  assert.equal(activeTransport, 'peer');
   loader.destroy();
 });
 
 test('peer fragment loader falls back to the original HLS URL when peers miss', async () => {
   let originLoads = 0;
+  let activeTransport = '';
   class WorkingOriginLoader {
     load(context: unknown, _config: unknown, callbacks: { onSuccess: (...args: unknown[]) => void }) {
       originLoads += 1;
@@ -118,6 +122,7 @@ test('peer fragment loader falls back to the original HLS URL when peers miss', 
     store: new HlsSegmentStore(),
     originLoader: WorkingOriginLoader as never,
     transport: { requestSegment: async () => { throw new Error('not cached'); } },
+    onTransportChange: (transport) => { activeTransport = transport; },
   });
   const loader = new LoaderClass({} as never);
   const data = await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -134,6 +139,7 @@ test('peer fragment loader falls back to the original HLS URL when peers miss', 
   });
 
   assert.equal(originLoads, 1);
+  assert.equal(activeTransport, 'origin');
   assert.deepEqual(new Uint8Array(data), Uint8Array.from([7, 7]));
   loader.destroy();
 });

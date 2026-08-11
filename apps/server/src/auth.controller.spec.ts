@@ -74,4 +74,18 @@ describe('AuthController mobile callbacks', () => {
     expect(sessions.create).toHaveBeenCalledTimes(1);
     expect(redisClient.del).not.toHaveBeenCalledWith('cinema:v1:pair:pair-token');
   });
+
+  it('exposes foreign-provider eligibility from a trusted country header', async () => {
+    const controller = new AuthController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    await expect(controller.clientRegion({ headers: { 'cf-ipcountry': 'DE' } } as never))
+      .resolves.toEqual({ countryCode: 'DE', foreign: true });
+    await expect(controller.clientRegion({ headers: { 'x-country-code': 'RU' } } as never))
+      .resolves.toEqual({ countryCode: 'RU', foreign: false });
+  });
+
+  it('fails closed when the proxy does not provide a country', async () => {
+    const controller = new AuthController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    await expect(controller.clientRegion({ headers: { 'x-real-ip': '203.0.113.8' }, socket: {} } as never))
+      .resolves.toEqual({ countryCode: null, foreign: false });
+  });
 });
