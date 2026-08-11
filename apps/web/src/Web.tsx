@@ -361,6 +361,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const playerShellRef = useRef<HTMLDivElement | null>(null);
   const mobileChromeHideTimerRef = useRef<number | null>(null);
   const desktopChromeHideTimerRef = useRef<number | null>(null);
+  const desktopChromeHeldRef = useRef(false);
   const playbackUiRafRef = useRef<number | null>(null);
   const playbackLabelRef = useRef<HTMLParagraphElement | null>(null);
   const playbackSliderRef = useRef<HTMLInputElement | null>(null);
@@ -957,7 +958,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const scheduleDesktopChromeHide = useCallback(() => {
     if (desktopChromeHideTimerRef.current !== null) window.clearTimeout(desktopChromeHideTimerRef.current);
     setDesktopChromeIdle(false);
-    if (!showPlayer || isMobileClient || isPlaybackPausedRef.current) return;
+    if (!showPlayer || isMobileClient || isPlaybackPausedRef.current || desktopChromeHeldRef.current) return;
     desktopChromeHideTimerRef.current = window.setTimeout(() => {
       setDesktopChromeIdle(true);
       desktopChromeHideTimerRef.current = null;
@@ -965,12 +966,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [isMobileClient, showPlayer]);
 
   const holdDesktopChrome = useCallback(() => {
+    desktopChromeHeldRef.current = true;
     if (desktopChromeHideTimerRef.current !== null) {
       window.clearTimeout(desktopChromeHideTimerRef.current);
       desktopChromeHideTimerRef.current = null;
     }
     setDesktopChromeIdle(false);
   }, []);
+
+  const releaseDesktopChrome = useCallback(() => {
+    desktopChromeHeldRef.current = false;
+    scheduleDesktopChromeHide();
+  }, [scheduleDesktopChromeHide]);
 
   useEffect(() => {
     if (!showPlayer || isMobileClient || isPlaybackPaused) {
@@ -2539,7 +2546,6 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               largeTiles={largeParticipantTiles}
               fullVideoPeerId={participantFullVideoPeerId}
               controlsVisible={isMobileClient ? bottomChromeVisible : !desktopChromeIdle}
-              desktopHoverEnabled={false}
               fullScreen={mobileParticipantsMode}
               onVisibleVideoPeersChange={setParticipantVisibleVideoPeerIds}
               onFullVideoPeerChange={setParticipantFullVideoPeerId}
@@ -2632,7 +2638,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             onShowOtherReactionsChange={setShowOtherReactions}
             onReaction={sendReaction}
             onChromeInteractionStart={holdDesktopChrome}
-            onChromeInteractionEnd={scheduleDesktopChromeHide}
+            onChromeInteractionEnd={releaseDesktopChrome}
           />
           <RoomReactions items={flyingReactions}/>
         </Box>

@@ -272,16 +272,13 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 onChromeInteractionStart?.();
               }}
               onClose={() => {
-                if (isPlaybackPaused) {
-                  setQrPreviewOpen(false);
-                  return;
-                }
                 setQrPreviewOpen(false);
                 onChromeInteractionEnd?.();
               }}
               slotProps={{
                 popper: {
                   modifiers: [
+                    { name: 'offset', options: { offset: [0, 18] } },
                     { name: 'preventOverflow', options: { boundary: 'viewport', padding: 12 } },
                     { name: 'flip', options: { boundary: 'viewport', padding: 12 } },
                   ],
