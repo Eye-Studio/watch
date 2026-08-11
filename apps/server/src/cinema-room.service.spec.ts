@@ -101,6 +101,30 @@ describe('CinemaRoomService member pruning', () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
+  it('cancels a pending room close when any member reconnects', async () => {
+    const service = new CinemaRoomService({} as never, lifecycle as never);
+    const room = {
+      roomId: 'room-reconnect',
+      createdAt: 1,
+      updatedAt: 1,
+      closingAt: 50_000,
+      everOccupied: true,
+      source: { sourceType: 'none' },
+      playback: { positionMs: 0, paused: true, updatedAt: 1 },
+      members: [],
+    } satisfies CinemaRoom;
+    jest.spyOn(service, 'getRoom').mockResolvedValue(room);
+    const save = jest.spyOn(service, 'saveRoom').mockResolvedValue();
+
+    const result = await service.addMember(room.roomId, {
+      deviceId: 'returning-device', socketId: 'returning-socket', deviceType: 'desktop',
+    });
+
+    expect(result?.closingAt).toBeNull();
+    expect(result?.members).toHaveLength(1);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the owner role stable and advances the server-owned queue', async () => {
     const store = new Map<string, string>();
     const client = {

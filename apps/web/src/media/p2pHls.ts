@@ -156,9 +156,10 @@ const createStats = (): LoaderStats => {
 
 /**
  * Seed mode wraps hls.js' normal HTTP fragment loader and publishes a rolling
- * cache. Peer mode never constructs the origin loader: media bytes can only
- * arrive through HlsPeerTransport. Playlists and encryption keys still use the
- * normal hls.js loaders because this class is configured as `fLoader` only.
+ * cache. Peer mode prefers another web peer, caches the received fragment for
+ * onward distribution, and transparently falls back to the origin loader.
+ * Playlists and encryption keys still use the normal hls.js loaders because
+ * this class is configured as `fLoader` only.
  */
 export const createPeerHlsFragmentLoader = ({
   mode,
@@ -175,7 +176,7 @@ implements Loader<FragmentLoaderContext> {
   private timeoutId: number | null = null;
 
   constructor(config: HlsConfig) {
-    this.origin = mode === 'seed' ? new originLoader(config) : null;
+    this.origin = new originLoader(config);
   }
 
   load(
@@ -187,7 +188,8 @@ implements Loader<FragmentLoaderContext> {
     this.callbacks = callbacks;
     this.stats = createStats();
 
-    if (this.origin) {
+    const loadFromOrigin = () => {
+      if (!this.origin || this.stats.aborted) return;
       this.origin.load(context, config, {
         ...callbacks,
         onSuccess: (response, stats, successContext, networkDetails) => {
@@ -215,6 +217,10 @@ implements Loader<FragmentLoaderContext> {
           callbacks.onSuccess(response, stats, successContext, networkDetails);
         },
       });
+    };
+
+    if (mode === 'seed') {
+      loadFromOrigin();
       return;
     }
 
@@ -238,17 +244,26 @@ implements Loader<FragmentLoaderContext> {
       this.stats.loaded = data.byteLength;
       this.stats.total = data.byteLength;
       this.stats.chunkCount = 1;
+      const segment: CachedHlsSegment = {
+        ...request,
+        data,
+        mediaStartSeconds: context.frag.start,
+        mediaDurationSeconds: context.frag.duration,
+        cachedAtMs: Date.now(),
+        isInitializationSegment: context.frag.sn === 'initSegment',
+      };
+      store.put(segment);
+      void transport.publishSegment?.(segment);
       callbacks.onSuccess({ url: context.url, data, code: 200 }, this.stats, context, null);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
       this.timeoutId = null;
-      callbacks.onError(
-        { code: 0, text: error instanceof Error ? error.message : 'Peer segment unavailable' },
-        context,
-        null,
-        this.stats,
-      );
+      console.info('[P2PHLS] segment:origin-fallback', {
+        key: request.key,
+        reason: error instanceof Error ? error.message : 'Peer segment unavailable',
+      });
+      loadFromOrigin();
     });
   }
 

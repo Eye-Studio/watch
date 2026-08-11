@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { decodeSegmentChunk, encodeSegmentChunk, PeerSegmentTransport } from '../src/conference/p2pSegmentTransport.ts';
+import { decodeSegmentChunk, encodeSegmentChunk, PeerSegmentTransport, rotatePeerCandidates } from '../src/conference/p2pSegmentTransport.ts';
 
 (globalThis as typeof globalThis & { window: typeof globalThis }).window = globalThis;
 
@@ -51,6 +51,14 @@ test('binary frame preserves request id and bytes', () => {
   assert.deepEqual(decoded.chunk, source);
 });
 
+test('peer candidates rotate evenly instead of pinning every request to one seed', () => {
+  const peers = ['one', 'two', 'three'];
+  assert.deepEqual(rotatePeerCandidates(peers, 0), ['one', 'two', 'three']);
+  assert.deepEqual(rotatePeerCandidates(peers, 1), ['two', 'three', 'one']);
+  assert.deepEqual(rotatePeerCandidates(peers, 2), ['three', 'one', 'two']);
+  assert.deepEqual(rotatePeerCandidates(peers, 3), ['one', 'two', 'three']);
+});
+
 test('requests and reassembles a segment over multiple data channel messages', async () => {
   const requester = new PeerSegmentTransport({ chunkSize: 3, requestTimeoutMs: 500 });
   const provider = new PeerSegmentTransport({ chunkSize: 3, requestTimeoutMs: 500 });
@@ -65,6 +73,20 @@ test('requests and reassembles a segment over multiple data channel messages', a
   assert.deepEqual(new Uint8Array(received), expected);
   requester.close();
   provider.close();
+});
+
+test('only peers that complete the web segment handshake are advertised', async () => {
+  const first = new PeerSegmentTransport();
+  const second = new PeerSegmentTransport();
+  const [firstChannel, secondChannel] = connectedChannels();
+  attach(first, 'second', firstChannel);
+  assert.deepEqual(first.availablePeers(), []);
+  attach(second, 'first', secondChannel);
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.deepEqual(first.availablePeers(), ['second']);
+  assert.deepEqual(second.availablePeers(), ['first']);
+  first.close();
+  second.close();
 });
 
 test('rejects missing resources without waiting for timeout', async () => {

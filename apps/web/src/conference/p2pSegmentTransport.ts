@@ -5,6 +5,7 @@ const REQUEST_ID_BYTES = 32;
 type SegmentProvider = (key: string) => Promise<ArrayBuffer | null> | ArrayBuffer | null;
 
 type ControlMessage =
+  | { v: 1; type: 'hello' }
   | { v: 1; type: 'request'; requestId: string; key: string }
   | { v: 1; type: 'response'; requestId: string; byteLength: number }
   | { v: 1; type: 'complete'; requestId: string }
@@ -57,10 +58,17 @@ export const decodeSegmentChunk = (data: ArrayBuffer) => {
   };
 };
 
+export const rotatePeerCandidates = (peerIds: string[], cursor: number) => {
+  if (peerIds.length <= 1) return [...peerIds];
+  const start = Math.abs(cursor) % peerIds.length;
+  return [...peerIds.slice(start), ...peerIds.slice(0, start)];
+};
+
 const parseControlMessage = (raw: string): ControlMessage | null => {
   try {
-    const parsed = JSON.parse(raw) as Partial<ControlMessage>;
-    if (parsed.v !== PROTOCOL_VERSION || typeof parsed.type !== 'string' || typeof parsed.requestId !== 'string') return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed.v !== PROTOCOL_VERSION || typeof parsed.type !== 'string') return null;
+    if (parsed.type !== 'hello' && typeof parsed.requestId !== 'string') return null;
     return parsed as ControlMessage;
   } catch {
     return null;
@@ -79,6 +87,7 @@ const concatenate = (chunks: Uint8Array[], byteLength: number) => {
 
 export class PeerSegmentTransport {
   private readonly channels = new Map<string, RTCDataChannel>();
+  private readonly compatiblePeers = new Set<string>();
   private readonly pending = new Map<string, PendingRequest>();
   private provider: SegmentProvider | null = null;
   private readonly chunkSize: number;
@@ -105,6 +114,7 @@ export class PeerSegmentTransport {
   }
 
   detachPeer(peerId: string) {
+    this.compatiblePeers.delete(peerId);
     const channel = this.channels.get(peerId);
     if (channel) {
       this.channels.delete(peerId);
@@ -120,7 +130,7 @@ export class PeerSegmentTransport {
 
   availablePeers() {
     return Array.from(this.channels.entries())
-      .filter(([, channel]) => channel.readyState === 'open')
+      .filter(([peerId, channel]) => channel.readyState === 'open' && this.compatiblePeers.has(peerId))
       .map(([peerId]) => peerId);
   }
 
@@ -160,14 +170,25 @@ export class PeerSegmentTransport {
     channel.onerror = () => {
       if (this.channels.get(peerId) === channel) this.detachPeer(peerId);
     };
-    channel.onopen = () => console.info('[P2PHLS] channel:open', { peerId });
+    const announceProtocol = () => {
+      if (channel.readyState === 'open') channel.send(JSON.stringify({ v: PROTOCOL_VERSION, type: 'hello' } satisfies ControlMessage));
+    };
+    channel.onopen = () => {
+      console.info('[P2PHLS] channel:open', { peerId });
+      announceProtocol();
+    };
     this.channels.set(peerId, channel);
+    announceProtocol();
   }
 
   private async handleMessage(peerId: string, channel: RTCDataChannel, data: unknown) {
     if (typeof data === 'string') {
       const message = parseControlMessage(data);
       if (!message) return;
+      if (message.type === 'hello') {
+        this.compatiblePeers.add(peerId);
+        return;
+      }
       if (message.type === 'request') {
         await this.serveRequest(channel, message);
         return;

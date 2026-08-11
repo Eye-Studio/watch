@@ -66,6 +66,7 @@ export interface CinemaRoom {
   playback: RoomPlaybackState;
   members: RoomMember[];
   everOccupied?: boolean;
+  closingAt?: number | null;
 }
 
 export interface DevicePresence {
@@ -366,7 +367,7 @@ export class CinemaRoomService {
         playback: room.playback,
         onlineMembers: onlineMembers.length,
         currentDevicePresent: Boolean(currentDeviceId && onlineMembers.some((member) => member.deviceId === currentDeviceId)),
-        closingAt: !room.persistent && room.everOccupied && onlineMembers.length === 0 ? room.updatedAt + 5_000 : null,
+        closingAt: room.closingAt ?? null,
         previewUrl: room.preview?.dataUrl ?? null,
         updatedAt: room.updatedAt,
       };
@@ -434,6 +435,7 @@ export class CinemaRoomService {
       joinedAt: now,
     });
     room.everOccupied = true;
+    room.closingAt = null;
     room.updatedAt = now;
     await this.saveRoom(room);
     if (member.userId && !userWasPresent) await this.lifecycleNotifications.memberEntered(room, member.userId);
@@ -515,6 +517,14 @@ export class CinemaRoomService {
     room.updatedAt = Date.now();
     await this.saveRoom(room);
     await Promise.all([...removedUserIds].filter((userId) => !room.members.some((member) => member.userId === userId)).map((userId) => this.lifecycleNotifications.memberLeft(roomId, userId)));
+    return room;
+  }
+
+  async setClosingAt(roomId: string, closingAt: number | null) {
+    const room = await this.getRoom(roomId);
+    if (!room || room.persistent || (room.closingAt ?? null) === closingAt) return room;
+    room.closingAt = closingAt;
+    await this.saveRoomState(room);
     return room;
   }
 

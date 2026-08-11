@@ -176,6 +176,7 @@ export class SignalingGateway {
           }
         }
         if (room.persistent) {
+          if (room.closingAt != null) await this.cinemaRooms.setClosingAt(room.roomId, null);
           this.emptyRoomSince.delete(room.roomId);
           this.roomCloseRequestedAt.delete(room.roomId);
           continue;
@@ -187,13 +188,23 @@ export class SignalingGateway {
         }
         const activeRoomSockets = this.server.sockets.adapter.rooms.get(room.roomId);
         if (activeRoomSockets?.size) {
+          if (room.closingAt != null) {
+            await this.cinemaRooms.setClosingAt(room.roomId, null);
+            this.emitRoomsChanged('room-close-cancelled', room.roomId);
+          }
           this.emptyRoomSince.delete(room.roomId);
           this.roomCloseRequestedAt.delete(room.roomId);
           continue;
         }
-        const emptySince = this.emptyRoomSince.get(room.roomId) ?? this.roomCloseRequestedAt.get(room.roomId) ?? Date.now();
-        this.emptyRoomSince.set(room.roomId, emptySince);
         const graceMs = this.roomCloseRequestedAt.has(room.roomId) ? 5_000 : this.emptyRoomReconnectGraceMs;
+        const persistedEmptySince = room.closingAt != null ? room.closingAt - graceMs : undefined;
+        const emptySince = this.emptyRoomSince.get(room.roomId) ?? this.roomCloseRequestedAt.get(room.roomId) ?? persistedEmptySince ?? Date.now();
+        this.emptyRoomSince.set(room.roomId, emptySince);
+        const closingAt = emptySince + graceMs;
+        if (room.closingAt !== closingAt) {
+          await this.cinemaRooms.setClosingAt(room.roomId, closingAt);
+          this.emitRoomsChanged('room-closing', room.roomId);
+        }
         if (Date.now() - emptySince < graceMs) continue;
         console.info('[RoomLifecycle] close:empty-timeout', { roomId: room.roomId, emptyForMs: Date.now() - emptySince });
         await this.cinemaRooms.closeRoom(room.roomId);

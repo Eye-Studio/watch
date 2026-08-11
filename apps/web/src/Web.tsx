@@ -38,7 +38,7 @@ import { useRoomActions } from './hooks/useRoomActions';
 import { useSocketLifecycle } from './hooks/useSocketLifecycle';
 import { useUrlPlayback } from './hooks/useUrlPlayback';
 import { HlsSegmentStore, type HlsPeerTransport } from './media/p2pHls';
-import type { PeerSegmentTransport } from './conference/p2pSegmentTransport';
+import { rotatePeerCandidates, type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
@@ -141,7 +141,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const sourceMediaUrlRef = useRef<string | null>(null);
   const sourcePublisherSocketIdRef = useRef<string | null>(null);
   const participantSegmentTransportRef = useRef<PeerSegmentTransport | null>(null);
-  const hlsSegmentStoreRef = useRef(new HlsSegmentStore({ retentionSeconds: 30 }));
+  const hlsSegmentStoreRef = useRef(new HlsSegmentStore({ retentionSeconds: 60 }));
+  const hlsPeerCursorRef = useRef(0);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -164,22 +165,36 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
   const hlsPeerTransport = useMemo<HlsPeerTransport>(() => ({
     requestSegment: async (request, signal) => {
-      const peerId = sourcePublisherSocketIdRef.current;
       const transport = participantSegmentTransportRef.current;
-      if (!peerId) throw new Error('HLS source peer is unknown');
       if (!transport) throw new Error('HLS peer transport is not ready');
-      const channelDeadline = Date.now() + 8_000;
-      while (!transport.availablePeers().includes(peerId)) {
+      const channelDeadline = Date.now() + 3_000;
+      let available = transport.availablePeers();
+      while (available.length === 0) {
         if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-        if (Date.now() >= channelDeadline) throw new Error('HLS source peer channel is unavailable');
+        if (Date.now() >= channelDeadline) throw new Error('No web HLS peer is available');
         await new Promise((resolve) => window.setTimeout(resolve, 100));
+        available = transport.availablePeers();
       }
-      if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-      console.info('[P2PHLS] segment:request', { peerId, key: request.key });
-      const data = await transport.request(peerId, request.key, { timeoutMs: 8_000 });
-      if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-      console.info('[P2PHLS] segment:received', { peerId, key: request.key, bytes: data.byteLength });
-      return data;
+      const cursor = hlsPeerCursorRef.current;
+      hlsPeerCursorRef.current = (hlsPeerCursorRef.current + 1) % Number.MAX_SAFE_INTEGER;
+      // Bound peer misses so a large room cannot postpone the origin fallback
+      // beyond the fragment loader's useful window. The rotating start still
+      // spreads first-choice traffic evenly across every compatible web peer.
+      const candidates = rotatePeerCandidates(available, cursor).slice(0, 3);
+      let lastError: unknown = null;
+      for (const peerId of candidates) {
+        if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
+        try {
+          console.info('[P2PHLS] segment:request', { peerId, key: request.key });
+          const data = await transport.request(peerId, request.key, { timeoutMs: 2_500 });
+          if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
+          console.info('[P2PHLS] segment:received', { peerId, key: request.key, bytes: data.byteLength });
+          return data;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error('HLS segment is unavailable from web peers');
     },
   }), []);
 
@@ -1803,7 +1818,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   useEffect(() => {
     const transport = participantMedia.segmentTransport;
-    transport.setProvider(p2pHlsMode === 'seed'
+    transport.setProvider(p2pHlsMode
       ? (key) => {
         const segment = hlsSegmentStoreRef.current.get(key);
         console.info('[P2PHLS]', segment ? 'segment:served' : 'segment:missing', { key, bytes: segment?.data.byteLength ?? 0 });

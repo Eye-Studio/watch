@@ -403,6 +403,8 @@ export const useUrlPlayback = ({
         const hls = new HlsCtor({
           capLevelToPlayerSize: !hlsPeerMode,
           enableWorker: true,
+          maxBufferLength: 30,
+          maxMaxBufferLength: 60,
           startPosition: Math.max(0, playbackPositionMsRef.current / 1_000),
           ...(hlsPeerMode ? { startLevel: 0 } : {}),
           ...(peerFragmentLoader ? { fLoader: peerFragmentLoader } : {}),
