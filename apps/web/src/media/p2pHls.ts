@@ -6,6 +6,7 @@ import type {
   LoaderConfiguration,
   LoaderStats,
 } from 'hls.js';
+import { p2pLog } from './p2pDebug';
 
 export type HlsPeerMode = 'seed' | 'peer';
 
@@ -208,7 +209,7 @@ implements Loader<FragmentLoaderContext> {
               isInitializationSegment: successContext.frag.sn === 'initSegment',
             };
             store.put(segment);
-            console.info('[P2PHLS] segment:cached', {
+            p2pLog('segment:origin-success', {
               key: segment.key,
               bytes: segment.data.byteLength,
               start: segment.mediaStartSeconds,
@@ -257,13 +258,14 @@ implements Loader<FragmentLoaderContext> {
       };
       store.put(segment);
       void transport.publishSegment?.(segment);
+      p2pLog('segment:peer-success', { key: request.key, bytes: data.byteLength });
       onTransportChange?.('peer');
       callbacks.onSuccess({ url: context.url, data, code: 200 }, this.stats, context, null);
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
       this.timeoutId = null;
-      console.info('[P2PHLS] segment:origin-fallback', {
+      p2pLog('segment:origin-fallback', {
         key: request.key,
         reason: error instanceof Error ? error.message : 'Peer segment unavailable',
       });

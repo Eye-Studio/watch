@@ -38,6 +38,7 @@ import { useRoomActions } from './hooks/useRoomActions';
 import { useSocketLifecycle } from './hooks/useSocketLifecycle';
 import { useUrlPlayback } from './hooks/useUrlPlayback';
 import { HlsSegmentStore, type HlsPeerTransport } from './media/p2pHls';
+import { p2pLog } from './media/p2pDebug';
 import { rotatePeerCandidates, type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
@@ -181,17 +182,19 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       // beyond the fragment loader's useful window. The rotating start still
       // spreads first-choice traffic evenly across every compatible web peer.
       const candidates = rotatePeerCandidates(available, cursor).slice(0, 3);
+      p2pLog('segment:candidates', { key: request.key, available, candidates, cursor });
       let lastError: unknown = null;
       for (const peerId of candidates) {
         if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
         try {
-          console.info('[P2PHLS] segment:request', { peerId, key: request.key });
+          p2pLog('segment:request', { peerId, key: request.key });
           const data = await transport.request(peerId, request.key, { timeoutMs: 2_500 });
           if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-          console.info('[P2PHLS] segment:received', { peerId, key: request.key, bytes: data.byteLength });
+          p2pLog('segment:received', { peerId, key: request.key, bytes: data.byteLength });
           return data;
         } catch (error) {
           lastError = error;
+          p2pLog('segment:peer-failed', { peerId, key: request.key, reason: error instanceof Error ? error.message : 'Unknown peer error' });
         }
       }
       throw lastError instanceof Error ? lastError : new Error('HLS segment is unavailable from web peers');
@@ -607,6 +610,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!pathname.endsWith('.m3u8') && !pathname.endsWith('.m3u')) return undefined;
     return socketRef.current?.id === sourcePublisherSocketId ? 'seed' as const : 'peer' as const;
   }, [roomId, sourceMediaUrl, sourcePublisherSocketId, sourceType]);
+  useEffect(() => {
+    p2pLog('mode', { roomId: roomId ?? null, mode: p2pHlsMode ?? 'disabled', hasPublisher: Boolean(sourcePublisherSocketId) });
+  }, [p2pHlsMode, roomId, sourcePublisherSocketId]);
   const {
     qualityOptions,
     selectedQualityLevel,

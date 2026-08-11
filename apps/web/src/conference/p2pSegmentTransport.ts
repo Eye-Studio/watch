@@ -1,3 +1,5 @@
+import { p2pLog } from '../media/p2pDebug';
+
 const CHANNEL_LABEL = 'watch-segments-v1';
 const PROTOCOL_VERSION = 1;
 const REQUEST_ID_BYTES = 32;
@@ -164,7 +166,7 @@ export class PeerSegmentTransport {
     channel.bufferedAmountLowThreshold = this.lowWaterMark;
     channel.onmessage = (event) => { void this.handleMessage(peerId, channel, event.data as unknown); };
     channel.onclose = () => {
-      console.info('[P2PHLS] channel:closed', { peerId });
+      p2pLog('channel:closed', { peerId });
       if (this.channels.get(peerId) === channel) this.detachPeer(peerId);
     };
     channel.onerror = () => {
@@ -174,7 +176,7 @@ export class PeerSegmentTransport {
       if (channel.readyState === 'open') channel.send(JSON.stringify({ v: PROTOCOL_VERSION, type: 'hello' } satisfies ControlMessage));
     };
     channel.onopen = () => {
-      console.info('[P2PHLS] channel:open', { peerId });
+      p2pLog('channel:open', { peerId });
       announceProtocol();
     };
     this.channels.set(peerId, channel);
@@ -187,6 +189,7 @@ export class PeerSegmentTransport {
       if (!message) return;
       if (message.type === 'hello') {
         this.compatiblePeers.add(peerId);
+        p2pLog('channel:compatible', { peerId, availablePeers: this.availablePeers() });
         return;
       }
       if (message.type === 'request') {
@@ -235,6 +238,7 @@ export class PeerSegmentTransport {
     try {
       const data = await this.provider?.(message.key);
       if (!data) throw new Error('Segment is not cached');
+      p2pLog('segment:serve', { key: message.key, bytes: data.byteLength });
       if (channel.readyState !== 'open') return;
       channel.send(JSON.stringify({ v: PROTOCOL_VERSION, type: 'response', requestId: message.requestId, byteLength: data.byteLength } satisfies ControlMessage));
       const bytes = new Uint8Array(data);
@@ -245,6 +249,7 @@ export class PeerSegmentTransport {
       }
       if (channel.readyState === 'open') channel.send(JSON.stringify({ v: PROTOCOL_VERSION, type: 'complete', requestId: message.requestId } satisfies ControlMessage));
     } catch (error) {
+      p2pLog('segment:serve-failed', { key: message.key, reason: error instanceof Error ? error.message : 'Segment provider failed' });
       if (channel.readyState === 'open') {
         channel.send(JSON.stringify({
           v: PROTOCOL_VERSION,

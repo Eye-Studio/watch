@@ -278,7 +278,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               slotProps={{
                 popper: {
                   modifiers: [
-                    { name: 'offset', options: { offset: [0, 18] } },
+                    { name: 'offset', options: { offset: [0, 48] } },
                     { name: 'preventOverflow', options: { boundary: 'viewport', padding: 12 } },
                     { name: 'flip', options: { boundary: 'viewport', padding: 12 } },
                   ],
@@ -289,6 +289,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                     color: '#111827',
                     boxShadow: '0 20px 48px rgba(0,0,0,0.28)',
                     borderRadius: 1,
+                    maxWidth: 'none',
+                    p: 1,
                   },
                 },
                 arrow: {
@@ -301,8 +303,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 <Stack
                   spacing={1}
                   sx={{
-                    p: 0.25,
-                    maxWidth: 280,
+                    width: 220,
+                    maxWidth: 220,
                     color: '#111827',
                   }}
                 >
@@ -320,7 +322,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                       bgcolor: '#fff',
                     }}
                   />
-                  <Typography variant="caption" textAlign="center" sx={{ color: 'rgba(17, 24, 39, 0.78)' }}>
+                  <Typography variant="caption" textAlign="center" sx={{ width: '100%', color: 'rgba(17, 24, 39, 0.78)', whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}>
                     {qrHint}
                   </Typography>
                 </Stack>
