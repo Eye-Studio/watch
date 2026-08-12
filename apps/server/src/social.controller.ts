@@ -31,7 +31,21 @@ export class SocialController {
   @Post('social/read')
   async read(@Req() req: Request) { await this.accounts.markSocialRead(await this.uid(req)); return { ok: true }; }
   @Get('social')
-  async social(@Req() req: Request, @Query('deviceId') deviceId?: string) { const userId = await this.uid(req); return { ...(await this.accounts.social(userId)), rooms: await this.rooms.listRoomsForUserNetwork(userId, deviceId?.trim() || undefined) }; }
+  async social(@Req() req: Request, @Query('deviceId') deviceId?: string) {
+    const userId = await this.uid(req);
+    const social = await this.accounts.social(userId);
+    const history = await Promise.all(social.history.map(async (entry) => {
+      const room = await this.rooms.getRoom(entry.roomId);
+      return {
+        ...entry,
+        active: Boolean(room),
+        inviteToken: room ? await this.rooms.getOrCreateRoomInviteToken(room.roomId) : null,
+        previewUrl: room?.preview?.dataUrl ?? null,
+        onlineMembers: room?.members.length ?? 0,
+      };
+    }));
+    return { ...social, history, rooms: await this.rooms.listRoomsForUserNetwork(userId, deviceId?.trim() || undefined) };
+  }
   @Post('profiles/:shareId/block')
   async block(@Param('shareId') shareId: string, @Req() req: Request) { return { user: await this.accounts.block(await this.uid(req), shareId) }; }
   @Delete('profiles/:shareId/block')

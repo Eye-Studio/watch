@@ -5,6 +5,17 @@ import { UserDevice, UserProfile } from './auth.types';
 import { PushNotificationService } from './push-notification.service';
 import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
 
+export interface WatchHistoryEntry {
+  roomId: string;
+  title: string;
+  sourceType: string;
+  ownerDisplayName?: string | null;
+  durationMs: number;
+  positionMs: number;
+  paused: boolean;
+  watchedAt: number;
+}
+
 @Injectable()
 export class AccountsService implements OnModuleInit {
   constructor(private readonly redis: RedisService, private readonly push: PushNotificationService, private readonly roomNotifications: RoomLifecycleNotificationService) {}
@@ -12,6 +23,8 @@ export class AccountsService implements OnModuleInit {
   private deviceKey(userId: string) { return `cinema:v1:user:${userId}:devices`; }
   private notificationsKey(userId: string) { return `cinema:v1:user:${userId}:notifications-unread`; }
   private blockedKey(userId: string) { return `cinema:v1:user:${userId}:blocked`; }
+  private watchHistoryKey(userId: string) { return `cinema:v1:user:${userId}:watch-history`; }
+  private watchHistoryEntriesKey(userId: string) { return `cinema:v1:user:${userId}:watch-history-entries`; }
   private socialNotificationId(type: 'followed' | 'friend_request' | 'friend_accepted' | 'friend_rejected', actorId: string) { return `social:${type}:${actorId}`; }
 
   private async assertInteractionAllowed(userId: string, targetId: string) {
@@ -183,6 +196,33 @@ export class AccountsService implements OnModuleInit {
     await transaction.exec();
   }
 
+  async recordWatchHistory(userId: string, entry: WatchHistoryEntry, force = false) {
+    const client = this.redis.getClient();
+    const throttleKey = `cinema:v1:watch-history-write:${userId}:${entry.roomId}`;
+    if (!force && await client.set(throttleKey, '1', { EX: 30, NX: true }) !== 'OK') return;
+    const serialized = JSON.stringify(entry);
+    await client.multi()
+      .zAdd(this.watchHistoryKey(userId), [{ score: entry.watchedAt, value: entry.roomId }])
+      .hSet(this.watchHistoryEntriesKey(userId), entry.roomId, serialized)
+      .zRemRangeByRank(this.watchHistoryKey(userId), 0, -101)
+      .exec();
+    const retainedRoomIds = new Set(await client.zRange(this.watchHistoryKey(userId), 0, -1));
+    const storedRoomIds = await client.hKeys(this.watchHistoryEntriesKey(userId));
+    const stale = storedRoomIds.filter((roomId) => !retainedRoomIds.has(roomId));
+    if (stale.length) await client.hDel(this.watchHistoryEntriesKey(userId), stale);
+  }
+
+  async watchHistory(userId: string) {
+    const client = this.redis.getClient();
+    const roomIds = await client.zRange(this.watchHistoryKey(userId), 0, 49, { REV: true });
+    if (!roomIds.length) return [];
+    const rows = await client.hmGet(this.watchHistoryEntriesKey(userId), roomIds);
+    return rows.flatMap((raw) => {
+      if (!raw) return [];
+      try { return [JSON.parse(raw) as WatchHistoryEntry]; } catch { return []; }
+    });
+  }
+
   async relationship(userId: string, shareId: string) {
     const target = await this.getByShareId(shareId);
     if (!target) throw new NotFoundException('User not found');
@@ -298,7 +338,7 @@ export class AccountsService implements OnModuleInit {
 
   async social(userId: string) {
     const client = this.redis.getClient();
-    const [followingIds, followerIds, friendIds, incomingIds, outgoingIds, visitedIds, visitorIds, notificationRows] = await Promise.all([
+    const [followingIds, followerIds, friendIds, incomingIds, outgoingIds, visitedIds, visitorIds, notificationRows, history] = await Promise.all([
       client.sMembers(`cinema:v1:user:${userId}:following`),
       client.sMembers(`cinema:v1:user:${userId}:followers`),
       client.sMembers(`cinema:v1:user:${userId}:friends`),
@@ -306,6 +346,7 @@ export class AccountsService implements OnModuleInit {
       client.zRange(`cinema:v1:user:${userId}:visited`, 0, 99, { REV: true }),
       client.zRange(`cinema:v1:user:${userId}:visitors`, 0, 99, { REV: true }),
       client.lRange(this.notificationsKey(userId), 0, 99),
+      this.watchHistory(userId),
     ]);
     const load = (ids: string[]) => Promise.all(ids.map((id) => this.getUser(id))).then((users) => users.filter((user): user is UserProfile => Boolean(user)));
     const notifications = await Promise.all(notificationRows.map(async (raw) => {
@@ -322,6 +363,7 @@ export class AccountsService implements OnModuleInit {
       incoming: await load(incomingIds), outgoing: await load(outgoingIds),
       visited: withoutBlocked(await load(visitedIds)), visitors: withoutBlocked(await load(visitorIds)),
       notifications: notifications.filter(Boolean),
+      history,
     };
   }
 

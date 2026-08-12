@@ -154,6 +154,37 @@ export class SignalingGateway {
     this.server.emit('rooms:changed', { reason, roomId, at: Date.now() });
   }
 
+  private historyTitle(room: CinemaRoom) {
+    const current = room.queue?.find((item) => item.id === room.currentQueueItemId);
+    const raw = current?.title?.trim() || current?.mediaUrl || room.source.mediaUrl || 'Просмотр в Watch';
+    try {
+      const parsed = new URL(raw);
+      const filename = parsed.pathname.split('/').filter(Boolean).at(-1);
+      return filename ? decodeURIComponent(filename).slice(0, 160) : parsed.hostname;
+    } catch {
+      return raw.slice(0, 160);
+    }
+  }
+
+  private async recordRoomHistory(room: CinemaRoom, force = false) {
+    const now = Date.now();
+    const base = room.playback.anchorPositionMs ?? room.playback.positionMs;
+    const positionMs = room.playback.paused || !room.playback.anchorStartedAtMs
+      ? room.playback.positionMs
+      : base + Math.max(0, now - room.playback.anchorStartedAtMs);
+    const userIds = [...new Set(room.members.map((member) => member.userId).filter((id): id is string => Boolean(id)))];
+    await Promise.all(userIds.map((userId) => this.accounts.recordWatchHistory(userId, {
+      roomId: room.roomId,
+      title: this.historyTitle(room),
+      sourceType: room.source.sourceType,
+      ownerDisplayName: room.ownerDisplayName ?? null,
+      durationMs: Math.max(0, room.source.durationMs ?? 0),
+      positionMs: Math.max(0, positionMs),
+      paused: room.playback.paused,
+      watchedAt: now,
+    }, force)));
+  }
+
   private async sweepEmptyRooms() {
     if (this.emptyRoomSweepRunning) return;
     this.emptyRoomSweepRunning = true;
@@ -658,6 +689,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
     this.emitRoomMembers(room.roomId, updatedRoom);
+    await this.recordRoomHistory(updatedRoom, true);
     this.emitRoomsChanged('room-created', room.roomId);
   }
 
@@ -719,6 +751,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
     this.emitRoomMembers(roomId, updatedRoom);
+    await this.recordRoomHistory(updatedRoom, true);
 
     client.to(roomId).emit('room:user_joined', {
       roomId,
@@ -751,6 +784,7 @@ export class SignalingGateway {
     }
 
     const existingRoom = await this.cinemaRooms.getRoom(roomId);
+    if (existingRoom) await this.recordRoomHistory(existingRoom, true);
     const room = await this.cinemaRooms.removeMemberBySocket(roomId, client.id);
     await client.leave(roomId);
 
@@ -1190,6 +1224,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId: session.deviceId,
     });
+    await this.recordRoomHistory(updatedRoom);
     this.emitRoomsChanged(`playback-${action}`, payload.roomId);
   }
 
@@ -1268,6 +1303,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId: session.deviceId,
     });
+    await this.recordRoomHistory(updatedRoom);
     this.emitRoomsChanged('playback-sync', payload.roomId);
   }
 

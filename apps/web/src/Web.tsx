@@ -44,6 +44,7 @@ import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
 import { WatchBrand } from './components/WatchBrand';
+import { WatchHome } from './components/WatchHome';
 import { useAppUiStore } from './stores/useAppUiStore';
 import { lightTheme } from './theme/watchTheme';
 import type {
@@ -547,6 +548,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   );
   const playerTransitionVisible = showPlayer && !exitTransitionPending;
   const [lobbyMounted, setLobbyMounted] = useState(() => !showPlayer);
+  const renderLegacyLobby = useMemo<boolean>(() => false, []);
 
   useEffect(() => {
     if (!playerTransitionVisible) setLobbyMounted(true);
@@ -2059,6 +2061,29 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       >
         <Stack spacing={2.5} sx={{ minHeight: '100%' }}>
           {lobbyMounted && (
+            <WatchHome
+              user={authUser}
+              unread={socialUnread}
+              devices={accountDevices}
+              rooms={availableRooms}
+              clock={discoveryClock}
+              qrImageSrc={qrImageSrc}
+              qrLink={qrLink ?? ''}
+              canScanQr={canScanQr}
+              onScanQr={openQrScanner}
+              onCopyQr={() => void copyText(qrLink)}
+              onOpenProfile={() => setAuthDialogOpen(true)}
+              onRevokeDevice={(device) => confirmSensitiveAction('Отозвать сессию?', `${device.name} будет немедленно отключено от аккаунта.`, 'Отозвать', () => revokeDevice(device.id))}
+              onJoinRoom={(room) => {
+                if (!room.inviteToken) return;
+                replaceBrowserUrl(`/join?token=${encodeURIComponent(room.inviteToken)}`);
+                joinByInviteToken(room.inviteToken);
+              }}
+              onTransitionEnd={() => { if (playerTransitionVisible) setLobbyMounted(false); }}
+              leaving={playerTransitionVisible}
+            />
+          )}
+          {renderLegacyLobby && lobbyMounted && (
             <Box
               sx={{
                 position: 'absolute',
