@@ -125,16 +125,27 @@ const BrandLogo = ({ footer = false }: { footer?: boolean }) => (
   </Stack>
 );
 
-const StoreBadges = ({ iosUrl, playStoreUrl, ruStoreUrl, compact = false }: Pick<LandingPageProps, 'iosUrl' | 'playStoreUrl' | 'ruStoreUrl'> & { compact?: boolean }) => (
-  <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, 188px)' }, alignItems: 'center', gap: compact ? { xs: 1.25, sm: 1.5 } : { xs: 1.5, sm: 2 }, width: { xs: '100%', sm: 'auto' }, maxWidth: { xs: 400, sm: 'none' }, '& a': { position: 'relative', display: 'grid', placeItems: 'center', width: '100%', height: compact ? 58 : 63, borderRadius: '11px', transition: 'transform .2s ease, opacity .2s ease', '&:hover': { transform: 'translateY(-3px)', opacity: .92 }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: '4px' } }, '@media (prefers-reduced-motion: reduce)': { '& a:hover': { transform: 'none' } } }}>
-    {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store"><Box component="img" src="/landing/app-store-badge.svg" alt="Загрузите в App Store" sx={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }}/></Box>}
-    <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play" sx={{ overflow: 'hidden' }}><Box component="img" src="/landing/google-play-badge.png" alt="Доступно в Google Play" sx={{ display: 'block', position: 'absolute', width: { xs: '200px', sm: '219px' }, height: 'auto', maxWidth: 'none' }}/></Box>
-    <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore"><Box component="img" src="/landing/rustore-badge.svg" alt="Доступно в RuStore" sx={{ display: 'block', width: '100%', height: 'auto' }}/></Box>
-  </Box>
-);
+const StoreBadges = ({ iosUrl, playStoreUrl, ruStoreUrl, compact = false }: Pick<LandingPageProps, 'iosUrl' | 'playStoreUrl' | 'ruStoreUrl'> & { compact?: boolean }) => {
+  const badgeSx = {
+    display: 'block',
+    width: 'auto !important',
+    height: `${compact ? 58 : 63}px !important`,
+    maxWidth: '100%',
+    maxHeight: '100%',
+    objectFit: 'contain',
+  } as const;
+
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: `repeat(3, ${compact ? '172px' : '188px'})` }, alignItems: 'center', gap: compact ? { xs: 1, sm: 1.25 } : { xs: 1.25, sm: 1.5 }, width: { xs: '100%', sm: 'max-content' }, maxWidth: { xs: 360, sm: 'none' }, p: compact ? { xs: 1, sm: 1.15 } : { xs: 1.15, sm: 1.35 }, border: '1px solid rgba(255,255,255,.1)', borderRadius: '18px', bgcolor: 'rgba(7,9,13,.58)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', boxShadow: '0 16px 44px rgba(0,0,0,.24)', '& a': { display: 'grid', placeItems: 'center', width: '100%', height: compact ? 58 : 63, borderRadius: '9px', transition: 'transform .2s ease, opacity .2s ease', '&:hover': { transform: 'translateY(-3px)', opacity: .92 }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: '3px' } }, '@media (prefers-reduced-motion: reduce)': { '& a:hover': { transform: 'none' } } }}>
+      {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store"><Box component="img" src="/landing/app-store-badge.svg" alt="Загрузите в App Store" sx={badgeSx}/></Box>}
+      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play"><Box component="img" src="/landing/google-play-badge-tight.png" alt="Доступно в Google Play" sx={badgeSx}/></Box>
+      <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore"><Box component="img" src="/landing/rustore-badge.svg" alt="Доступно в RuStore" sx={badgeSx}/></Box>
+    </Box>
+  );
+};
 
 export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteNavigate }: LandingPageProps) => {
-  const playerImage = '/landing/hero.webp';
+  const playerImage = '/landing/player-scene.jpg';
   const heroRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -144,9 +155,10 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
     const update = () => {
       frame = 0;
       const progress = Math.min(1, window.scrollY / Math.max(1, hero.offsetHeight));
-      hero.style.setProperty('--hero-shift', `${Math.round(progress * 74)}px`);
-      hero.style.setProperty('--hero-player-shift', `${Math.round(progress * -24)}px`);
-      hero.style.setProperty('--hero-dim', `${Math.max(.36, 1 - progress * .64)}`);
+      hero.style.setProperty('--hero-shift', `${Math.round(progress * 104)}px`);
+      hero.style.setProperty('--hero-player-shift', `${Math.round(progress * -38)}px`);
+      hero.style.setProperty('--hero-copy-shift', `${Math.round(progress * -13)}px`);
+      hero.style.setProperty('--hero-dim', `${Math.max(.3, 1 - progress * .7)}`);
     };
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(update); };
     update();
@@ -162,7 +174,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: '#07090d', color: '#fff', overflow: 'hidden' }}>
-      <Box ref={heroRef} sx={{ '--hero-shift': '0px', '--hero-player-shift': '0px', '--hero-dim': 1, position: 'relative', minHeight: { xs: 760, md: 790 }, display: 'flex', flexDirection: 'column', '&:before': { content: '""', position: 'absolute', inset: '-90px 0', bgcolor: '#0d1118', backgroundImage: 'linear-gradient(90deg, rgba(5,7,10,.98) 5%, rgba(5,7,10,.72) 48%, rgba(5,7,10,.24)), linear-gradient(0deg,#07090d 0%, transparent 35%), url(/landing/hero.webp)', backgroundPosition: { xs: '68% center', md: 'center' }, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', transform: 'translate3d(0,var(--hero-shift),0) scale(1.045)', opacity: 'var(--hero-dim)', willChange: 'transform,opacity' } }}>
+      <Box ref={heroRef} sx={{ '--hero-shift': '0px', '--hero-player-shift': '0px', '--hero-copy-shift': '0px', '--hero-dim': 1, position: 'relative', minHeight: { xs: 760, md: 790 }, display: 'flex', flexDirection: 'column', '&:before': { content: '""', position: 'absolute', inset: '-120px 0', bgcolor: '#0d1118', backgroundImage: 'linear-gradient(90deg, rgba(5,7,10,.98) 5%, rgba(5,7,10,.72) 48%, rgba(5,7,10,.24)), linear-gradient(0deg,#07090d 0%, transparent 35%), url(/landing/hero.webp)', backgroundPosition: { xs: '68% center', md: 'center' }, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', transform: 'translate3d(0,var(--hero-shift),0) scale(1.075)', opacity: 'var(--hero-dim)', willChange: 'transform,opacity' } }}>
         <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1 }}>
           <Stack component="header" direction="row" alignItems="center" justifyContent="space-between" sx={{ height: { xs: 78, md: 92 } }}>
             <BrandLogo/>
@@ -175,7 +187,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
 
         <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1, flex: 1, display: 'flex', alignItems: 'center', pb: { xs: 9, md: 12 } }}>
           <Box sx={{ width: '100%', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 600px) minmax(360px, 1fr)' }, gap: { xs: 6, md: 8 }, alignItems: 'center' }}>
-            <Box>
+            <Box sx={{ transform: 'translate3d(0,var(--hero-copy-shift),0)', willChange: 'transform' }}>
               <Typography variant="overline" sx={{ color: 'rgba(255,255,255,.55)', letterSpacing: '.2em', fontWeight: 700 }}>ОДНО КИНО. ОДИН МОМЕНТ.</Typography>
               <Typography component="h1" sx={{ mt: 2, fontSize: { xs: '3.25rem', sm: '4.6rem', lg: '5.4rem' }, fontWeight: 900, lineHeight: .96, letterSpacing: '-.065em', maxWidth: 620 }}>Смотрите вместе.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.42)' }}>Где угодно.</Box></Typography>
               <Typography sx={{ mt: 3, maxWidth: 550, color: 'rgba(255,255,255,.63)', fontSize: { xs: 17, md: 19 }, lineHeight: 1.65 }}>Создайте комнату, пригласите друзей и смотрите видео синхронно — с реакциями, голосом и живым присутствием.</Typography>
@@ -183,9 +195,9 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
                 <Button component="a" href={siteUrl} onClick={openSite} variant="contained" startIcon={<PlayArrowRoundedIcon/>} sx={{ minHeight: 52, px: 3, bgcolor: '#fff', color: '#090b0f', borderRadius: '13px', fontWeight: 850, boxShadow: '0 12px 34px rgba(0,0,0,.3)', '&:hover': { bgcolor: '#e9ebef' } }}>Смотреть в браузере</Button>
                 <Button href="#apps" sx={{ minHeight: 52, px: 2.5, color: '#fff', borderRadius: '13px' }}>Скачать приложение</Button>
               </Stack>
-              <Stack data-marketplace-placement="hero" direction="row" flexWrap="wrap" gap={1} mt={2.5} sx={{ maxWidth: 560 }}>
+              <Box data-marketplace-placement="hero" mt={2.5} sx={{ maxWidth: 560 }}>
                 <StoreBadges iosUrl={iosUrl} playStoreUrl={playStoreUrl} ruStoreUrl={ruStoreUrl} compact/>
-              </Stack>
+              </Box>
             </Box>
 
             <Paper sx={{ ...glass, display: 'block', ml: 'auto', width: 'min(100%, 570px)', borderRadius: { xs: '17px', md: '22px' }, p: { xs: .8, md: 1.2 }, transform: { xs: 'translate3d(0,var(--hero-player-shift),0)', md: 'translate3d(0,var(--hero-player-shift),0) perspective(1100px) rotateY(-3deg) rotateX(1deg)' }, willChange: 'transform' }}>

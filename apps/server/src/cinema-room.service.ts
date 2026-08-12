@@ -311,28 +311,29 @@ export class CinemaRoomService {
 
   async listRoomsForUserNetwork(userId: string, currentDeviceId?: string) {
     const client = this.redisService.getClient();
-    const [following, friends, visited] = await Promise.all([
+    const [following, friends] = await Promise.all([
       client.sMembers(`cinema:v1:user:${userId}:following`),
       client.sMembers(`cinema:v1:user:${userId}:friends`),
-      client.zRange(`cinema:v1:user:${userId}:visited`, 0, 99, { REV: true }),
     ]);
-    const visibleOwners = new Set([userId, ...following, ...friends, ...visited]);
+    // Watch history is a separate surface. A past visit must never make an
+    // ended or otherwise unrelated room appear in the live discovery list.
+    const visibleOwners = new Set([userId, ...following, ...friends]);
     const friendSet = new Set(friends);
     const followingSet = new Set(following);
     const ownDeviceIds = new Set(await client.hKeys(`cinema:v1:user:${userId}:devices`));
     const rooms = new Map((await this.listRooms()).map((room) => [room.roomId, room]));
     const visibleRooms = await Promise.all([...rooms.values()].map(async (room) => {
-      const presenceRows = room.members.length
-        ? await client.mGet(room.members.map((member) => this.deviceKey(member.deviceId)))
-        : [];
       const deviceOwnerRows = room.members.length
         ? await client.mGet(room.members.map((member) => `cinema:v1:device-owner:${member.deviceId}`))
         : [];
-      const onlineMembers = room.members.flatMap((member, index) => {
-        const presence = this.parseJson<DevicePresence>(presenceRows[index]);
-        if (presence?.state !== 'in_room' || presence.roomId !== room.roomId || presence.socketId !== member.socketId) return [];
-        return [{ ...member, resolvedUserId: member.userId ?? deviceOwnerRows[index] ?? undefined }];
-      });
+      // Room membership is socket-scoped and is pruned by the gateway. Device
+      // presence is not suitable for counting: two browser tabs share one
+      // deviceId and the last registration overwrites the other socket.
+      const onlineMembers = room.members.map((member, index) => ({
+        ...member,
+        resolvedUserId: member.userId ?? deviceOwnerRows[index] ?? undefined,
+      }));
+      if (onlineMembers.length === 0) return null;
       const relatedMember = onlineMembers.find((member) => member.resolvedUserId && visibleOwners.has(member.resolvedUserId));
       const ownDevicePresent = onlineMembers.some((member) => ownDeviceIds.has(member.deviceId));
       const ownedByDevice = Boolean(room.ownerDeviceId && ownDeviceIds.has(room.ownerDeviceId));
@@ -598,6 +599,7 @@ export class CinemaRoomService {
       durationMs: source.durationMs,
       publisherSocketId: source.publisherSocketId,
     };
+    room.preview = undefined;
     if (source.sourceType === 'url' && source.mediaUrl) {
       const current = room.queue?.find((item) => item.id === room.currentQueueItemId);
       if (current) {
@@ -756,6 +758,7 @@ export class CinemaRoomService {
     const now = Date.now();
     room.currentQueueItemId = item.id;
     room.source = { sourceType: item.sourceType, mediaUrl: item.mediaUrl, durationMs: item.durationMs };
+    room.preview = undefined;
     room.playback = { positionMs: 0, paused: false, anchorStartedAtMs: now, anchorPositionMs: 0, updatedAt: now };
   }
 
@@ -763,6 +766,7 @@ export class CinemaRoomService {
     const now = Date.now();
     room.currentQueueItemId = null;
     room.source = { sourceType: 'none' };
+    room.preview = undefined;
     room.playback = { positionMs: 0, paused: true, anchorStartedAtMs: null, anchorPositionMs: null, updatedAt: now };
   }
 

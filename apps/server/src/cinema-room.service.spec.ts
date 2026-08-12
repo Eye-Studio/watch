@@ -68,6 +68,85 @@ describe('CinemaRoomService member pruning', () => {
     expect(result[0]).toMatchObject({ roomId: room.roomId, relationship: 'friend' });
   });
 
+  it('keeps watch history out of the live room discovery list', async () => {
+    const client = {
+      sMembers: jest.fn(async () => []),
+      hKeys: jest.fn(async () => []),
+      mGet: jest.fn(async (keys: string[]) => keys.map(() => 'stranger-user')),
+      get: jest.fn(async () => null),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
+    const room = {
+      roomId: 'previously-visited-room',
+      ownerUserId: 'stranger-user',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'url', mediaUrl: 'https://example.test/movie.mp4' },
+      playback: { positionMs: 0, paused: false, updatedAt: 1 },
+      members: [{ deviceId: 'stranger-device', socketId: 'stranger-socket', deviceType: 'desktop', userId: 'stranger-user', joinedAt: 1 }],
+    } satisfies CinemaRoom;
+    jest.spyOn(service, 'listRooms').mockResolvedValue([room]);
+
+    await expect(service.listRoomsForUserNetwork('viewer-user')).resolves.toEqual([]);
+  });
+
+  it('omits empty rooms and counts each live socket even when tabs share a device id', async () => {
+    const client = {
+      sMembers: jest.fn(async () => []),
+      hKeys: jest.fn(async () => ['shared-device']),
+      mGet: jest.fn(async (keys: string[]) => keys.map(() => 'viewer-user')),
+      get: jest.fn(async () => null),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
+    const base = {
+      ownerUserId: 'viewer-user',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'url' as const, mediaUrl: 'https://example.test/movie.mp4' },
+      playback: { positionMs: 0, paused: false, updatedAt: 1 },
+    };
+    jest.spyOn(service, 'listRooms').mockResolvedValue([
+      { ...base, roomId: 'empty-room', members: [] },
+      {
+        ...base,
+        roomId: 'live-room',
+        members: [
+          { deviceId: 'shared-device', socketId: 'tab-one', deviceType: 'desktop', userId: 'viewer-user', joinedAt: 1 },
+          { deviceId: 'shared-device', socketId: 'tab-two', deviceType: 'desktop', userId: 'viewer-user', joinedAt: 2 },
+        ],
+      },
+    ]);
+    jest.spyOn(service, 'getOrCreateRoomInviteToken').mockResolvedValue('invite');
+
+    const result = await service.listRoomsForUserNetwork('viewer-user');
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ roomId: 'live-room', onlineMembers: 2 });
+  });
+
+  it('clears a stale preview when the room source changes', async () => {
+    const service = new CinemaRoomService({} as never, lifecycle as never);
+    const room = {
+      roomId: 'room-preview',
+      createdAt: 1,
+      updatedAt: 1,
+      preview: { dataUrl: 'data:image/jpeg;base64,old', updatedAt: 1 },
+      source: { sourceType: 'url', mediaUrl: 'https://example.test/old.mp4' },
+      playback: { positionMs: 1_000, paused: false, updatedAt: 1 },
+      members: [],
+    } satisfies CinemaRoom;
+    jest.spyOn(service, 'getRoom').mockResolvedValue(room);
+    const save = jest.spyOn(service, 'saveRoom').mockResolvedValue();
+
+    const result = await service.updateSource(room.roomId, {
+      sourceType: 'url',
+      mediaUrl: 'https://example.test/new.mp4',
+    });
+
+    expect(result?.preview).toBeUndefined();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it('attaches an authenticated profile to a member already in the room', async () => {
     const service = new CinemaRoomService({} as never, lifecycle as never);
     const room = {

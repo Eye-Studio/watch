@@ -197,7 +197,17 @@ export class SignalingGateway {
           this.roomCloseRequestedAt.delete(trackedRoomId);
         }
       }
-      for (const room of rooms) {
+      for (const persistedRoom of rooms) {
+        const activeRoomSockets = this.server.sockets.adapter.rooms.get(persistedRoom.roomId);
+        // After a server restart persisted members can outlive their sockets.
+        // Prune only empty adapter rooms; occupied rooms already synchronize
+        // membership and pruning every sweep would rewrite Redis twice a second.
+        const room = activeRoomSockets?.size
+          ? persistedRoom
+          : await this.cinemaRooms.pruneMembers(
+            persistedRoom.roomId,
+            new Set(this.server.sockets.sockets.keys()),
+          ) ?? persistedRoom;
         if (room.currentQueueItemId && !room.playback.paused && room.source.sourceType === 'url' && (room.source.durationMs ?? 0) > 0) {
           const base = room.playback.anchorPositionMs ?? room.playback.positionMs;
           const position = base + (room.playback.anchorStartedAtMs ? Math.max(0, Date.now() - room.playback.anchorStartedAtMs) : 0);
@@ -217,7 +227,6 @@ export class SignalingGateway {
           this.roomCloseRequestedAt.delete(room.roomId);
           continue;
         }
-        const activeRoomSockets = this.server.sockets.adapter.rooms.get(room.roomId);
         if (activeRoomSockets?.size) {
           if (room.closingAt != null) {
             await this.cinemaRooms.setClosingAt(room.roomId, null);
@@ -1414,6 +1423,7 @@ export class SignalingGateway {
     const preview = await this.cinemaRooms.updatePreview(session.roomId, dataUrl, client.id);
     console.info('[RoomPreview] accepted', { roomId: session.roomId, socketId: client.id, previousPublisherSocketId: currentPublisherId ?? null, frameTimeMs, bytes: dataUrl.length, updatedAt: preview?.updatedAt ?? null });
     client.emit('room:preview_result', { accepted: true, publisherSocketId: client.id, frameTimeMs, updatedAt: preview?.updatedAt });
+    if (preview) this.emitRoomsChanged('preview-updated', session.roomId);
   }
 
   @SubscribeMessage('room:preview_capture_request')
@@ -1446,6 +1456,7 @@ export class SignalingGateway {
         const preview = await this.cinemaRooms.updatePreview(session.roomId!, dataUrl, `server:${client.id}`);
         console.info('[RoomPreview] server-capture:accepted', { roomId: session.roomId, socketId: client.id, frameTimeMs, bytes: jpeg.length, updatedAt: preview?.updatedAt ?? null });
         client.emit('room:preview_result', { accepted: true, publisherSocketId: 'server', frameTimeMs, updatedAt: preview?.updatedAt, source: 'server-capture' });
+        if (preview) this.emitRoomsChanged('preview-updated', session.roomId);
       } catch (error) {
         console.warn('[RoomPreview] server-capture:failed', { roomId: session.roomId, socketId: client.id, frameTimeMs, error: error instanceof Error ? error.message : String(error) });
         client.emit('room:preview_result', { accepted: false, reason: 'server-capture-failed', frameTimeMs });
