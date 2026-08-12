@@ -1,10 +1,15 @@
 import React from 'react';
-import { Stack, Typography } from '@mui/material';
-import { SvgLogo } from './SvgLogo';
+import { Box, Stack, Typography } from '@mui/material';
 
 export const WatchBrand: React.FC<{ transportLabel?: 'direct' | 'hls' | 'dash' | 'p2p' | 'webrtc' }> = ({ transportLabel }) => (
   <Stack direction="row" alignItems="center">
-    <SvgLogo invert size={34} />
+    <Box
+      component="img"
+      src="/logo-light.svg"
+      alt=""
+      aria-hidden="true"
+      sx={{ width: 34, height: 34, flex: '0 0 34px', objectFit: 'contain' }}
+    />
     <Typography variant="h6" fontWeight={800} sx={{ ml: 1.2, color: '#fff', lineHeight: 1, letterSpacing: '-.03em' }}>
       Watch
     </Typography>
