@@ -599,7 +599,6 @@ export class CinemaRoomService {
       durationMs: source.durationMs,
       publisherSocketId: source.publisherSocketId,
     };
-    room.preview = undefined;
     if (source.sourceType === 'url' && source.mediaUrl) {
       const current = room.queue?.find((item) => item.id === room.currentQueueItemId);
       if (current) {
@@ -758,7 +757,6 @@ export class CinemaRoomService {
     const now = Date.now();
     room.currentQueueItemId = item.id;
     room.source = { sourceType: item.sourceType, mediaUrl: item.mediaUrl, durationMs: item.durationMs };
-    room.preview = undefined;
     room.playback = { positionMs: 0, paused: false, anchorStartedAtMs: now, anchorPositionMs: 0, updatedAt: now };
   }
 
@@ -766,7 +764,6 @@ export class CinemaRoomService {
     const now = Date.now();
     room.currentQueueItemId = null;
     room.source = { sourceType: 'none' };
-    room.preview = undefined;
     room.playback = { positionMs: 0, paused: true, anchorStartedAtMs: null, anchorPositionMs: null, updatedAt: now };
   }
 

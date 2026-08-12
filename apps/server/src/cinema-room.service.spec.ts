@@ -124,7 +124,7 @@ describe('CinemaRoomService member pruning', () => {
     expect(result[0]).toMatchObject({ roomId: 'live-room', onlineMembers: 2 });
   });
 
-  it('clears a stale preview when the room source changes', async () => {
+  it('keeps the last participant preview until a replacement arrives', async () => {
     const service = new CinemaRoomService({} as never, lifecycle as never);
     const room = {
       roomId: 'room-preview',
@@ -143,7 +143,7 @@ describe('CinemaRoomService member pruning', () => {
       mediaUrl: 'https://example.test/new.mp4',
     });
 
-    expect(result?.preview).toBeUndefined();
+    expect(result?.preview).toEqual({ dataUrl: 'data:image/jpeg;base64,old', updatedAt: 1 });
     expect(save).toHaveBeenCalledTimes(1);
   });
 

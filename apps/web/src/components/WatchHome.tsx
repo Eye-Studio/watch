@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  Avatar,
   Box,
   Button,
   IconButton,
@@ -36,8 +35,6 @@ type DiscoveryRoom = {
 
 type SocialSnapshot = {
   friends?: WatchUser[];
-  visited?: WatchUser[];
-  visitors?: WatchUser[];
   history?: HistoryEntry[];
 };
 
@@ -52,7 +49,6 @@ type HistoryEntry = {
   watchedAt: number;
   active?: boolean;
   inviteToken?: string;
-  previewUrl?: string | null;
   onlineMembers?: number;
 };
 
@@ -129,15 +125,22 @@ const RoomCard = ({ room, now, onJoin, compact = false }: { room: DiscoveryRoom;
 const HistoryCard = ({ item, onJoin }: { item: HistoryEntry; onJoin: () => void }) => {
   const duration = Math.max(0, item.durationMs ?? 0);
   const position = Math.min(Math.max(0, item.positionMs ?? 0), duration || Number.MAX_SAFE_INTEGER);
-  const progress = duration ? Math.min(100, position / duration * 100) : 0;
   const withHours = duration >= 3_600_000;
-  return <Paper elevation={0} sx={{ ...glass, minWidth: 0, overflow: 'hidden', borderRadius: '16px', boxShadow: '0 16px 36px rgba(0,0,0,.22)', transition: 'transform 180ms ease, border-color 180ms ease', '@media (hover: hover)': { '&:hover': { transform: 'translateY(-2px)', borderColor: 'rgba(255,255,255,.17)' } } }}>
-    <Box sx={{ position: 'relative', aspectRatio: '2 / 1', background: item.previewUrl ? `center / cover url(${item.previewUrl})` : 'radial-gradient(circle at 25% 15%, rgba(102,121,154,.5), transparent 42%), linear-gradient(145deg,#222a36,#080a0f)' }}>
-      {item.active && item.inviteToken && <IconButton aria-label="Продолжить просмотр" onClick={onJoin} sx={{ position: 'absolute', inset: 0, m: 'auto', width: 46, height: 46, color: '#101319', bgcolor: 'rgba(255,255,255,.9)', '&:hover': { bgcolor: '#fff', transform: 'scale(1.06)' } }}><PlayArrowRoundedIcon/></IconButton>}
-      {item.active && <Typography variant="caption" fontWeight={850} sx={{ position: 'absolute', top: 9, right: 9, px: .8, py: .35, borderRadius: '8px', color: '#86f3b4', bgcolor: 'rgba(3,20,12,.72)' }}>{item.onlineMembers ?? 0} онлайн</Typography>}
-    </Box>
-    <Box sx={{ p: 1.25 }}><Typography fontWeight={850} noWrap>{item.title || item.ownerDisplayName || 'Комната Watch'}</Typography><Stack direction="row" spacing={.7} alignItems="center" mt={.4} color="rgba(255,255,255,.5)"><Typography variant="caption" noWrap>{item.ownerDisplayName || 'Совместный просмотр'}</Typography><Box sx={{ width: 3, height: 3, borderRadius: '50%', bgcolor: 'currentColor' }}/><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>{duration ? `${formatPlaybackClock(position, withHours)} / ${formatPlaybackClock(duration, withHours)}` : new Date(item.watchedAt).toLocaleDateString('ru-RU')}</Typography></Stack></Box>
-    <Box sx={{ height: 3, bgcolor: 'rgba(255,255,255,.07)' }}><Box sx={{ height: '100%', width: `${progress}%`, bgcolor: '#fff' }}/></Box>
+  const watchedAt = new Date(item.watchedAt).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return <Paper elevation={0} sx={{ ...glass, minWidth: 0, px: { xs: 1.25, sm: 1.5 }, py: 1.05, borderRadius: '13px', boxShadow: '0 10px 28px rgba(0,0,0,.18)', transition: 'border-color 180ms ease, background-color 180ms ease', '@media (hover: hover)': { '&:hover': { borderColor: 'rgba(255,255,255,.17)', bgcolor: 'rgba(18,23,31,.72)' } } }}>
+    <Stack direction="row" alignItems="center" spacing={1.2}>
+      <HistoryRoundedIcon sx={{ flex: '0 0 auto', color: 'rgba(255,255,255,.38)', fontSize: 20 }}/>
+      <Box minWidth={0} flex={1}>
+        <Typography fontWeight={800} noWrap sx={{ fontSize: { xs: '.9rem', sm: '.96rem' } }}>{item.title || 'Совместный просмотр'}</Typography>
+        <Stack direction="row" spacing={.65} alignItems="center" color="rgba(255,255,255,.48)" minWidth={0}>
+          <Typography variant="caption" noWrap>{watchedAt}</Typography>
+          <Box sx={{ width: 3, height: 3, flex: '0 0 auto', borderRadius: '50%', bgcolor: 'currentColor' }}/>
+          <Typography variant="caption" noWrap>{item.ownerDisplayName ? `с ${item.ownerDisplayName}` : 'в Watch'}</Typography>
+          {duration > 0 && <><Box sx={{ width: 3, height: 3, flex: '0 0 auto', borderRadius: '50%', bgcolor: 'currentColor' }}/><Typography variant="caption" noWrap sx={{ fontFamily: 'monospace' }}>{formatPlaybackClock(position, withHours)}</Typography></>}
+        </Stack>
+      </Box>
+      {item.active && item.inviteToken && <IconButton aria-label="Продолжить просмотр" onClick={onJoin} size="small" sx={{ flex: '0 0 auto', width: 34, height: 34, color: '#101319', bgcolor: '#fff', '&:hover': { bgcolor: '#e9edf2' } }}><PlayArrowRoundedIcon fontSize="small"/></IconButton>}
+    </Stack>
   </Paper>;
 };
 
@@ -153,18 +156,16 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
     window.addEventListener('focus', load);
     return () => { cancelled = true; window.removeEventListener('focus', load); };
   }, [userId]);
-  const continueRooms = useMemo(() => rooms.filter((room) => (room.durationMs ?? 0) > 0 && roomPosition(room, clock) > 0).slice(0, 4), [clock, rooms]);
   const currentSocial = userId ? social : {};
   const history = currentSocial.history ?? [];
   const continueHistory = history.filter((item) => item.active && item.inviteToken && (item.positionMs ?? 0) > 0).slice(0, 4);
-  const historyPeople = useMemo(() => userId ? [...new Map([...(social.visited ?? []), ...(social.visitors ?? [])].map((person) => [person.id, person])).values()].slice(0, 10) : [], [social, userId]);
   const tabs = [
     { id: 'home' as const, label: 'Главная', icon: <PlayArrowRoundedIcon/> },
     { id: 'rooms' as const, label: 'Комнаты', icon: <GroupsRoundedIcon/> },
     { id: 'devices' as const, label: 'Устройства', icon: <DevicesRoundedIcon/> },
     { id: 'history' as const, label: 'История', icon: <HistoryRoundedIcon/> },
   ];
-  const show = (id: typeof section) => section === 'home' || section === id;
+  const show = (id: typeof section) => section === id || (section === 'home' && id !== 'history');
   return <Box onAnimationEnd={onTransitionEnd} sx={{ width: '100%', minHeight: '100vh', animation: leaving ? 'homeOut 320ms ease both' : 'homeIn 360ms cubic-bezier(.22,1,.36,1) both', '@keyframes homeIn': { from: { opacity: 0, transform: 'translateY(18px)' }, to: { opacity: 1, transform: 'none' } }, '@keyframes homeOut': { to: { opacity: 0, transform: 'scale(.985)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
     <Box sx={{ width: 'min(1320px, 100%)', mx: 'auto', px: 0, pt: { xs: 9, md: 10.5 }, pb: { xs: 12, md: 6 } }}>
       <Stack direction="row" alignItems="flex-end" sx={{ mb: { xs: 3, md: 4.5 }, px: { xs: .25, sm: .5 } }}>
@@ -189,25 +190,22 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
 
           {show('history') && <Box>
             <SectionTitle icon={<HistoryRoundedIcon/>}>Продолжить просмотр</SectionTitle>
-            {continueHistory.length || continueRooms.length ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))' }, gap: { xs: 1.75, md: 2 } }}>{continueHistory.length ? continueHistory.map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>) : continueRooms.map((room) => <RoomCard compact key={room.roomId} room={room} now={clock} onJoin={() => onJoinRoom(room)}/>)}</Box> : <Paper sx={{ ...glass, p: { xs: 2, sm: 2.5 }, borderRadius: '16px' }}><Typography color="rgba(255,255,255,.52)">Просмотры с сохранённым таймингом появятся здесь.</Typography></Paper>}
-            {history.length > continueHistory.length && <Box sx={{ mt: { xs: 3, md: 4 } }}><SectionTitle icon={<HistoryRoundedIcon/>}>Недавние просмотры</SectionTitle><Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))' }, gap: { xs: 1.75, md: 2 } }}>{history.filter((item) => !continueHistory.includes(item)).slice(0, 6).map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => item.active && item.inviteToken && onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Box></Box>}
-            <Box sx={{ mt: { xs: 3, md: 4 } }}><SectionTitle icon={<PeopleAltRoundedIcon/>} action={<Button onClick={onOpenProfile} size="small" sx={{ color: 'rgba(255,255,255,.62)' }}>Вся история</Button>}><Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>С кем смотрели</Box><Box component="span" sx={{ display: { xs: 'inline', sm: 'none' } }}>История</Box></SectionTitle>
-            {historyPeople.length ? <Stack direction="row" spacing={1.5} sx={{ overflowX: 'auto', pb: .5 }}>{historyPeople.map((person) => <Stack key={person.id} alignItems="center" spacing={.75} sx={{ width: 76, flex: '0 0 auto', cursor: 'pointer' }} onClick={onOpenProfile}><Avatar src={person.avatarUrl ?? undefined} sx={{ width: 56, height: 56, border: '1px solid rgba(255,255,255,.14)' }}/><Typography variant="caption" noWrap sx={{ width: '100%', textAlign: 'center', color: 'rgba(255,255,255,.68)' }}>{person.displayName || 'Watch'}</Typography></Stack>)}</Stack> : <Typography variant="body2" color="rgba(255,255,255,.43)">История совместных просмотров пока пуста.</Typography>}
-            </Box>
+            {continueHistory.length ? <Stack spacing={1}>{continueHistory.map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack> : <Paper sx={{ ...glass, p: { xs: 2, sm: 2.5 }, borderRadius: '16px' }}><Typography color="rgba(255,255,255,.52)">Активных просмотров с сохранённым таймингом сейчас нет.</Typography></Paper>}
+            {history.length > continueHistory.length && <Box sx={{ mt: { xs: 2.5, md: 3 } }}><SectionTitle icon={<HistoryRoundedIcon/>}>Недавние просмотры</SectionTitle><Stack spacing={1}>{history.filter((item) => !continueHistory.includes(item)).slice(0, 12).map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => item.active && item.inviteToken && onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack></Box>}
           </Box>}
 
-          {show('devices') && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,1fr) 320px' }, gap: { xs: 2.5, lg: 2 } }}>
+          {show('devices') && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,1fr) 264px' }, gap: { xs: 2, lg: 2.25 }, alignItems: 'start' }}>
             <Box>
               <SectionTitle icon={<DevicesRoundedIcon/>}>Ваши устройства</SectionTitle>
               <Paper sx={{ ...glass, p: 1, borderRadius: '16px' }}>
                 {devices.length ? <Stack>{devices.map((device, index) => <Stack key={device.id} direction="row" alignItems="center" spacing={1.25} sx={{ p: 1.1, borderBottom: index < devices.length - 1 ? '1px solid rgba(255,255,255,.065)' : 0 }}><DeviceIcon device={device}/><Box flex={1} minWidth={0}><Typography fontWeight={750} noWrap>{device.name}</Typography><Typography variant="caption" color={device.online ? '#75eaa8' : 'rgba(255,255,255,.4)'}>{device.online ? 'В сети' : device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <IconButton aria-label={`Разлогинить ${device.name}`} onClick={() => onRevokeDevice(device)} sx={{ color: 'rgba(255,118,132,.78)' }}><LogoutRoundedIcon fontSize="small"/></IconButton>}</Stack>)}</Stack> : <Typography sx={{ p: 2 }} color="rgba(255,255,255,.5)">{user ? 'Устройства появятся после авторизации.' : 'Войдите, чтобы управлять устройствами.'}</Typography>}
               </Paper>
             </Box>
-            <Paper sx={{ ...glass, p: 2, borderRadius: '16px', textAlign: 'center', alignSelf: 'start' }}>
+            <Paper sx={{ ...glass, p: 1.5, borderRadius: '15px', textAlign: 'center', alignSelf: 'start' }}>
               <Stack direction="row" alignItems="center" justifyContent="center" spacing={1}><QrCode2RoundedIcon/><Typography fontWeight={850}>QR этого устройства</Typography></Stack>
-              {qrImageSrc ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: 'min(240px, 100%)', aspectRatio: '1', mx: 'auto', mt: 1.5, p: .7, bgcolor: '#fff', borderRadius: '12px' }}/> : <Box sx={{ height: 180, display: 'grid', placeItems: 'center' }}><Typography color="rgba(255,255,255,.45)">Создаём защищённый код…</Typography></Box>}
-              <Typography variant="body2" color="rgba(255,255,255,.5)" mt={1.25}>Авторизация, подключение или новая комната — действие выберется автоматически.</Typography>
-              <Stack direction={{ xs: 'column', sm: 'row', lg: 'column' }} spacing={1} mt={1.5}><Button disabled={!qrLink} onClick={onCopyQr} variant="outlined" sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.16)' }}>Копировать ссылку</Button>{canScanQr && <Button onClick={onScanQr} startIcon={<QrCodeScannerRoundedIcon/>} variant="contained" sx={{ bgcolor: '#fff', color: '#11151b', '&:hover': { bgcolor: '#e9edf2' } }}>Сканировать QR</Button>}</Stack>
+              {qrImageSrc ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: 'min(188px, 100%)', aspectRatio: '1', mx: 'auto', mt: 1.2, p: .6, bgcolor: '#fff', borderRadius: '10px' }}/> : <Box sx={{ height: 150, display: 'grid', placeItems: 'center' }}><Typography color="rgba(255,255,255,.45)">Создаём защищённый код…</Typography></Box>}
+              <Typography variant="caption" display="block" color="rgba(255,255,255,.48)" mt={1}>Вход, подключение устройства или комнаты.</Typography>
+              <Stack direction={{ xs: 'column', sm: 'row', lg: 'column' }} spacing={.8} mt={1.2}><Button size="small" disabled={!qrLink} onClick={onCopyQr} variant="outlined" sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.16)' }}>Копировать ссылку</Button>{canScanQr && <Button size="small" onClick={onScanQr} startIcon={<QrCodeScannerRoundedIcon/>} variant="contained" sx={{ bgcolor: '#fff', color: '#11151b', '&:hover': { bgcolor: '#e9edf2' } }}>Сканировать QR</Button>}</Stack>
             </Paper>
           </Box>}
         </Stack>
