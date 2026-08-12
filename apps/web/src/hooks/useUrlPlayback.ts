@@ -87,6 +87,7 @@ export const useUrlPlayback = ({
   const dashAudioTracksRef = useRef<MediaInfo[]>([]);
   const dashAutoQualityRef = useRef(true);
   const usingNativeAudioTracksRef = useRef(false);
+  const corsDisabledSourcesRef = useRef(new Set<string>());
 
   const clearPlaybackVariantOptions = useCallback(() => {
     setQualityOptions([]);
@@ -337,6 +338,9 @@ export const useUrlPlayback = ({
     let nativeFallbackTimer: number | null = null;
     let nativeActivityAtMs = Date.now();
     const nativeInitAtMs = Date.now();
+    const useCorsMedia = !corsDisabledSourcesRef.current.has(sourceMediaUrl);
+    if (useCorsMedia) video.crossOrigin = 'anonymous';
+    else video.removeAttribute('crossorigin');
     const isDashSource = (() => {
       try {
         return new URL(sourceMediaUrl, window.location.href).pathname.toLowerCase().endsWith('.mpd');
@@ -626,6 +630,20 @@ export const useUrlPlayback = ({
       logUrlPlaybackDebug('native:error');
       if (hasNativeResponse()) {
         markNativeActivity();
+        return;
+      }
+      if (useCorsMedia && !corsDisabledSourcesRef.current.has(sourceMediaUrl)) {
+        // Prefer an origin-clean media element so room screenshots can be
+        // published. If an arbitrary direct URL does not support CORS, retry
+        // once without CORS rather than sacrificing playback.
+        corsDisabledSourcesRef.current.add(sourceMediaUrl);
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.removeAttribute('crossorigin');
+        video.src = sourceMediaUrl;
+        video.load();
+        logUrlPlaybackDebug('native:cors-fallback');
         return;
       }
       void loadWithHlsFallback('native-error');

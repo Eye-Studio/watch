@@ -747,7 +747,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [sourceMediaUrl, sourceType]);
 
   useEffect(() => {
-    if (!roomId || roomMembers[0]?.socketId !== socketRef.current?.id) return;
+    if (!roomId) return;
     const publishPreview = (force = false) => {
       const video = sourceType === 'url'
         ? urlVideoRef.current

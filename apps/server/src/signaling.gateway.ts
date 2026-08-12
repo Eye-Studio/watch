@@ -1407,9 +1407,9 @@ export class SignalingGateway {
     }
     const room = await this.cinemaRooms.getRoom(session.roomId);
     if (!room) return;
-    const electedPublisher = room.members.find((member) => this.server.sockets.sockets.has(member.socketId));
-    if (!electedPublisher || electedPublisher.socketId !== client.id) {
-      client.emit('room:preview_result', { accepted: false, reason: 'not-elected-publisher', publisherSocketId: electedPublisher?.socketId ?? null });
+    const senderIsMember = room.members.some((member) => member.socketId === client.id);
+    if (!senderIsMember) {
+      client.emit('room:preview_result', { accepted: false, reason: 'not-room-member', publisherSocketId: room.preview?.publisherSocketId ?? null });
       return;
     }
     const currentPublisherId = room.preview?.publisherSocketId;
@@ -1437,8 +1437,7 @@ export class SignalingGateway {
     const room = await this.cinemaRooms.getRoom(session.roomId);
     const mediaUrl = room?.source.sourceType === 'url' ? room.source.mediaUrl : null;
     if (!room || !mediaUrl) return;
-    const electedPublisher = room.members.find((member) => this.server.sockets.sockets.has(member.socketId));
-    if (!electedPublisher || electedPublisher.socketId !== client.id) return;
+    if (!room.members.some((member) => member.socketId === client.id)) return;
     if (room.preview?.updatedAt && Date.now() - room.preview.updatedAt < 4_500) return;
     let parsedUrl: URL;
     try {

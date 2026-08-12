@@ -166,6 +166,12 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
     { id: 'history' as const, label: 'История', icon: <HistoryRoundedIcon/> },
   ];
   const show = (id: typeof section) => section === id || (section === 'home' && id !== 'history');
+  const deviceQrCard = <Paper sx={{ ...glass, p: 1.5, borderRadius: '15px', textAlign: 'center', alignSelf: 'start', width: '100%', maxWidth: { xs: 360, lg: 'none' }, mx: { xs: 'auto', lg: 0 } }}>
+    <Stack direction="row" alignItems="center" justifyContent="center" spacing={1}><QrCode2RoundedIcon/><Typography fontWeight={850}>QR этого устройства</Typography></Stack>
+    {qrImageSrc ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: 'min(188px, 100%)', aspectRatio: '1', mx: 'auto', mt: 1.2, p: .6, bgcolor: '#fff', borderRadius: '10px' }}/> : <Box sx={{ height: 150, display: 'grid', placeItems: 'center' }}><Typography color="rgba(255,255,255,.45)">Создаём защищённый код…</Typography></Box>}
+    <Typography variant="caption" display="block" color="rgba(255,255,255,.48)" mt={1}>Вход, подключение устройства или комнаты.</Typography>
+    <Stack direction={{ xs: 'column', sm: 'row', lg: 'column' }} spacing={.8} mt={1.2}><Button size="small" disabled={!qrLink} onClick={onCopyQr} variant="outlined" sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.16)' }}>Копировать ссылку</Button>{canScanQr && <Button size="small" onClick={onScanQr} startIcon={<QrCodeScannerRoundedIcon/>} variant="contained" sx={{ bgcolor: '#fff', color: '#11151b', '&:hover': { bgcolor: '#e9edf2' } }}>Сканировать QR</Button>}</Stack>
+  </Paper>;
   return <Box onAnimationEnd={onTransitionEnd} sx={{ width: '100%', minHeight: '100vh', animation: leaving ? 'homeOut 320ms ease both' : 'homeIn 360ms cubic-bezier(.22,1,.36,1) both', '@keyframes homeIn': { from: { opacity: 0, transform: 'translateY(18px)' }, to: { opacity: 1, transform: 'none' } }, '@keyframes homeOut': { to: { opacity: 0, transform: 'scale(.985)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
     <Box sx={{ width: 'min(1320px, 100%)', mx: 'auto', px: 0, pt: { xs: 9, md: 10.5 }, pb: { xs: 12, md: 6 } }}>
       <Stack direction="row" alignItems="flex-end" sx={{ mb: { xs: 3, md: 4.5 }, px: { xs: .25, sm: .5 } }}>
@@ -183,9 +189,12 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
         </Stack>
 
         <Stack spacing={{ xs: 3.5, md: 4.5 }} minWidth={0}>
-          {show('rooms') && <Box>
-            <SectionTitle icon={<GroupsRoundedIcon/>}>Комнаты</SectionTitle>
-            {rooms.length ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))', xl: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 1.75, md: 2 } }}>{rooms.map((room) => <RoomCard key={room.roomId} room={room} now={clock} onJoin={() => onJoinRoom(room)}/>)}</Box> : <Paper sx={{ ...glass, p: { xs: 2.25, sm: 3 }, borderRadius: '16px' }}><Typography fontWeight={800}>Пока тихо</Typography><Typography color="rgba(255,255,255,.5)" mt={.5}>Здесь появятся ваши комнаты, комнаты друзей и подписок.</Typography></Paper>}
+          {show('rooms') && <Box sx={{ display: 'grid', gridTemplateColumns: section === 'home' ? { xs: 'minmax(0,1fr)', lg: 'minmax(0,1fr) 264px' } : 'minmax(0,1fr)', gap: { xs: 2.25, lg: 2.25 }, alignItems: 'start' }}>
+            <Box minWidth={0}>
+              <SectionTitle icon={<GroupsRoundedIcon/>}>Комнаты</SectionTitle>
+              {rooms.length ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))', xl: section === 'home' ? 'repeat(2,minmax(0,1fr))' : 'repeat(3,minmax(0,1fr))' }, gap: { xs: 1.75, md: 2 } }}>{rooms.map((room) => <RoomCard key={room.roomId} room={room} now={clock} onJoin={() => onJoinRoom(room)}/>)}</Box> : <Paper sx={{ ...glass, p: { xs: 2.25, sm: 3 }, borderRadius: '16px' }}><Typography fontWeight={800}>Пока тихо</Typography><Typography color="rgba(255,255,255,.5)" mt={.5}>Здесь появятся ваши комнаты, комнаты друзей и подписок.</Typography></Paper>}
+            </Box>
+            {section === 'home' && deviceQrCard}
           </Box>}
 
           {show('history') && <Box>
@@ -194,19 +203,14 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
             {history.length > continueHistory.length && <Box sx={{ mt: { xs: 2.5, md: 3 } }}><SectionTitle icon={<HistoryRoundedIcon/>}>Недавние просмотры</SectionTitle><Stack spacing={1}>{history.filter((item) => !continueHistory.includes(item)).slice(0, 12).map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => item.active && item.inviteToken && onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack></Box>}
           </Box>}
 
-          {show('devices') && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', lg: 'minmax(0,1fr) 264px' }, gap: { xs: 2, lg: 2.25 }, alignItems: 'start' }}>
+          {show('devices') && <Box sx={{ display: 'grid', gridTemplateColumns: section === 'devices' ? { xs: 'minmax(0,1fr)', lg: 'minmax(0,1fr) 264px' } : 'minmax(0,1fr)', gap: { xs: 2, lg: 2.25 }, alignItems: 'start' }}>
             <Box>
               <SectionTitle icon={<DevicesRoundedIcon/>}>Ваши устройства</SectionTitle>
               <Paper sx={{ ...glass, p: 1, borderRadius: '16px' }}>
                 {devices.length ? <Stack>{devices.map((device, index) => <Stack key={device.id} direction="row" alignItems="center" spacing={1.25} sx={{ p: 1.1, borderBottom: index < devices.length - 1 ? '1px solid rgba(255,255,255,.065)' : 0 }}><DeviceIcon device={device}/><Box flex={1} minWidth={0}><Typography fontWeight={750} noWrap>{device.name}</Typography><Typography variant="caption" color={device.online ? '#75eaa8' : 'rgba(255,255,255,.4)'}>{device.online ? 'В сети' : device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <IconButton aria-label={`Разлогинить ${device.name}`} onClick={() => onRevokeDevice(device)} sx={{ color: 'rgba(255,118,132,.78)' }}><LogoutRoundedIcon fontSize="small"/></IconButton>}</Stack>)}</Stack> : <Typography sx={{ p: 2 }} color="rgba(255,255,255,.5)">{user ? 'Устройства появятся после авторизации.' : 'Войдите, чтобы управлять устройствами.'}</Typography>}
               </Paper>
             </Box>
-            <Paper sx={{ ...glass, p: 1.5, borderRadius: '15px', textAlign: 'center', alignSelf: 'start' }}>
-              <Stack direction="row" alignItems="center" justifyContent="center" spacing={1}><QrCode2RoundedIcon/><Typography fontWeight={850}>QR этого устройства</Typography></Stack>
-              {qrImageSrc ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: 'min(188px, 100%)', aspectRatio: '1', mx: 'auto', mt: 1.2, p: .6, bgcolor: '#fff', borderRadius: '10px' }}/> : <Box sx={{ height: 150, display: 'grid', placeItems: 'center' }}><Typography color="rgba(255,255,255,.45)">Создаём защищённый код…</Typography></Box>}
-              <Typography variant="caption" display="block" color="rgba(255,255,255,.48)" mt={1}>Вход, подключение устройства или комнаты.</Typography>
-              <Stack direction={{ xs: 'column', sm: 'row', lg: 'column' }} spacing={.8} mt={1.2}><Button size="small" disabled={!qrLink} onClick={onCopyQr} variant="outlined" sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.16)' }}>Копировать ссылку</Button>{canScanQr && <Button size="small" onClick={onScanQr} startIcon={<QrCodeScannerRoundedIcon/>} variant="contained" sx={{ bgcolor: '#fff', color: '#11151b', '&:hover': { bgcolor: '#e9edf2' } }}>Сканировать QR</Button>}</Stack>
-            </Paper>
+            {section === 'devices' && deviceQrCard}
           </Box>}
         </Stack>
       </Box>
