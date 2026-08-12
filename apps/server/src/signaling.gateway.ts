@@ -500,18 +500,28 @@ export class SignalingGateway {
       wasPublisher: room.source.publisherSocketId === client.id,
       persistent: Boolean(room.persistent),
     });
-    const updatedRoom = await this.cinemaRooms.removeMemberBySocket(
+    let updatedRoom = await this.cinemaRooms.removeMemberBySocket(
       session.roomId,
       client.id,
     );
     if (updatedRoom) {
+      let roomsChangedReason = 'member-left';
+      if (!updatedRoom.persistent && updatedRoom.members.length === 0) {
+        const emptySince = Date.now();
+        this.emptyRoomSince.set(session.roomId, emptySince);
+        updatedRoom = await this.cinemaRooms.setClosingAt(
+          session.roomId,
+          emptySince + this.emptyRoomReconnectGraceMs,
+        ) ?? updatedRoom;
+        roomsChangedReason = 'room-closing';
+      }
       this.emitRoomMembers(session.roomId, updatedRoom);
       this.server.to(session.roomId).emit('room:user_left', {
         roomId: session.roomId,
         deviceId: session.deviceId,
         socketId: client.id,
       });
-      this.emitRoomsChanged('member-left', session.roomId);
+      this.emitRoomsChanged(roomsChangedReason, session.roomId);
     }
 
     await this.cinemaRooms.upsertDevice(session.deviceId, {

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
 import type {
   JoinedRoomPayload,
@@ -130,6 +130,12 @@ export const useSocketLifecycle = ({
   setUrlAutoplayOnMount,
   webrtcLog,
 }: UseSocketLifecycleOptions) => {
+  const onRoomsChangedRef = useRef(onRoomsChanged);
+
+  useEffect(() => {
+    onRoomsChangedRef.current = onRoomsChanged;
+  }, [onRoomsChanged]);
+
   useEffect(() => {
     if (!enabled) {
       return () => undefined;
@@ -219,7 +225,7 @@ export const useSocketLifecycle = ({
       setStatus('Waiter link is ready');
     });
 
-    socket.on('rooms:changed', onRoomsChanged);
+    socket.on('rooms:changed', () => onRoomsChangedRef.current());
 
     socket.on('device:session_revoked', () => {
       void fetch('/api/logout', { method: 'POST', credentials: 'include' })

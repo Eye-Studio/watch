@@ -124,6 +124,40 @@ describe('CinemaRoomService member pruning', () => {
     expect(result[0]).toMatchObject({ roomId: 'live-room', onlineMembers: 2 });
   });
 
+  it('keeps an empty owned room visible only during its reconnect grace', async () => {
+    const client = {
+      sMembers: jest.fn(async () => []),
+      hKeys: jest.fn(async () => ['owner-device']),
+      mGet: jest.fn(async () => []),
+      get: jest.fn(async () => null),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
+    const base = {
+      ownerUserId: 'viewer-user',
+      ownerDeviceId: 'owner-device',
+      createdAt: 1,
+      updatedAt: 1,
+      everOccupied: true,
+      source: { sourceType: 'url' as const, mediaUrl: 'https://example.test/movie.mp4' },
+      playback: { positionMs: 0, paused: false, updatedAt: 1 },
+      members: [],
+    };
+    jest.spyOn(service, 'listRooms').mockResolvedValue([
+      { ...base, roomId: 'closing-room', closingAt: Date.now() + 120_000 },
+      { ...base, roomId: 'ordinary-empty-room' },
+    ]);
+    jest.spyOn(service, 'getOrCreateRoomInviteToken').mockResolvedValue('invite');
+
+    const result = await service.listRoomsForUserNetwork('viewer-user', 'owner-device');
+
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      roomId: 'closing-room',
+      onlineMembers: 0,
+      closingAt: expect.any(Number),
+    });
+  });
+
   it('keeps the last participant preview until a replacement arrives', async () => {
     const service = new CinemaRoomService({} as never, lifecycle as never);
     const room = {

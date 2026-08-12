@@ -333,7 +333,11 @@ export class CinemaRoomService {
         ...member,
         resolvedUserId: member.userId ?? deviceOwnerRows[index] ?? undefined,
       }));
-      if (onlineMembers.length === 0) return null;
+      // Empty temporary rooms remain discoverable during the canonical
+      // reconnect grace. This lets every client render "Closing…" instead of
+      // dropping the card while the owner reloads. Ordinary abandoned/never
+      // occupied empty rooms still stay out of live discovery.
+      if (onlineMembers.length === 0 && room.closingAt == null) return null;
       const relatedMember = onlineMembers.find((member) => member.resolvedUserId && visibleOwners.has(member.resolvedUserId));
       const ownDevicePresent = onlineMembers.some((member) => ownDeviceIds.has(member.deviceId));
       const ownedByDevice = Boolean(room.ownerDeviceId && ownDeviceIds.has(room.ownerDeviceId));
