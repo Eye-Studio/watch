@@ -130,17 +130,28 @@ const StoreBadges = ({ iosUrl, playStoreUrl, ruStoreUrl, compact = false }: Pick
     display: 'block',
     width: '100% !important',
     height: '100% !important',
-    objectFit: 'contain',
+    objectFit: 'fill',
   } as const;
 
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 280px)', sm: 'repeat(3, minmax(0, 220px))' }, justifyContent: 'center', alignItems: 'center', gap: { xs: 2, sm: 2.5, md: 3.5 }, width: '100%', mx: 'auto', '& a': { boxSizing: 'border-box', display: 'grid', placeItems: 'center', width: '100%', height: { xs: 76, md: compact ? 80 : 84 }, p: { xs: 1, md: 1.15 }, overflow: 'hidden', borderRadius: '13px', bgcolor: '#050607', border: '1px solid rgba(255,255,255,.22)', boxShadow: '0 15px 34px rgba(0,0,0,.32)', transition: 'transform .2s ease, border-color .2s ease', '&:hover': { transform: 'translateY(-3px)', borderColor: 'rgba(255,255,255,.42)' }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: '4px' } }, '@media (prefers-reduced-motion: reduce)': { '& a:hover': { transform: 'none' } } }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '220px', sm: 'repeat(3, 220px)' }, justifyContent: 'center', alignItems: 'center', gap: { xs: 2, sm: 2.5, md: 3.5 }, width: '100%', mx: 'auto', '& a': { boxSizing: 'border-box', display: 'grid', placeItems: 'center', width: 220, height: { xs: 70, md: compact ? 72 : 76 }, borderRadius: '11px', transition: 'transform .2s ease', '&:hover': { transform: 'translateY(-3px)' }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: '4px' } }, '@media (prefers-reduced-motion: reduce)': { '& a:hover': { transform: 'none' } } }}>
       {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store"><Box component="img" src="/landing/app-store-badge.svg" alt="Загрузите в App Store" sx={badgeSx}/></Box>}
-      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play"><Box component="img" src="/landing/google-play-badge-tight.png" alt="Доступно в Google Play" sx={badgeSx}/></Box>
+      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play" sx={{ p: .65, bgcolor: '#050607', border: '1px solid rgba(255,255,255,.48)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.8)' }}><Box component="img" src="/landing/google-play-badge-tight.png" alt="Доступно в Google Play" sx={badgeSx}/></Box>
       <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore"><Box component="img" src="/landing/rustore-badge.svg" alt="Доступно в RuStore" sx={badgeSx}/></Box>
     </Box>
   );
 };
+
+const FooterLinkGroup = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <Stack spacing={1.1} sx={{ minWidth: 0 }}>
+    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.34)', fontWeight: 800, letterSpacing: '.12em', textTransform: 'uppercase' }}>{title}</Typography>
+    {children}
+  </Stack>
+);
+
+const FooterLink = ({ children, href, onClick }: { children: React.ReactNode; href: string; onClick?: React.MouseEventHandler<HTMLAnchorElement> }) => (
+  <Box component="a" href={href} onClick={onClick} sx={{ width: 'fit-content', maxWidth: '100%', color: 'rgba(255,255,255,.66)', fontSize: '1rem', textDecoration: 'none', lineHeight: 1.35, transition: 'color .2s ease', '&:hover': { color: '#fff' }, '&:focus-visible': { color: '#fff', outline: '2px solid rgba(255,255,255,.65)', outlineOffset: 4 } }}>{children}</Box>
+);
 
 export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteNavigate }: LandingPageProps) => {
   const playerImage = '/landing/player-scene.jpg';
@@ -221,6 +232,21 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         </Reveal>
       </Container>
 
+      <Container maxWidth="xl" sx={{ pt: { xs: 5, md: 7 }, pb: { xs: 5, md: 8 } }}>
+        <Reveal>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
+            {[
+              { image: '/landing/devices/projector.jpg', eyebrow: 'БОЛЬШОЙ ЭКРАН', title: 'На проекторе', text: 'Домашний кинозал — с общей паузой, реакциями и голосом.' },
+              { image: '/landing/devices/car.jpg', eyebrow: 'В ДОРОГЕ И НА СТОЯНКЕ', title: 'В автомобиле', text: 'Продолжайте просмотр на экране машины, когда это безопасно.' },
+              { image: '/landing/devices/screens.jpg', eyebrow: 'ЛЮБОЕ УСТРОЙСТВО', title: 'ТВ, ПК и мобильные', text: 'Телевизор, компьютер, планшет и телефон остаются в одном моменте.' },
+            ].map((item) => <Paper key={item.title} component="article" sx={{ ...glass, overflow: 'hidden', borderRadius: { xs: '18px', md: '22px' }, bgcolor: '#11151c' }}>
+              <Box component="img" src={item.image} alt="" loading="lazy" decoding="async" width="1400" height="933" sx={{ display: 'block', width: '100%', aspectRatio: '8 / 5', objectFit: 'cover' }}/>
+              <Box sx={{ p: { xs: 2.25, sm: 2.6 } }}><Typography variant="overline" sx={{ color: 'rgba(255,255,255,.45)', fontWeight: 800, letterSpacing: '.15em' }}>{item.eyebrow}</Typography><Typography component="h3" sx={{ mt: .35, fontSize: { xs: 27, lg: 31 }, lineHeight: 1.05, letterSpacing: '-.04em', fontWeight: 900 }}>{item.title}</Typography><Typography sx={{ mt: 1, color: 'rgba(255,255,255,.58)', lineHeight: 1.55 }}>{item.text}</Typography></Box>
+            </Paper>)}
+          </Box>
+        </Reveal>
+      </Container>
+
       <Container maxWidth="xl" sx={{ pt: { xs: 5, md: 8 }, pb: { xs: 8, md: 13 } }}>
         <Reveal><Box sx={{ mb: { xs: 4, md: 5.5 }, maxWidth: 760 }}>
           <Typography variant="overline" sx={{ color: 'rgba(255,255,255,.4)', fontWeight: 800, letterSpacing: '.18em' }}>РАССТОЯНИЕ БОЛЬШЕ НЕ МЕШАЕТ</Typography>
@@ -260,18 +286,27 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
       </Container>
 
       <Box component="footer" sx={{ borderTop: '1px solid rgba(255,255,255,.08)', bgcolor: 'rgba(4,6,9,.7)' }}>
-        <Container maxWidth="xl" sx={{ py: { xs: 4, md: 4.5 } }}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'auto 1fr auto' }, alignItems: { sm: 'center' }, gap: { xs: 3, sm: 5 } }}>
-            <Box><BrandLogo footer/><Typography variant="body2" color="rgba(255,255,255,.4)" mt={1.4} sx={{ maxWidth: 250 }}>Видеоплеер для совместного просмотра.</Typography></Box>
-            <Stack direction="row" flexWrap="wrap" gap={{ xs: 1, sm: 3 }} sx={{ alignSelf: { xs: 'stretch', sm: 'center' } }}>
-              <Typography component="a" href={siteUrl} onClick={openSite} color="rgba(255,255,255,.62)" sx={{ textDecoration: 'none', py: 1, pr: 2 }}>Открыть Watch</Typography>
-              <Typography component="a" href="#apps" color="rgba(255,255,255,.62)" sx={{ textDecoration: 'none', py: 1, pr: 2 }}>Приложения</Typography>
-              <Typography component="a" href="#feedback" color="rgba(255,255,255,.62)" sx={{ textDecoration: 'none', py: 1, pr: 2 }}>Обратная связь</Typography>
-              <Typography component="a" href="/terms" color="rgba(255,255,255,.62)" sx={{ textDecoration: 'none', py: 1, pr: 2 }}>Условия</Typography>
-              <Typography component="a" href="/privacy" color="rgba(255,255,255,.62)" sx={{ textDecoration: 'none', py: 1, pr: 2 }}>Конфиденциальность</Typography>
-            </Stack>
-            <Typography variant="caption" color="rgba(255,255,255,.28)" sx={{ pt: { xs: 2, sm: 0 }, borderTop: { xs: '1px solid rgba(255,255,255,.07)', sm: 0 } }}>© {new Date().getFullYear()} Watch</Typography>
+        <Container maxWidth="xl" sx={{ py: { xs: 5, md: 6 } }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(230px,.8fr) minmax(0,1.35fr)' }, gap: { xs: 4.5, md: 8 } }}>
+            <Box><BrandLogo footer/><Typography variant="body2" color="rgba(255,255,255,.4)" mt={1.5} lineHeight={1.55} sx={{ maxWidth: 270 }}>Видеоплеер для совместного просмотра.</Typography></Box>
+            <Box component="nav" aria-label="Навигация в подвале" sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 3.5, sm: 5 } }}>
+              <FooterLinkGroup title="Смотреть">
+                <FooterLink href={siteUrl} onClick={openSite}>Открыть Watch</FooterLink>
+                <FooterLink href="#apps">Приложения</FooterLink>
+              </FooterLinkGroup>
+              <FooterLinkGroup title="Связь">
+                <FooterLink href="#feedback">Обратная связь</FooterLink>
+              </FooterLinkGroup>
+              <FooterLinkGroup title="Документы">
+                <FooterLink href="/terms">Условия</FooterLink>
+                <FooterLink href="/privacy">Конфиденциальность</FooterLink>
+              </FooterLinkGroup>
+            </Box>
           </Box>
+          <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} sx={{ mt: { xs: 4.5, md: 5.5 }, pt: 2.5, borderTop: '1px solid rgba(255,255,255,.07)' }}>
+            <Typography variant="caption" color="rgba(255,255,255,.28)">© {new Date().getFullYear()} Watch</Typography>
+            <Typography variant="caption" color="rgba(255,255,255,.28)" sx={{ letterSpacing: '.05em' }}>Одно кино. Один момент. Где угодно.</Typography>
+          </Stack>
         </Container>
       </Box>
     </Box>
