@@ -16,10 +16,12 @@ import { PushController } from './push.controller';
 import { PushNotificationService } from './push-notification.service';
 import { AppLinksController } from './app-links.controller';
 import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
+import { FeedbackController } from './feedback.controller';
+import { FeedbackService } from './feedback.service';
 
 @Module({
   imports: [],
-  controllers: [RoomStateController, QrController, AdminController, AuthController, SocialController, PushController, AppLinksController],
+  controllers: [RoomStateController, QrController, AdminController, AuthController, SocialController, PushController, AppLinksController, FeedbackController],
   providers: [
     SignalingGateway,
     RoomStateService,
@@ -31,6 +33,7 @@ import { RoomLifecycleNotificationService } from './room-lifecycle-notification.
     AppleIdentityService,
     PushNotificationService,
     RoomLifecycleNotificationService,
+    FeedbackService,
   ],
 })
 export class AppModule {}

@@ -217,6 +217,8 @@ jobs:
             ADMIN_LOGIN=${{ secrets.ADMIN_LOGIN }}
             ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
             SESSION_SECRET=${{ secrets.SESSION_SECRET }}
+            FEEDBACK_TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}
+            FEEDBACK_TELEGRAM_CHAT_ID=${{ vars.TELEGRAM_CHAT_ID }}
             GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
             GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
             YANDEX_CLIENT_ID=${{ secrets.YANDEX_CLIENT_ID }}
