@@ -156,10 +156,12 @@ const FooterLink = ({ children, href, onClick }: { children: React.ReactNode; hr
 export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteNavigate }: LandingPageProps) => {
   const playerImage = '/landing/player-scene.jpg';
   const heroRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const hero = heroRef.current;
-    if (!hero || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const footer = footerRef.current;
+    if (!hero || !footer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let frame = 0;
     const update = () => {
       frame = 0;
@@ -168,6 +170,9 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
       hero.style.setProperty('--hero-player-shift', `${Math.round(progress * -38)}px`);
       hero.style.setProperty('--hero-copy-shift', `${Math.round(progress * -13)}px`);
       hero.style.setProperty('--hero-dim', `${Math.max(.3, 1 - progress * .7)}`);
+      const footerRect = footer.getBoundingClientRect();
+      const footerProgress = Math.max(0, Math.min(1, (window.innerHeight - footerRect.top) / (window.innerHeight + footerRect.height)));
+      footer.style.setProperty('--footer-shift', `${Math.round((footerProgress - .5) * 54)}px`);
     };
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(update); };
     update();
@@ -225,6 +230,22 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         </Container>
       </Box>
 
+      <Container maxWidth="xl" sx={{ pt: { xs: 8, md: 12 }, pb: { xs: 8, md: 13 } }}>
+        <Reveal><Box sx={{ mb: { xs: 4, md: 5.5 }, maxWidth: 760 }}>
+          <Typography variant="overline" sx={{ color: 'rgba(255,255,255,.4)', fontWeight: 800, letterSpacing: '.18em' }}>РАССТОЯНИЕ БОЛЬШЕ НЕ МЕШАЕТ</Typography>
+          <Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, sm: 52, md: 62 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Один вечер.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.38)' }}>Ощущение, что все рядом.</Box></Typography>
+        </Box></Reveal>
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
+          <Reveal><FeatureVisual image="/landing/sync.webp" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников.">
+            <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'absolute', top: 20, left: 20, px: 1.3, py: .8, borderRadius: '11px', bgcolor: 'rgba(8,11,16,.64)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(14px)' }}><Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#75e4a4', boxShadow: '0 0 14px rgba(117,228,164,.7)' }}/><Typography variant="caption" fontWeight={800}>Синхронизация включена</Typography></Stack>
+          </FeatureVisual></Reveal>
+          <Reveal delay={80}><FeatureVisual image="/landing/people.webp" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями.">
+            <Stack direction="row" spacing={-.8} sx={{ position: 'absolute', top: 20, right: 20 }}>{['А','М','К','+2'].map((letter, index) => <Avatar key={letter} sx={{ width: 36, height: 36, fontSize: 12, bgcolor: ['#536376','#765c57','#4c675d','#242b35'][index], border: '2px solid rgba(8,11,16,.9)', backdropFilter: 'blur(10px)' }}>{letter}</Avatar>)}</Stack>
+          </FeatureVisual></Reveal>
+          <Reveal delay={160}><FeatureVisual image="/landing/qr.webp" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
+        </Box>
+      </Container>
+
       <Container maxWidth="xl" sx={{ pt: { xs: 8, md: 12 }, pb: { xs: 2, md: 4 } }}>
         <Reveal>
           <Typography variant="overline" sx={{ color: 'rgba(255,255,255,.42)', fontWeight: 800, letterSpacing: '.2em' }}>WATCH — ВИДЕОПЛЕЕР ДЛЯ СОВМЕСТНОГО ПРОСМОТРА</Typography>
@@ -245,22 +266,6 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
             </Paper>)}
           </Box>
         </Reveal>
-      </Container>
-
-      <Container maxWidth="xl" sx={{ pt: { xs: 5, md: 8 }, pb: { xs: 8, md: 13 } }}>
-        <Reveal><Box sx={{ mb: { xs: 4, md: 5.5 }, maxWidth: 760 }}>
-          <Typography variant="overline" sx={{ color: 'rgba(255,255,255,.4)', fontWeight: 800, letterSpacing: '.18em' }}>РАССТОЯНИЕ БОЛЬШЕ НЕ МЕШАЕТ</Typography>
-          <Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, sm: 52, md: 62 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Один вечер.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.38)' }}>Ощущение, что все рядом.</Box></Typography>
-        </Box></Reveal>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
-          <Reveal><FeatureVisual image="/landing/sync.webp" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников.">
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'absolute', top: 20, left: 20, px: 1.3, py: .8, borderRadius: '11px', bgcolor: 'rgba(8,11,16,.64)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(14px)' }}><Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#75e4a4', boxShadow: '0 0 14px rgba(117,228,164,.7)' }}/><Typography variant="caption" fontWeight={800}>Синхронизация включена</Typography></Stack>
-          </FeatureVisual></Reveal>
-          <Reveal delay={80}><FeatureVisual image="/landing/people.webp" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями.">
-            <Stack direction="row" spacing={-.8} sx={{ position: 'absolute', top: 20, right: 20 }}>{['А','М','К','+2'].map((letter, index) => <Avatar key={letter} sx={{ width: 36, height: 36, fontSize: 12, bgcolor: ['#536376','#765c57','#4c675d','#242b35'][index], border: '2px solid rgba(8,11,16,.9)', backdropFilter: 'blur(10px)' }}>{letter}</Avatar>)}</Stack>
-          </FeatureVisual></Reveal>
-          <Reveal delay={160}><FeatureVisual image="/landing/qr.webp" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
-        </Box>
       </Container>
 
       <Container id="apps" maxWidth="xl" sx={{ pt: { xs: 4, md: 6 }, pb: { xs: 9, md: 14 } }}>
@@ -285,8 +290,8 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         </Reveal>
       </Container>
 
-      <Box component="footer" sx={{ borderTop: '1px solid rgba(255,255,255,.08)', bgcolor: 'rgba(4,6,9,.7)' }}>
-        <Container maxWidth="xl" sx={{ py: { xs: 5, md: 6 } }}>
+      <Box component="footer" ref={footerRef} sx={{ '--footer-shift': '0px', position: 'relative', overflow: 'hidden', isolation: 'isolate', borderTop: '1px solid rgba(255,255,255,.08)', bgcolor: '#050608', '&:before': { content: '""', position: 'absolute', zIndex: -2, inset: '-70px 0', backgroundImage: 'linear-gradient(90deg,rgba(3,5,8,.92),rgba(3,5,8,.72) 48%,rgba(3,5,8,.82)),linear-gradient(0deg,rgba(3,5,8,.84),rgba(3,5,8,.3)),url(/landing/footer-cinema.jpg)', backgroundSize: 'cover', backgroundPosition: 'center 58%', transform: 'translate3d(0,var(--footer-shift),0) scale(1.06)', willChange: 'transform' }, '&:after': { content: '""', position: 'absolute', zIndex: -1, inset: 0, background: 'linear-gradient(180deg,rgba(5,7,10,.66),rgba(5,7,10,.88))', pointerEvents: 'none' }, '@media (prefers-reduced-motion: reduce)': { '&:before': { transform: 'scale(1.06)', willChange: 'auto' } } }}>
+        <Container maxWidth="xl" sx={{ position: 'relative', py: { xs: 5, md: 6 } }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(230px,.8fr) minmax(0,1.35fr)' }, gap: { xs: 4.5, md: 8 } }}>
             <Box><BrandLogo footer/><Typography variant="body2" color="rgba(255,255,255,.4)" mt={1.5} lineHeight={1.55} sx={{ maxWidth: 270 }}>Видеоплеер для совместного просмотра.</Typography></Box>
             <Box component="nav" aria-label="Навигация в подвале" sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 3.5, sm: 5 } }}>
