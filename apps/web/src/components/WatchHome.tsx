@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -164,6 +164,8 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
   const [social, setSocial] = useState<SocialSnapshot>({});
   const [section, setSection] = useState<'home' | 'rooms' | 'devices' | 'history' | 'friends' | 'follows'>('home');
   const [qrCopied, setQrCopied] = useState(false);
+  const [qrSpotlight, setQrSpotlight] = useState(false);
+  const qrSpotlightTimer = useRef<number | null>(null);
   const userId = user?.id;
   useEffect(() => {
     if (!userId) return;
@@ -191,7 +193,41 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
     setQrCopied(true);
     window.setTimeout(() => setQrCopied(false), 1800);
   };
+  const closeQrSpotlight = () => {
+    if (qrSpotlightTimer.current != null) window.clearTimeout(qrSpotlightTimer.current);
+    qrSpotlightTimer.current = null;
+    setQrSpotlight(false);
+  };
+  const toggleQrSpotlight = () => {
+    if (qrSpotlight) {
+      closeQrSpotlight();
+      return;
+    }
+    setQrSpotlight(true);
+    qrSpotlightTimer.current = window.setTimeout(closeQrSpotlight, 5000);
+  };
+  useEffect(() => () => {
+    if (qrSpotlightTimer.current != null) window.clearTimeout(qrSpotlightTimer.current);
+  }, []);
+  useEffect(() => {
+    if (!qrSpotlight) return;
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') closeQrSpotlight(); };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qrSpotlight]);
   return <Box onAnimationEnd={onTransitionEnd} sx={{ width: '100%', minHeight: '100vh', animation: leaving ? 'homeOut 320ms ease both' : 'homeIn 360ms cubic-bezier(.22,1,.36,1) both', '@keyframes homeIn': { from: { opacity: 0, transform: 'translateY(18px)' }, to: { opacity: 1, transform: 'none' } }, '@keyframes homeOut': { to: { opacity: 0, transform: 'scale(.985)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
+    {qrSpotlight && <Box role="dialog" aria-modal="true" aria-label="QR-код устройства для сканирования" onClick={closeQrSpotlight} sx={{ position: 'fixed', zIndex: 1600, inset: 0, display: 'grid', placeItems: 'center', p: 2, bgcolor: 'rgba(1,3,7,.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', animation: 'qrBackdropIn 220ms ease both', '@keyframes qrBackdropIn': { from: { opacity: 0 }, to: { opacity: 1 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
+      <Paper elevation={0} onClick={(event) => { event.stopPropagation(); closeQrSpotlight(); }} sx={{ ...glass, p: { xs: 1.5, sm: 2 }, borderRadius: '20px', cursor: 'pointer', animation: 'qrSlideToCenter 420ms cubic-bezier(.2,.86,.24,1) both', '@keyframes qrSlideToCenter': { from: { opacity: .2, transform: { xs: 'translate(22vw,-35vh) scale(.28)', md: 'translate(40vw,-38vh) scale(.24)' } }, to: { opacity: 1, transform: 'translate(0,0) scale(1)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
+        <Box sx={{ width: 'min(72vw, 360px)', aspectRatio: '1', p: 1, display: 'grid', placeItems: 'center', bgcolor: '#fff', borderRadius: '14px' }}>
+          {qrImageSrc
+            ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: '100%', height: '100%' }}/>
+            : <QrCode2RoundedIcon sx={{ color: '#151920', fontSize: 96 }}/>
+          }
+        </Box>
+        <Typography align="center" sx={{ mt: 1.25, fontWeight: 800 }}>Нажмите ещё раз, чтобы закрыть</Typography>
+        <Typography align="center" variant="caption" color="rgba(255,255,255,.5)">Закроется автоматически через 5 секунд</Typography>
+      </Paper>
+    </Box>}
     <Box sx={{ width: 'min(1320px, 100%)', mx: 'auto', px: 0, pt: { xs: 9, md: 10.5 }, pb: { xs: 12, md: 6 } }}>
       <Stack direction="row" alignItems="center" spacing={{ xs: 1.25, sm: 2 }} sx={{ mb: { xs: 3, md: 4.5 }, px: { xs: .25, sm: .5 } }}>
         <Box minWidth={0} flex={1}>
@@ -200,7 +236,7 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
         </Box>
         <Paper elevation={0} sx={{ ...glass, flex: '0 0 auto', p: .65, pr: { xs: .65, sm: 1 }, borderRadius: '14px' }}>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <Box onClick={copyQr} role="button" tabIndex={qrLink ? 0 : -1} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); copyQr(); } }} aria-label="Скопировать ссылку устройства" sx={{ width: { xs: 66, sm: 78 }, height: { xs: 66, sm: 78 }, p: .45, display: 'grid', placeItems: 'center', bgcolor: '#fff', borderRadius: '10px', cursor: qrLink ? 'pointer' : 'default', transition: 'transform 160ms ease', '@media (hover: hover)': { '&:hover': { transform: 'scale(1.035)' } } }}>
+            <Box onClick={toggleQrSpotlight} role="button" tabIndex={qrLink ? 0 : -1} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleQrSpotlight(); } }} aria-label="Показать QR-код устройства" sx={{ width: { xs: 66, sm: 78 }, height: { xs: 66, sm: 78 }, p: .45, display: 'grid', placeItems: 'center', bgcolor: '#fff', borderRadius: '10px', cursor: qrLink ? 'pointer' : 'default', transition: 'transform 160ms ease', '@media (hover: hover)': { '&:hover': { transform: 'scale(1.035)' } } }}>
               {qrImageSrc
                 ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: '100%', height: '100%' }}/>
                 : <QrCode2RoundedIcon sx={{ color: '#151920', fontSize: 30 }}/>
@@ -208,7 +244,7 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
             </Box>
             <Box sx={{ display: { xs: 'none', sm: 'block' }, width: 128 }}>
               <Typography fontWeight={850} fontSize={13}>{qrCopied ? 'Ссылка скопирована' : 'QR устройства'}</Typography>
-              <Typography variant="caption" color={qrCopied ? '#75eaa8' : 'rgba(255,255,255,.46)'} sx={{ display: 'block', mt: .25, lineHeight: 1.25 }}>{qrCopied ? 'Можно отправлять' : 'Нажмите, чтобы скопировать'}</Typography>
+              <Button size="small" onClick={copyQr} disabled={!qrLink} sx={{ minWidth: 0, mt: .1, p: 0, color: qrCopied ? '#75eaa8' : 'rgba(255,255,255,.52)', fontSize: 11, lineHeight: 1.25, textTransform: 'none' }}>{qrCopied ? 'Скопировано' : 'Копировать ссылку'}</Button>
             </Box>
             {canScanQr && <IconButton aria-label="Сканировать QR" onClick={onScanQr} sx={{ color: '#fff', bgcolor: 'rgba(255,255,255,.08)', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}><QrCodeScannerRoundedIcon/></IconButton>}
           </Stack>
@@ -225,7 +261,7 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
           {show('rooms') && <Box>
             <Box minWidth={0}>
               <SectionTitle icon={<GroupsRoundedIcon/>}>Комнаты</SectionTitle>
-              {rooms.length ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))', xl: section === 'home' ? 'repeat(2,minmax(0,1fr))' : 'repeat(3,minmax(0,1fr))' }, gap: { xs: 1.75, md: 2 } }}>{rooms.map((room) => <RoomCard key={room.roomId} room={room} now={clock} onJoin={() => onJoinRoom(room)}/>)}</Box> : <Paper sx={{ ...glass, p: { xs: 2.25, sm: 3 }, borderRadius: '16px' }}><Typography fontWeight={800}>Пока тихо</Typography><Typography color="rgba(255,255,255,.5)" mt={.5}>Здесь появятся ваши комнаты, комнаты друзей и подписок.</Typography></Paper>}
+              {rooms.length ? <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2,minmax(0,1fr))', xl: section === 'home' ? 'repeat(2,minmax(0,1fr))' : 'repeat(3,minmax(0,1fr))' }, gap: { xs: 1.75, md: 2 } }}>{rooms.map((room) => <RoomCard key={room.roomId} room={room} now={clock} onJoin={() => { if (room.inviteToken) window.open(`/join?token=${encodeURIComponent(room.inviteToken)}`, '_blank', 'noopener,noreferrer'); }}/>)}</Box> : <Paper sx={{ ...glass, p: { xs: 2.25, sm: 3 }, borderRadius: '16px' }}><Typography fontWeight={800}>Пока тихо</Typography><Typography color="rgba(255,255,255,.5)" mt={.5}>Здесь появятся ваши комнаты, комнаты друзей и подписок.</Typography></Paper>}
             </Box>
           </Box>}
 
