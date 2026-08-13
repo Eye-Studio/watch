@@ -140,6 +140,7 @@ export class SignalingGateway {
   private roomCloseRequestedAt = new Map<string, number>();
   private emptyRoomSweepTimer: NodeJS.Timeout | null = null;
   private emptyRoomSweepRunning = false;
+  private readonly explicitLeaveGraceMs = 5_000;
   private readonly emptyRoomReconnectGraceMs = Math.max(5_000, Number(process.env.EMPTY_ROOM_RECONNECT_GRACE_MS ?? 120_000));
 
   afterInit() {
@@ -236,7 +237,7 @@ export class SignalingGateway {
           this.roomCloseRequestedAt.delete(room.roomId);
           continue;
         }
-        const graceMs = this.roomCloseRequestedAt.has(room.roomId) ? 5_000 : this.emptyRoomReconnectGraceMs;
+        const graceMs = this.roomCloseRequestedAt.has(room.roomId) ? this.explicitLeaveGraceMs : this.emptyRoomReconnectGraceMs;
         const persistedEmptySince = room.closingAt != null ? room.closingAt - graceMs : undefined;
         const emptySince = this.emptyRoomSince.get(room.roomId) ?? this.roomCloseRequestedAt.get(room.roomId) ?? persistedEmptySince ?? Date.now();
         this.emptyRoomSince.set(room.roomId, emptySince);
@@ -817,7 +818,15 @@ export class SignalingGateway {
       roomId: null,
       socketId: client.id,
     });
-    this.emitRoomsChanged('member-left', roomId);
+    let roomsChangedReason = 'member-left';
+    if (room && !room.persistent && room.members.length === 0) {
+      const emptySince = Date.now();
+      this.roomCloseRequestedAt.set(roomId, emptySince);
+      this.emptyRoomSince.set(roomId, emptySince);
+      await this.cinemaRooms.setClosingAt(roomId, emptySince + this.explicitLeaveGraceMs);
+      roomsChangedReason = 'room-closing';
+    }
+    this.emitRoomsChanged(roomsChangedReason, roomId);
 
     const streamAuthorLeftPersistentRoom = Boolean(
       existingRoom &&
