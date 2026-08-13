@@ -126,18 +126,13 @@ const BrandLogo = ({ footer = false }: { footer?: boolean }) => (
 );
 
 const StoreBadges = ({ iosUrl, playStoreUrl, ruStoreUrl, compact = false }: Pick<LandingPageProps, 'iosUrl' | 'playStoreUrl' | 'ruStoreUrl'> & { compact?: boolean }) => {
-  const badgeSx = {
-    display: 'block',
-    width: '100% !important',
-    height: '100% !important',
-    objectFit: 'fill',
-  } as const;
+  const artwork = (url: string) => ({ backgroundImage: `url(${url})`, backgroundPosition: 'center', backgroundRepeat: 'no-repeat', backgroundSize: '100% 100%' });
 
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '220px', sm: 'repeat(3, 220px)' }, justifyContent: 'center', alignItems: 'center', gap: { xs: 2, sm: 2.5, md: 3.5 }, width: '100%', mx: 'auto', '& a': { boxSizing: 'border-box', display: 'grid', placeItems: 'center', width: 220, height: { xs: 70, md: compact ? 72 : 76 }, borderRadius: '11px', transition: 'transform .2s ease', '&:hover': { transform: 'translateY(-3px)' }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: '4px' } }, '@media (prefers-reduced-motion: reduce)': { '& a:hover': { transform: 'none' } } }}>
-      {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store"><Box component="img" src="/landing/app-store-badge.svg" alt="Загрузите в App Store" sx={badgeSx}/></Box>}
-      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play" sx={{ p: .65, bgcolor: '#050607', border: '1px solid rgba(255,255,255,.48)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.8)' }}><Box component="img" src="/landing/google-play-badge-tight.png" alt="Доступно в Google Play" sx={{ ...badgeSx, height: 'calc(100% + 2px) !important' }}/></Box>
-      <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore"><Box component="img" src="/landing/rustore-badge.svg" alt="Доступно в RuStore" sx={{ ...badgeSx, height: 'calc(100% - 4px) !important' }}/></Box>
+      {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store" sx={artwork('/landing/app-store-badge.svg')}/>}
+      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play" sx={{ p: .65, bgcolor: '#050607', border: '1px solid rgba(255,255,255,.48)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.8)', ...artwork('/landing/google-play-badge-tight.png'), backgroundOrigin: 'content-box', backgroundClip: 'content-box' }}/>
+      <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore" sx={artwork('/landing/rustore-badge.svg')}/>
     </Box>
   );
 };
@@ -290,8 +285,8 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         </Reveal>
       </Container>
 
-      <Box component="footer" ref={footerRef} sx={{ '--footer-shift': '0px', position: 'relative', overflow: 'hidden', isolation: 'isolate', borderTop: '1px solid rgba(255,255,255,.08)', bgcolor: '#050608', '&:before': { content: '""', position: 'absolute', zIndex: -2, inset: '-70px 0', backgroundImage: 'linear-gradient(90deg,rgba(3,5,8,.92),rgba(3,5,8,.72) 48%,rgba(3,5,8,.82)),linear-gradient(0deg,rgba(3,5,8,.84),rgba(3,5,8,.3)),url(/landing/footer-cinema.jpg)', backgroundSize: 'cover', backgroundPosition: 'center 58%', transform: 'translate3d(0,var(--footer-shift),0) scale(1.06)', willChange: 'transform' }, '&:after': { content: '""', position: 'absolute', zIndex: -1, inset: 0, background: 'linear-gradient(180deg,rgba(5,7,10,.66),rgba(5,7,10,.88))', pointerEvents: 'none' }, '@media (prefers-reduced-motion: reduce)': { '&:before': { transform: 'scale(1.06)', willChange: 'auto' } } }}>
-        <Container maxWidth="xl" sx={{ position: 'relative', py: { xs: 5, md: 6 } }}>
+      <Box component="footer" ref={footerRef} sx={{ '--footer-shift': '0px', position: 'relative', overflow: 'hidden', isolation: 'isolate', borderTop: '1px solid rgba(255,255,255,.08)', bgcolor: '#050608', '&:before': { content: '""', position: 'absolute', zIndex: 0, inset: '-70px 0', backgroundImage: 'linear-gradient(90deg,rgba(3,5,8,.82),rgba(3,5,8,.58) 48%,rgba(3,5,8,.74)),linear-gradient(0deg,rgba(3,5,8,.82),rgba(3,5,8,.24)),url(/landing/footer-cinema.jpg)', backgroundSize: 'cover', backgroundPosition: 'center 58%', transform: 'translate3d(0,var(--footer-shift),0) scale(1.06)', willChange: 'transform', pointerEvents: 'none' }, '@media (prefers-reduced-motion: reduce)': { '&:before': { transform: 'scale(1.06)', willChange: 'auto' } } }}>
+        <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1, py: { xs: 5, md: 6 } }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(230px,.8fr) minmax(0,1.35fr)' }, gap: { xs: 4.5, md: 8 } }}>
             <Box><BrandLogo footer/><Typography variant="body2" color="rgba(255,255,255,.4)" mt={1.5} lineHeight={1.55} sx={{ maxWidth: 270 }}>Видеоплеер для совместного просмотра.</Typography></Box>
             <Box component="nav" aria-label="Навигация в подвале" sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 3.5, sm: 5 } }}>
