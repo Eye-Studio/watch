@@ -238,6 +238,60 @@ describe('CinemaRoomService member pruning', () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes the canonical invite while an occupied temporary room heartbeats', async () => {
+    const store = new Map<string, string>();
+    const client = {
+      get: jest.fn(async (key: string) => store.get(key) ?? null),
+      set: jest.fn(async (key: string, value: string) => { store.set(key, value); return 'OK'; }),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
+    const room = {
+      roomId: 'long-running-room',
+      inviteToken: 'reload-token',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'url', mediaUrl: 'https://example.test/movie.mp4' },
+      playback: { positionMs: 1_000, paused: false, updatedAt: 1 },
+      members: [
+        { deviceId: 'viewer-device', socketId: 'viewer-socket', deviceType: 'desktop', joinedAt: 1 },
+      ],
+    } satisfies CinemaRoom;
+    store.set('cinema:v1:room:long-running-room', JSON.stringify(room));
+
+    await service.pruneMembers(room.roomId, new Set(['viewer-socket']));
+
+    expect(client.set).toHaveBeenCalledWith(
+      'cinema:v1:invite:reload-token',
+      room.roomId,
+      { EX: 86_400 },
+    );
+    await expect(service.getRoomIdByInvite('reload-token')).resolves.toBe(room.roomId);
+  });
+
+  it('recovers an expired canonical invite mapping while the room still exists', async () => {
+    const client = {
+      get: jest.fn(async () => null),
+      set: jest.fn(async () => 'OK'),
+    };
+    const service = new CinemaRoomService({ getClient: () => client } as never, lifecycle as never);
+    jest.spyOn(service, 'listRooms').mockResolvedValue([{
+      roomId: 'recoverable-room',
+      inviteToken: 'expired-mapping-token',
+      createdAt: 1,
+      updatedAt: 1,
+      source: { sourceType: 'url', mediaUrl: 'https://example.test/movie.mp4' },
+      playback: { positionMs: 1_000, paused: false, updatedAt: 1 },
+      members: [],
+    }]);
+
+    await expect(service.getRoomIdByInvite('expired-mapping-token')).resolves.toBe('recoverable-room');
+    expect(client.set).toHaveBeenCalledWith(
+      'cinema:v1:invite:expired-mapping-token',
+      'recoverable-room',
+      { EX: 86_400 },
+    );
+  });
+
   it('keeps the owner role stable and advances the server-owned queue', async () => {
     const store = new Map<string, string>();
     const client = {

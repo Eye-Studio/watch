@@ -4,6 +4,7 @@ import {
   Button,
   IconButton,
   Paper,
+  Portal,
   Stack,
   Typography,
 } from '@mui/material';
@@ -216,8 +217,8 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [qrSpotlight]);
   return <Box onAnimationEnd={onTransitionEnd} sx={{ width: '100%', minHeight: '100vh', animation: leaving ? 'homeOut 320ms ease both' : 'homeIn 360ms cubic-bezier(.22,1,.36,1) both', '@keyframes homeIn': { from: { opacity: 0, transform: 'translateY(18px)' }, to: { opacity: 1, transform: 'none' } }, '@keyframes homeOut': { to: { opacity: 0, transform: 'scale(.985)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
-    {qrSpotlight && <Box role="dialog" aria-modal="true" aria-label="QR-код устройства для сканирования" onClick={closeQrSpotlight} sx={{ position: 'fixed', zIndex: 1600, inset: 0, display: 'grid', placeItems: 'center', p: 2, bgcolor: 'rgba(1,3,7,.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', animation: 'qrBackdropIn 220ms ease both', '@keyframes qrBackdropIn': { from: { opacity: 0 }, to: { opacity: 1 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
-      <Paper elevation={0} onClick={(event) => { event.stopPropagation(); closeQrSpotlight(); }} sx={{ ...glass, p: { xs: 1.5, sm: 2 }, borderRadius: '20px', cursor: 'pointer', animation: 'qrSlideToCenter 420ms cubic-bezier(.2,.86,.24,1) both', '@keyframes qrSlideToCenter': { from: { opacity: .2, transform: { xs: 'translate(22vw,-35vh) scale(.28)', md: 'translate(40vw,-38vh) scale(.24)' } }, to: { opacity: 1, transform: 'translate(0,0) scale(1)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
+    {qrSpotlight && <Portal><Box role="dialog" aria-modal="true" aria-label="QR-код устройства для сканирования" onClick={closeQrSpotlight} sx={{ position: 'fixed', zIndex: 1600, inset: 0, display: 'grid', placeItems: 'center', p: 2, bgcolor: 'rgba(1,3,7,.72)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', cursor: 'pointer', animation: 'qrBackdropIn 220ms ease both', '@keyframes qrBackdropIn': { from: { opacity: 0 }, to: { opacity: 1 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
+      <Paper elevation={0} sx={{ ...glass, p: { xs: 1.5, sm: 2 }, borderRadius: '20px', pointerEvents: 'none', animation: 'qrSlideToCenter 420ms cubic-bezier(.2,.86,.24,1) both', '@keyframes qrSlideToCenter': { from: { opacity: .2, transform: { xs: 'translate(22vw,-35vh) scale(.28)', md: 'translate(40vw,-38vh) scale(.24)' } }, to: { opacity: 1, transform: 'translate(0,0) scale(1)' } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}>
         <Box sx={{ width: 'min(72vw, 360px)', aspectRatio: '1', p: 1, display: 'grid', placeItems: 'center', bgcolor: '#fff', borderRadius: '14px' }}>
           {qrImageSrc
             ? <Box component="img" src={qrImageSrc} alt="QR-код устройства" sx={{ display: 'block', width: '100%', height: '100%' }}/>
@@ -227,7 +228,7 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
         <Typography align="center" sx={{ mt: 1.25, fontWeight: 800 }}>Нажмите ещё раз, чтобы закрыть</Typography>
         <Typography align="center" variant="caption" color="rgba(255,255,255,.5)">Закроется автоматически через 5 секунд</Typography>
       </Paper>
-    </Box>}
+    </Box></Portal>}
     <Box sx={{ width: 'min(1320px, 100%)', mx: 'auto', px: 0, pt: { xs: 9, md: 10.5 }, pb: { xs: 12, md: 6 } }}>
       <Stack direction="row" alignItems="center" spacing={{ xs: 1.25, sm: 2 }} sx={{ mb: { xs: 3, md: 4.5 }, px: { xs: .25, sm: .5 } }}>
         <Box minWidth={0} flex={1}>

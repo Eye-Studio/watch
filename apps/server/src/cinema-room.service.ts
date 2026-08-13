@@ -166,13 +166,29 @@ export class CinemaRoomService {
     const serialized = JSON.stringify(room);
 
     if (room.persistent) {
-      await client.set(this.roomKey(room.roomId), serialized);
+      await Promise.all([
+        client.set(this.roomKey(room.roomId), serialized),
+        room.inviteToken
+          ? client.set(this.inviteKey(room.inviteToken), room.roomId)
+          : Promise.resolve(null),
+      ]);
       return;
     }
 
-    await client.set(this.roomKey(room.roomId), serialized, {
-      EX: this.roomTtlSec,
-    });
+    // Room membership synchronization is also the heartbeat for a temporary
+    // room. Refresh its canonical invite alongside the room itself so a tab
+    // that has been playing longer than INVITE_TTL_SEC can still reload and
+    // rejoin during the reconnect grace instead of orphaning the room.
+    await Promise.all([
+      client.set(this.roomKey(room.roomId), serialized, {
+        EX: this.roomTtlSec,
+      }),
+      room.inviteToken
+        ? client.set(this.inviteKey(room.inviteToken), room.roomId, {
+          EX: this.roomTtlSec,
+        })
+        : Promise.resolve(null),
+    ]);
   }
 
   private async saveInviteMapping(
@@ -393,7 +409,24 @@ export class CinemaRoomService {
   }
 
   async getRoomIdByInvite(inviteToken: string) {
-    return this.redisService.getClient().get(this.inviteKey(inviteToken));
+    const mappedRoomId = await this.redisService.getClient().get(this.inviteKey(inviteToken));
+    if (mappedRoomId) return mappedRoomId;
+
+    // Repair canonical mappings created before invite heartbeats were tied to
+    // room heartbeats. The token is still the proof of access and the room
+    // state remains authoritative; rotated one-off invites are not recovered.
+    const canonicalRoom = (await this.listRooms()).find((room) => room.inviteToken === inviteToken);
+    if (!canonicalRoom) return null;
+    if (canonicalRoom.persistent) {
+      await this.redisService.getClient().set(this.inviteKey(inviteToken), canonicalRoom.roomId);
+    } else {
+      await this.redisService.getClient().set(
+        this.inviteKey(inviteToken),
+        canonicalRoom.roomId,
+        { EX: this.roomTtlSec },
+      );
+    }
+    return canonicalRoom.roomId;
   }
 
   async issueInvite(roomId: string) {
