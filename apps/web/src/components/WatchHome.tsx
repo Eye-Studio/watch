@@ -113,7 +113,7 @@ const RoomCard = ({ room, now, onJoin, compact = false }: { room: DiscoveryRoom;
       <Stack direction="row" spacing={.45} alignItems="center" sx={{ position: 'absolute', top: 9, right: 9, px: .8, py: .35, borderRadius: '9px', bgcolor: 'rgba(3,5,9,.7)', backdropFilter: 'blur(8px)' }}>
         <GroupsRoundedIcon sx={{ fontSize: 15 }}/><Typography variant="caption" fontWeight={800}>{room.onlineMembers}</Typography>
       </Stack>
-      {!room.currentDevicePresent && room.inviteToken && room.closingAt == null && <IconButton aria-label="Войти в комнату" onClick={onJoin} sx={{ position: 'absolute', inset: 0, m: 'auto', width: 48, height: 48, color: '#101319', bgcolor: 'rgba(255,255,255,.9)', '&:hover': { bgcolor: '#fff', transform: 'scale(1.06)' } }}><PlayArrowRoundedIcon/></IconButton>}
+      {room.inviteToken && room.closingAt == null && <IconButton aria-label="Открыть комнату в новой вкладке" onClick={onJoin} sx={{ position: 'absolute', inset: 0, m: 'auto', width: 48, height: 48, color: '#101319', bgcolor: 'rgba(255,255,255,.9)', boxShadow: '0 10px 30px rgba(0,0,0,.34)', '&:hover': { bgcolor: '#fff', transform: 'scale(1.06)' } }}><PlayArrowRoundedIcon/></IconButton>}
       {room.currentDevicePresent && <Typography variant="caption" fontWeight={850} sx={{ position: 'absolute', left: 9, top: 9, px: .8, py: .35, borderRadius: '8px', color: '#86f3b4', bgcolor: 'rgba(3,20,12,.7)' }}>Вы здесь</Typography>}
       {room.closingAt != null && !room.currentDevicePresent && <Typography variant="caption" fontWeight={850} sx={{ position: 'absolute', left: 9, top: 9, px: .8, py: .35, borderRadius: '8px', color: '#ffd58a', bgcolor: 'rgba(28,17,3,.76)' }}>Комната закрывается…</Typography>}
     </Box>
