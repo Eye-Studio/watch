@@ -237,9 +237,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
           <Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, sm: 52, md: 62 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Один вечер.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.38)' }}>Ощущение, что все рядом.</Box></Typography>
         </Box></Reveal>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
-          <Reveal><FeatureVisual image="/landing/sync.webp" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников.">
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'absolute', top: 20, left: 20, px: 1.3, py: .8, borderRadius: '11px', bgcolor: 'rgba(8,11,16,.64)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(14px)' }}><Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#75e4a4', boxShadow: '0 0 14px rgba(117,228,164,.7)' }}/><Typography variant="caption" fontWeight={800}>Синхронизация включена</Typography></Stack>
-          </FeatureVisual></Reveal>
+          <Reveal><FeatureVisual image="/landing/sync-v2.avif" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников."/></Reveal>
           <Reveal delay={80}><FeatureVisual image="/landing/people-v2.avif" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями."/></Reveal>
           <Reveal delay={160}><FeatureVisual image="/landing/qr-v2.avif" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
         </Box>
