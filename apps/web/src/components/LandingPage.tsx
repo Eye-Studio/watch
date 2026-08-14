@@ -10,8 +10,13 @@ import {
   Typography,
 } from '@mui/material';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
+import EmojiEmotionsRoundedIcon from '@mui/icons-material/EmojiEmotionsRounded';
+import FullscreenRoundedIcon from '@mui/icons-material/FullscreenRounded';
+import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded';
 import { FeedbackForm } from './FeedbackForm';
 
@@ -94,7 +99,7 @@ const FeatureVisual = ({
       backgroundColor: '#11151c',
     }}
   >
-    <Box sx={{ position: 'relative', minHeight: { xs: 330, sm: 380, md: 400 }, backgroundImage: `url(${image})`, backgroundPosition: 'center', backgroundSize: 'cover', '&:after': { content: '""', position: 'absolute', inset: 0, background: 'linear-gradient(180deg,rgba(5,7,10,.04),rgba(5,7,10,.04) 72%,rgba(17,21,28,.42))', pointerEvents: 'none' } }}>
+    <Box sx={{ position: 'relative', aspectRatio: '16 / 9', backgroundImage: `url(${image})`, backgroundPosition: 'center', backgroundSize: 'cover', '&:after': { content: '""', position: 'absolute', inset: 0, background: 'linear-gradient(180deg,rgba(5,7,10,.04),rgba(5,7,10,.04) 72%,rgba(17,21,28,.42))', pointerEvents: 'none' } }}>
       {children}
     </Box>
     <Box sx={{ minHeight: { md: 190 }, p: { xs: 2.5, sm: 3, lg: 3.4 }, borderTop: '1px solid rgba(255,255,255,.08)', background: 'linear-gradient(145deg,rgba(22,27,35,.98),rgba(12,15,21,.99))' }}>
@@ -183,7 +188,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: '#07090d', color: '#fff', overflow: 'hidden' }}>
-      <Box ref={heroRef} sx={{ '--hero-shift': '0px', '--hero-player-shift': '0px', '--hero-copy-shift': '0px', '--hero-dim': 1, position: 'relative', minHeight: { xs: 760, md: 790 }, display: 'flex', flexDirection: 'column', '&:before': { content: '""', position: 'absolute', inset: '-120px 0', bgcolor: '#0d1118', backgroundImage: 'linear-gradient(90deg, rgba(5,7,10,.98) 5%, rgba(5,7,10,.72) 48%, rgba(5,7,10,.24)), linear-gradient(0deg,#07090d 0%, transparent 35%), url(/landing/hero.webp)', backgroundPosition: { xs: '68% center', md: 'center' }, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', transform: 'translate3d(0,var(--hero-shift),0) scale(1.075)', opacity: 'var(--hero-dim)', willChange: 'transform,opacity' } }}>
+      <Box ref={heroRef} sx={{ '--hero-shift': '0px', '--hero-player-shift': '0px', '--hero-copy-shift': '0px', '--hero-dim': 1, position: 'relative', minHeight: { xs: 760, md: 790 }, display: 'flex', flexDirection: 'column', '&:before': { content: '""', position: 'absolute', inset: '-120px 0', bgcolor: '#0d1118', backgroundImage: 'linear-gradient(90deg, rgba(5,7,10,.98) 5%, rgba(5,7,10,.72) 48%, rgba(5,7,10,.24)), linear-gradient(0deg,#07090d 0%, transparent 35%), url(/landing/hero-v2.avif)', backgroundPosition: { xs: '72% center', md: 'center' }, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', transform: 'translate3d(0,var(--hero-shift),0) scale(1.075)', opacity: 'var(--hero-dim)', willChange: 'transform,opacity' } }}>
         <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1 }}>
           <Stack component="header" direction="row" alignItems="center" justifyContent="space-between" sx={{ height: { xs: 78, md: 92 } }}>
             <BrandLogo/>
@@ -208,10 +213,11 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
             </Box>
 
             <Paper sx={{ ...glass, display: 'block', ml: 'auto', width: 'min(100%, 570px)', borderRadius: { xs: '17px', md: '22px' }, p: { xs: .8, md: 1.2 }, transform: { xs: 'translate3d(0,var(--hero-player-shift),0)', md: 'translate3d(0,var(--hero-player-shift),0) perspective(1100px) rotateY(-3deg) rotateX(1deg)' }, willChange: 'transform' }}>
-              <Box sx={{ position: 'relative', aspectRatio: '16/9', overflow: 'hidden', borderRadius: '15px', bgcolor: '#171c24', background: `linear-gradient(0deg,rgba(4,6,9,.55),transparent 55%), url(${playerImage}) center/cover` }}>
+              <Box sx={{ position: 'relative', aspectRatio: '16/9', overflow: 'hidden', borderRadius: '15px', bgcolor: '#171c24', background: `linear-gradient(0deg,rgba(4,6,9,.68),transparent 62%), url(${playerImage}) center/cover` }}>
                 <Stack direction="row" spacing={-.8} sx={{ position: 'absolute', top: 15, right: 15 }}>{['А','М','К'].map((letter, index) => <Avatar key={letter} sx={{ width: 31, height: 31, fontSize: 12, bgcolor: ['#536376','#765c57','#4c675d'][index], border: '2px solid #101318' }}>{letter}</Avatar>)}</Stack>
-                <Box sx={{ position: 'absolute', left: 18, right: 18, bottom: 17 }}>
-                  <Stack direction="row" alignItems="center" spacing={1.2}><IconButton sx={{ width: 38, height: 38, color: '#090b0e', bgcolor: '#fff', '&:hover': { bgcolor: '#fff' } }}><PauseRoundedIcon/></IconButton><Box sx={{ flex: 1, height: 3, bgcolor: 'rgba(255,255,255,.24)', borderRadius: 2 }}><Box sx={{ width: '56%', height: '100%', bgcolor: '#fff' }}/></Box><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>42:18</Typography><VolumeUpRoundedIcon sx={{ fontSize: 20 }}/></Stack>
+                <Box sx={{ position: 'absolute', left: { xs: 9, sm: 13 }, right: { xs: 9, sm: 13 }, bottom: { xs: 8, sm: 11 }, px: { xs: 1, sm: 1.35 }, py: { xs: .65, sm: .9 }, borderRadius: { xs: '10px', sm: '13px' }, bgcolor: 'rgba(7,9,13,.62)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(14px)' }}>
+                  <Stack direction="row" alignItems="center" spacing={{ xs: .7, sm: 1.05 }}><IconButton sx={{ width: { xs: 29, sm: 34 }, height: { xs: 29, sm: 34 }, color: '#090b0e', bgcolor: '#fff', '&:hover': { bgcolor: '#fff' } }}><PauseRoundedIcon sx={{ fontSize: { xs: 18, sm: 21 } }}/></IconButton><Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' }, fontFamily: 'monospace', color: 'rgba(255,255,255,.68)' }}>18:24</Typography><Box sx={{ flex: 1, height: 3, bgcolor: 'rgba(255,255,255,.22)', borderRadius: 2 }}><Box sx={{ width: '56%', height: '100%', bgcolor: '#fff', borderRadius: 2 }}/></Box><Typography variant="caption" sx={{ fontFamily: 'monospace' }}>42:18</Typography><FullscreenRoundedIcon sx={{ fontSize: { xs: 17, sm: 20 } }}/></Stack>
+                  <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: { xs: .55, sm: .8 }, color: 'rgba(255,255,255,.78)' }}><Stack direction="row" spacing={{ xs: .8, sm: 1.2 }}><QrCode2RoundedIcon sx={{ fontSize: { xs: 16, sm: 19 } }}/><GroupsRoundedIcon sx={{ fontSize: { xs: 17, sm: 20 } }}/></Stack><EmojiEmotionsRoundedIcon sx={{ fontSize: { xs: 18, sm: 21 } }}/><Stack direction="row" spacing={{ xs: .8, sm: 1.2 }}><VolumeUpRoundedIcon sx={{ fontSize: { xs: 17, sm: 20 } }}/><MoreHorizRoundedIcon sx={{ fontSize: { xs: 18, sm: 21 } }}/></Stack></Stack>
                 </Box>
                 <Typography sx={{ position: 'absolute', left: '50%', top: '46%', transform: 'translate(-50%,-50%)', fontSize: 36, filter: 'drop-shadow(0 4px 8px #000)' }}>👏</Typography>
               </Box>
@@ -234,10 +240,8 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
           <Reveal><FeatureVisual image="/landing/sync.webp" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников.">
             <Stack direction="row" alignItems="center" spacing={1} sx={{ position: 'absolute', top: 20, left: 20, px: 1.3, py: .8, borderRadius: '11px', bgcolor: 'rgba(8,11,16,.64)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(14px)' }}><Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#75e4a4', boxShadow: '0 0 14px rgba(117,228,164,.7)' }}/><Typography variant="caption" fontWeight={800}>Синхронизация включена</Typography></Stack>
           </FeatureVisual></Reveal>
-          <Reveal delay={80}><FeatureVisual image="/landing/people.webp" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями.">
-            <Stack direction="row" spacing={-.8} sx={{ position: 'absolute', top: 20, right: 20 }}>{['А','М','К','+2'].map((letter, index) => <Avatar key={letter} sx={{ width: 36, height: 36, fontSize: 12, bgcolor: ['#536376','#765c57','#4c675d','#242b35'][index], border: '2px solid rgba(8,11,16,.9)', backdropFilter: 'blur(10px)' }}>{letter}</Avatar>)}</Stack>
-          </FeatureVisual></Reveal>
-          <Reveal delay={160}><FeatureVisual image="/landing/qr.webp" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
+          <Reveal delay={80}><FeatureVisual image="/landing/people-v2.avif" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями."/></Reveal>
+          <Reveal delay={160}><FeatureVisual image="/landing/qr-v2.avif" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
         </Box>
       </Container>
 
