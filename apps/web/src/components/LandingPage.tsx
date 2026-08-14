@@ -154,7 +154,7 @@ const FooterLink = ({ children, href, onClick }: { children: React.ReactNode; hr
 );
 
 export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteNavigate }: LandingPageProps) => {
-  const playerImage = '/landing/player-scene.jpg';
+  const playerImage = '/landing/player-scene-web.avif';
   const heroRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
 
@@ -188,7 +188,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: '#07090d', color: '#fff', overflow: 'hidden' }}>
-      <Box ref={heroRef} sx={{ '--hero-shift': '0px', '--hero-player-shift': '0px', '--hero-copy-shift': '0px', '--hero-dim': 1, position: 'relative', minHeight: { xs: 760, md: 790 }, display: 'flex', flexDirection: 'column', '&:before': { content: '""', position: 'absolute', inset: '-120px 0', bgcolor: '#0d1118', backgroundImage: 'linear-gradient(90deg, rgba(5,7,10,.98) 5%, rgba(5,7,10,.72) 48%, rgba(5,7,10,.24)), linear-gradient(0deg,#07090d 0%, transparent 35%), url(/landing/hero-v2.avif)', backgroundPosition: { xs: '72% center', md: 'center' }, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', transform: 'translate3d(0,var(--hero-shift),0) scale(1.075)', opacity: 'var(--hero-dim)', willChange: 'transform,opacity' } }}>
+      <Box ref={heroRef} sx={{ '--hero-shift': '0px', '--hero-player-shift': '0px', '--hero-copy-shift': '0px', '--hero-dim': 1, position: 'relative', minHeight: { xs: 760, md: 790 }, display: 'flex', flexDirection: 'column', '&:before': { content: '""', position: 'absolute', inset: '-120px 0', bgcolor: '#0d1118', backgroundImage: 'linear-gradient(90deg, rgba(5,7,10,.98) 5%, rgba(5,7,10,.72) 48%, rgba(5,7,10,.24)), linear-gradient(0deg,#07090d 0%, transparent 35%), url(/landing/hero-web.avif)', backgroundPosition: { xs: '72% center', md: 'center' }, backgroundSize: 'cover', backgroundRepeat: 'no-repeat', transform: 'translate3d(0,var(--hero-shift),0) scale(1.075)', opacity: 'var(--hero-dim)', willChange: 'transform,opacity' } }}>
         <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1 }}>
           <Stack component="header" direction="row" alignItems="center" justifyContent="space-between" sx={{ height: { xs: 78, md: 92 } }}>
             <BrandLogo/>
@@ -237,9 +237,9 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
           <Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, sm: 52, md: 62 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Один вечер.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.38)' }}>Ощущение, что все рядом.</Box></Typography>
         </Box></Reveal>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
-          <Reveal><FeatureVisual image="/landing/sync-v2.avif" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников."/></Reveal>
-          <Reveal delay={80}><FeatureVisual image="/landing/people-v2.avif" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями."/></Reveal>
-          <Reveal delay={160}><FeatureVisual image="/landing/qr-v2.avif" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
+          <Reveal><FeatureVisual image="/landing/sync-web.avif" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников."/></Reveal>
+          <Reveal delay={80}><FeatureVisual image="/landing/people-web.avif" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями."/></Reveal>
+          <Reveal delay={160}><FeatureVisual image="/landing/qr-web.avif" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
         </Box>
       </Container>
 
@@ -254,11 +254,11 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         <Reveal>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
             {[
-              { image: '/landing/devices/projector.jpg', eyebrow: 'БОЛЬШОЙ ЭКРАН', title: 'На проекторе', text: 'Домашний кинозал — с общей паузой, реакциями и голосом.' },
-              { image: '/landing/devices/car.jpg', eyebrow: 'В ДОРОГЕ И НА СТОЯНКЕ', title: 'В автомобиле', text: 'Продолжайте просмотр на экране машины, когда это безопасно.' },
-              { image: '/landing/devices/screens.jpg', eyebrow: 'ЛЮБОЕ УСТРОЙСТВО', title: 'ТВ, ПК и мобильные', text: 'Телевизор, компьютер, планшет и телефон остаются в одном моменте.' },
+              { image: '/landing/devices/projector-web.avif', eyebrow: 'БОЛЬШОЙ ЭКРАН', title: 'На проекторе', text: 'Домашний кинозал — с общей паузой, реакциями и голосом.' },
+              { image: '/landing/devices/car-web.avif', eyebrow: 'В ДОРОГЕ И НА СТОЯНКЕ', title: 'В автомобиле', text: 'Продолжайте просмотр на экране машины, когда это безопасно.' },
+              { image: '/landing/devices/screens-web.avif', eyebrow: 'ЛЮБОЕ УСТРОЙСТВО', title: 'ТВ, ПК и мобильные', text: 'Телевизор, компьютер, планшет и телефон остаются в одном моменте.' },
             ].map((item) => <Paper key={item.title} component="article" sx={{ ...glass, overflow: 'hidden', borderRadius: { xs: '18px', md: '22px' }, bgcolor: '#11151c' }}>
-              <Box component="img" src={item.image} alt="" loading="lazy" decoding="async" width="1400" height="933" sx={{ display: 'block', width: '100%', aspectRatio: '8 / 5', objectFit: 'cover' }}/>
+              <Box component="img" src={item.image} alt="" loading="lazy" decoding="async" width="960" height="600" sx={{ display: 'block', width: '100%', aspectRatio: '8 / 5', objectFit: 'cover' }}/>
               <Box sx={{ p: { xs: 2.25, sm: 2.6 } }}><Typography variant="overline" sx={{ color: 'rgba(255,255,255,.45)', fontWeight: 800, letterSpacing: '.15em' }}>{item.eyebrow}</Typography><Typography component="h3" sx={{ mt: .35, fontSize: { xs: 27, lg: 31 }, lineHeight: 1.05, letterSpacing: '-.04em', fontWeight: 900 }}>{item.title}</Typography><Typography sx={{ mt: 1, color: 'rgba(255,255,255,.58)', lineHeight: 1.55 }}>{item.text}</Typography></Box>
             </Paper>)}
           </Box>
@@ -287,7 +287,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         </Reveal>
       </Container>
 
-      <Box component="footer" ref={footerRef} sx={{ '--footer-shift': '0px', position: 'relative', overflow: 'hidden', isolation: 'isolate', borderTop: '1px solid rgba(255,255,255,.1)', bgcolor: '#050608', '&:before': { content: '""', position: 'absolute', zIndex: 0, inset: '-70px 0', backgroundImage: 'linear-gradient(90deg,rgba(3,5,8,.58),rgba(3,5,8,.34) 48%,rgba(3,5,8,.5)),linear-gradient(0deg,rgba(3,5,8,.62),rgba(3,5,8,.08)),url(/landing/footer-cinema.jpg)', backgroundSize: 'cover', backgroundPosition: 'center 58%', filter: 'saturate(.92) contrast(1.06)', transform: 'translate3d(0,var(--footer-shift),0) scale(1.06)', willChange: 'transform', pointerEvents: 'none' }, '@media (prefers-reduced-motion: reduce)': { '&:before': { transform: 'scale(1.06)', willChange: 'auto' } } }}>
+      <Box component="footer" ref={footerRef} sx={{ '--footer-shift': '0px', position: 'relative', overflow: 'hidden', isolation: 'isolate', borderTop: '1px solid rgba(255,255,255,.1)', bgcolor: '#050608', '&:before': { content: '""', position: 'absolute', zIndex: 0, inset: '-70px 0', backgroundImage: 'linear-gradient(90deg,rgba(3,5,8,.58),rgba(3,5,8,.34) 48%,rgba(3,5,8,.5)),linear-gradient(0deg,rgba(3,5,8,.62),rgba(3,5,8,.08)),url(/landing/footer-cinema-web.avif)', backgroundSize: 'cover', backgroundPosition: 'center 58%', filter: 'saturate(.92) contrast(1.06)', transform: 'translate3d(0,var(--footer-shift),0) scale(1.06)', willChange: 'transform', pointerEvents: 'none' }, '@media (prefers-reduced-motion: reduce)': { '&:before': { transform: 'scale(1.06)', willChange: 'auto' } } }}>
         <Container maxWidth="xl" sx={{ position: 'relative', zIndex: 1, py: { xs: 5, md: 6 } }}>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(230px,.8fr) minmax(0,1.35fr)' }, gap: { xs: 4.5, md: 8 } }}>
             <Box><BrandLogo footer/><Typography variant="body2" color="rgba(255,255,255,.4)" mt={1.5} lineHeight={1.55} sx={{ maxWidth: 270 }}>Видеоплеер для совместного просмотра.</Typography></Box>
