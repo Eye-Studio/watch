@@ -5,7 +5,7 @@ import { selectedIceTransport } from './iceTransport';
 import { describeConferenceSignal, type ConferenceSignal, type ConferenceSignalPayload } from './protocol';
 import { inboundRtpBytes } from './rtpHealth';
 import { PeerSegmentTransport } from './p2pSegmentTransport';
-import { desiredSenderDirection, replaceTrackWithSendLaneFallback, type ConferenceSenderLane } from './senderTrack';
+import { addCanonicalConferenceTransceivers, desiredSenderDirection, replaceTrackWithPeerRebuildFallback, type ConferenceSenderLane } from './senderTrack';
 
 const stunIceServers: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -51,6 +51,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const preferencesRetryTimersRef = useRef(new Map<string, number>());
   const offerAnswerTimersRef = useRef(new Map<string, number>());
   const requestRenegotiationRef = useRef<(peerId: string) => void>(() => undefined);
+  const rebuildPeerRef = useRef<(peerId: string, reason: string) => void>(() => undefined);
   const sendPreferencesRef = useRef<(peerId: string) => void>(() => undefined);
   const peerStatesRef = useRef(new Map<string, ConferencePeerState>());
   const inboundRtpTimersRef = useRef(new Map<string, number>());
@@ -93,7 +94,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       'video:receive-missing',
       'audio:receive-start', 'audio:receive-muted', 'audio:receive-ended',
       'video:send-start', 'video:send-stop', 'audio:send-start', 'audio:send-stop',
-      'video:sender-lane-recreated', 'audio:sender-lane-recreated',
+      'video:sender-peer-rebuild', 'audio:sender-peer-rebuild',
       'video:sender-config-error', 'audio:sender-config-error',
     ]);
     if (!important.has(event)) return;
@@ -243,7 +244,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (current?.pc === pc && current.transceiver.sender) return current;
     const transceiver = negotiatedTransceiver(pc, kind);
     if (!transceiver) return null;
-    const lane: ConferenceSenderLane = { pc, transceiver, dedicatedSend: false };
+    const lane: ConferenceSenderLane = { pc, transceiver };
     senderLanesRef.current.set(key, lane);
     return lane;
   }, []);
@@ -262,13 +263,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const nextTrack = cameraEnabledRef.current && quality !== 'off' ? track : null;
     const previousTrack = lane.transceiver.sender.track;
     const previousDirection = lane.transceiver.direction;
-    let fallbackCreated = false;
     try {
-      const replacement = await replaceTrackWithSendLaneFallback({ pc, lane, kind: 'video', track: nextTrack, stream: localStreamRef.current });
-      lane = replacement.lane;
-      fallbackCreated = replacement.fallbackCreated;
-      senderLanesRef.current.set(`${peerId}:video`, lane);
-      if (replacement.fallbackCreated) conferenceLog('video:sender-lane-recreated', { peerId, trackId: nextTrack?.id ?? null });
+      const replacement = await replaceTrackWithPeerRebuildFallback({ lane, kind: 'video', track: nextTrack });
+      if (replacement.peerRebuildRequired) {
+        conferenceLog('video:sender-peer-rebuild', { peerId, trackId: nextTrack?.id ?? null });
+        rebuildPeerRef.current(peerId, 'video-replace-track');
+        return;
+      }
     } catch (error) {
       conferenceLog('video:sender-config-error', { peerId, error: error instanceof Error ? error.message : String(error) });
       if (isCurrent()) requestRenegotiationRef.current(peerId);
@@ -278,7 +279,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     // Keep the negotiated lane bidirectional. Actual traffic is controlled by
     // per-peer media preferences and replaceTrack(track/null); changing SDP
     // direction here can accidentally close the opposite side of the same lane.
-    lane.transceiver.direction = desiredSenderDirection(lane);
+    lane.transceiver.direction = desiredSenderDirection();
     const directionChanged = previousDirection !== lane.transceiver.direction;
     const effectiveQuality = cameraEnabledRef.current && track ? quality : 'off';
     const previousQuality = peer.send.video.enabled;
@@ -311,7 +312,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     // lane alive after replaceTrack(null -> track), producing zero outbound RTP
     // until the next offer/answer cycle.
     const addedTrack = !previousTrack && Boolean(nextTrack);
-    if ((directionChanged || addedTrack || fallbackCreated) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    if ((directionChanged || addedTrack) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }), [conferenceLog, enqueueSenderOperation, senderLaneFor, stateFor, syncLocalVideoTransport, wantedVideoQuality]);
@@ -327,20 +328,20 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const track = peer.send.audio.requested ? localStreamRef.current?.getAudioTracks()[0] ?? null : null;
     const previousTrack = lane.transceiver.sender.track;
     const previousDirection = lane.transceiver.direction;
-    let fallbackCreated = false;
     try {
-      const replacement = await replaceTrackWithSendLaneFallback({ pc, lane, kind: 'audio', track, stream: localStreamRef.current });
-      lane = replacement.lane;
-      fallbackCreated = replacement.fallbackCreated;
-      senderLanesRef.current.set(`${peerId}:audio`, lane);
-      if (replacement.fallbackCreated) conferenceLog('audio:sender-lane-recreated', { peerId, trackId: track?.id ?? null });
+      const replacement = await replaceTrackWithPeerRebuildFallback({ lane, kind: 'audio', track });
+      if (replacement.peerRebuildRequired) {
+        conferenceLog('audio:sender-peer-rebuild', { peerId, trackId: track?.id ?? null });
+        rebuildPeerRef.current(peerId, 'audio-replace-track');
+        return;
+      }
     } catch (error) {
       conferenceLog('audio:sender-config-error', { peerId, error: error instanceof Error ? error.message : String(error) });
       if (isCurrent()) requestRenegotiationRef.current(peerId);
       return;
     }
     if (!isCurrent()) return;
-    lane.transceiver.direction = desiredSenderDirection(lane);
+    lane.transceiver.direction = desiredSenderDirection();
     const directionChanged = previousDirection !== lane.transceiver.direction;
     const sending = Boolean(track?.enabled);
     const wasSending = peer.send.audio.enabled;
@@ -350,7 +351,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       if (!sending) peer.send.audio.active = false;
     }
     const addedTrack = !previousTrack && Boolean(track);
-    if ((directionChanged || addedTrack || fallbackCreated) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
+    if ((directionChanged || addedTrack) && pc.signalingState === 'stable' && pc.currentRemoteDescription) {
       requestRenegotiationRef.current(peerId);
     }
   }), [conferenceLog, enqueueSenderOperation, senderLaneFor, stateFor]);
@@ -361,10 +362,14 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const relay = turnFallbackPeersRef.current.has(peerId) && turnServersRef.current.length > 0;
     const pc = new RTCPeerConnection({ iceServers: relay ? turnServersRef.current : stunIceServers, iceTransportPolicy: relay ? 'relay' : 'all' });
     conferenceLog('peer:create', { peerId, transport: relay ? 'turn' : 'stun' });
-    pc.addTransceiver('video', { direction: 'sendrecv' });
-    pc.addTransceiver('audio', { direction: 'sendrecv' });
-    segmentTransportRef.current?.attachPeer(peerId, pc, negotiationOwner(socketRef.current?.id ?? '', peerId));
     const peer = stateFor(peerId);
+    const stream = localStreamRef.current;
+    const videoTrack = cameraEnabledRef.current && peer.send.video.requested !== 'off' ? stream?.getVideoTracks()[0] ?? null : null;
+    const audioTrack = peer.send.audio.requested ? stream?.getAudioTracks()[0] ?? null : null;
+    const { video: videoLane, audio: audioLane } = addCanonicalConferenceTransceivers({ pc, stream, videoTrack, audioTrack });
+    senderLanesRef.current.set(`${peerId}:video`, { pc, transceiver: videoLane });
+    senderLanesRef.current.set(`${peerId}:audio`, { pc, transceiver: audioLane });
+    segmentTransportRef.current?.attachPeer(peerId, pc, negotiationOwner(socketRef.current?.id ?? '', peerId));
     peer.connection = 'connecting';
     publishPeerTransport(peerId, 'connecting');
     pc.onicecandidate = (event) => {
@@ -551,6 +556,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     setPeerTransports((current) => { const next = { ...current }; delete next[peerId]; return next; });
     syncLocalVideoTransport();
   }, [conferenceLog, stateFor, syncLocalVideoTransport]);
+
+  rebuildPeerRef.current = (peerId: string, reason: string) => {
+    if (!peerSocketIdsRef.current.includes(peerId)) return;
+    conferenceLog('peer:close', { peerId, forgetPreferences: false, reason });
+    closePeer(peerId);
+    window.setTimeout(() => reconcilePeerRef.current(peerId), 200);
+  };
 
   reconcilePeerRef.current = (peerId: string) => {
     if (!roomId || !peerSocketIdsRef.current.includes(peerId) || peersRef.current.has(peerId)) return;

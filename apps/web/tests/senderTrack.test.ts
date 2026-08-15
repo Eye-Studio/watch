@@ -1,64 +1,65 @@
 import { describe, expect, test, vi } from 'vitest';
-import { desiredSenderDirection, isReplaceTrackRenegotiationError, replaceTrackWithSendLaneFallback, type ConferenceSenderLane } from '../src/conference/senderTrack';
+import { addCanonicalConferenceTransceivers, desiredSenderDirection, isReplaceTrackRenegotiationError, replaceTrackWithPeerRebuildFallback, type ConferenceSenderLane } from '../src/conference/senderTrack';
 
-const makeLane = (replaceTrack: (track: MediaStreamTrack | null) => Promise<void>, dedicatedSend = false) => {
+const makeLane = (replaceTrack: (track: MediaStreamTrack | null) => Promise<void>) => {
   const transceiver = {
-    direction: dedicatedSend ? 'sendonly' : 'sendrecv',
+    direction: 'sendrecv',
     sender: { replaceTrack },
   } as unknown as RTCRtpTransceiver;
-  const addTransceiver = vi.fn(() => ({ direction: 'sendonly', sender: { replaceTrack: vi.fn() } }) as unknown as RTCRtpTransceiver);
-  const pc = { signalingState: 'stable', addTransceiver } as unknown as RTCPeerConnection;
-  return { pc, lane: { pc, transceiver, dedicatedSend } satisfies ConferenceSenderLane, addTransceiver };
+  const pc = { signalingState: 'stable' } as unknown as RTCPeerConnection;
+  return { pc, lane: { pc, transceiver } satisfies ConferenceSenderLane };
 };
 
 describe('conference sender track fallback', () => {
+  test('creates canonical video then audio m-lines and seeds available local tracks', () => {
+    const added: Array<{ source: string | MediaStreamTrack; init: RTCRtpTransceiverInit }> = [];
+    const pc = {
+      addTransceiver: vi.fn((source: string | MediaStreamTrack, init: RTCRtpTransceiverInit) => {
+        added.push({ source, init });
+        return { sender: {}, receiver: {} } as RTCRtpTransceiver;
+      }),
+    } as unknown as RTCPeerConnection;
+    const stream = {} as MediaStream;
+    const videoTrack = { kind: 'video' } as MediaStreamTrack;
+
+    addCanonicalConferenceTransceivers({ pc, stream, videoTrack, audioTrack: null });
+
+    expect(added).toEqual([
+      { source: videoTrack, init: { direction: 'sendrecv', streams: [stream] } },
+      { source: 'audio', init: { direction: 'sendrecv', streams: [] } },
+    ]);
+  });
+
   test('keeps the negotiated lane when replaceTrack succeeds', async () => {
     const replaceTrack = vi.fn(async () => undefined);
-    const { pc, lane, addTransceiver } = makeLane(replaceTrack);
+    const { lane } = makeLane(replaceTrack);
     const track = { kind: 'video' } as MediaStreamTrack;
 
-    const result = await replaceTrackWithSendLaneFallback({ pc, lane, kind: 'video', track, stream: null });
+    const result = await replaceTrackWithPeerRebuildFallback({ lane, kind: 'video', track });
 
     expect(replaceTrack).toHaveBeenCalledWith(track);
-    expect(result).toEqual({ lane, fallbackCreated: false });
-    expect(addTransceiver).not.toHaveBeenCalled();
-    expect(desiredSenderDirection(result.lane)).toBe('sendrecv');
+    expect(result).toEqual({ peerRebuildRequired: false });
+    expect(desiredSenderDirection()).toBe('sendrecv');
   });
 
-  test('creates one send-only lane when replaceTrack requires renegotiation', async () => {
+  test('requests a canonical peer rebuild when replaceTrack requires renegotiation', async () => {
     const replaceTrack = vi.fn(async () => { throw new DOMException('Renegotiation required', 'InvalidModificationError'); });
-    const { pc, lane, addTransceiver } = makeLane(replaceTrack);
+    const { lane } = makeLane(replaceTrack);
     const track = { kind: 'video' } as MediaStreamTrack;
-    const stream = {} as MediaStream;
+    const result = await replaceTrackWithPeerRebuildFallback({ lane, kind: 'video', track });
 
-    const result = await replaceTrackWithSendLaneFallback({ pc, lane, kind: 'video', track, stream });
-
-    expect(lane.transceiver.direction).toBe('recvonly');
-    expect(addTransceiver).toHaveBeenCalledWith(track, { direction: 'sendonly', streams: [stream] });
-    expect(result.fallbackCreated).toBe(true);
-    expect(result.lane.dedicatedSend).toBe(true);
-    expect(desiredSenderDirection(result.lane)).toBe('sendonly');
-  });
-
-  test('retires an incompatible dedicated lane before replacing it', async () => {
-    const replaceTrack = vi.fn(async () => { throw { name: 'InvalidModificationError' }; });
-    const { pc, lane } = makeLane(replaceTrack, true);
-    const result = await replaceTrackWithSendLaneFallback({ pc, lane, kind: 'audio', track: { kind: 'audio' } as MediaStreamTrack, stream: null });
-
-    expect(lane.transceiver.direction).toBe('inactive');
-    expect(result.lane.dedicatedSend).toBe(true);
+    expect(lane.transceiver.direction).toBe('sendrecv');
+    expect(result.peerRebuildRequired).toBe(true);
   });
 
   test('does not add a lane for detach or unrelated failures', async () => {
     const invalidReplace = vi.fn(async () => { throw new DOMException('Renegotiation required', 'InvalidModificationError'); });
     const invalid = makeLane(invalidReplace);
-    await expect(replaceTrackWithSendLaneFallback({ pc: invalid.pc, lane: invalid.lane, kind: 'video', track: null, stream: null })).rejects.toMatchObject({ name: 'InvalidModificationError' });
-    expect(invalid.addTransceiver).not.toHaveBeenCalled();
+    await expect(replaceTrackWithPeerRebuildFallback({ lane: invalid.lane, kind: 'video', track: null })).rejects.toMatchObject({ name: 'InvalidModificationError' });
 
     const otherReplace = vi.fn(async () => { throw new DOMException('sender stopped', 'InvalidStateError'); });
     const other = makeLane(otherReplace);
-    await expect(replaceTrackWithSendLaneFallback({ pc: other.pc, lane: other.lane, kind: 'video', track: { kind: 'video' } as MediaStreamTrack, stream: null })).rejects.toMatchObject({ name: 'InvalidStateError' });
-    expect(other.addTransceiver).not.toHaveBeenCalled();
+    await expect(replaceTrackWithPeerRebuildFallback({ lane: other.lane, kind: 'video', track: { kind: 'video' } as MediaStreamTrack })).rejects.toMatchObject({ name: 'InvalidStateError' });
   });
 
   test('recognizes browser and cross-realm InvalidModificationError shapes', () => {

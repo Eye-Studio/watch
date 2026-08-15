@@ -3,48 +3,57 @@ import type { MediaKind } from './model';
 export interface ConferenceSenderLane {
   pc: RTCPeerConnection;
   transceiver: RTCRtpTransceiver;
-  dedicatedSend: boolean;
 }
+
+export const addCanonicalConferenceTransceivers = ({
+  pc,
+  stream,
+  videoTrack,
+  audioTrack,
+}: {
+  pc: RTCPeerConnection;
+  stream: MediaStream | null;
+  videoTrack: MediaStreamTrack | null;
+  audioTrack: MediaStreamTrack | null;
+}) => {
+  const video = pc.addTransceiver(videoTrack ?? 'video', {
+    direction: 'sendrecv',
+    streams: videoTrack && stream ? [stream] : [],
+  });
+  const audio = pc.addTransceiver(audioTrack ?? 'audio', {
+    direction: 'sendrecv',
+    streams: audioTrack && stream ? [stream] : [],
+  });
+  return { video, audio };
+};
 
 export const isReplaceTrackRenegotiationError = (error: unknown) =>
   typeof DOMException !== 'undefined' && error instanceof DOMException
     ? error.name === 'InvalidModificationError'
     : Boolean(error && typeof error === 'object' && 'name' in error && error.name === 'InvalidModificationError');
 
-export const replaceTrackWithSendLaneFallback = async ({
-  pc,
+export const replaceTrackWithPeerRebuildFallback = async ({
   lane,
   kind,
   track,
-  stream,
 }: {
-  pc: RTCPeerConnection;
   lane: ConferenceSenderLane;
   kind: MediaKind;
   track: MediaStreamTrack | null;
-  stream: MediaStream | null;
-}): Promise<{ lane: ConferenceSenderLane; fallbackCreated: boolean }> => {
+}): Promise<{ peerRebuildRequired: boolean }> => {
   if (track && track.kind !== kind) throw new TypeError(`Expected a ${kind} track, received ${track.kind}`);
   try {
     await lane.transceiver.sender.replaceTrack(track);
-    return { lane, fallbackCreated: false };
+    return { peerRebuildRequired: false };
   } catch (error) {
-    if (!track || !isReplaceTrackRenegotiationError(error) || pc.signalingState === 'closed') throw error;
+    if (!track || !isReplaceTrackRenegotiationError(error) || lane.pc.signalingState === 'closed') throw error;
 
-    // Some Chromium/native SDP combinations negotiate a receive-capable m-line
-    // whose sender envelope cannot accept a later null -> camera/microphone
-    // replacement. Preserve that lane for inbound media and advertise the local
-    // source on a fresh send-only m-line in the next offer/answer cycle.
-    lane.transceiver.direction = lane.dedicatedSend ? 'inactive' : 'recvonly';
-    const replacement = pc.addTransceiver(track, {
-      direction: 'sendonly',
-      streams: stream ? [stream] : [],
-    });
-    return {
-      lane: { pc, transceiver: replacement, dedicatedSend: true },
-      fallbackCreated: true,
-    };
+    // A third send-only m-line looks tempting here, but native WebRTC stacks may
+    // reorder that answer or keep rendering the original receive lane. Rebuild a
+    // canonical video -> audio peer instead; its video transceiver is seeded with
+    // the local track before the next offer is created.
+    return { peerRebuildRequired: true };
   }
 };
 
-export const desiredSenderDirection = (lane: ConferenceSenderLane) => lane.dedicatedSend ? 'sendonly' : 'sendrecv';
+export const desiredSenderDirection = () => 'sendrecv' as const;
