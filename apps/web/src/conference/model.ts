@@ -40,4 +40,7 @@ export const peerNeedsConnection = (peer: ConferencePeerState) =>
   || peer.send.audio.requested
   || peer.send.video.requested !== 'off';
 
-export const negotiationOwner = (localId: string, peerId: string) => localId.localeCompare(peerId) < 0;
+// Kotlin and Swift both compare Socket.IO ids by their raw Unicode/code-unit
+// ordering. localeCompare() applies locale collation (case and punctuation can
+// move), which can make both peers believe the other side owns negotiation.
+export const negotiationOwner = (localId: string, peerId: string) => localId < peerId;
