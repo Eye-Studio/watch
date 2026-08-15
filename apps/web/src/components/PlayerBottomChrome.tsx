@@ -207,7 +207,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
     >
       <Stack spacing={0.1}>
         <Stack direction="row" spacing={1.5} alignItems="center">
-          <IconButton size="small" disabled={!canTransport} onClick={onTransportToggle} sx={iconButtonSx}>
+          <IconButton aria-label={isPlaybackPaused ? 'Воспроизвести' : 'Пауза'} size="small" disabled={!canTransport} onClick={onTransportToggle} sx={iconButtonSx}>
             {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
           </IconButton>
           <Typography ref={playbackLabelRef} variant="caption" sx={{ color: 'rgba(255,255,255,.64)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
@@ -216,6 +216,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           <Box
             component="input"
             type="range"
+            aria-label="Позиция воспроизведения"
             ref={playbackSliderRef}
             min={0}
             max={sliderMaxSeconds}
@@ -252,7 +253,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
           <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.64)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             {playbackDurationLabel}
           </Typography>
-          <IconButton size="small" onClick={onFullscreenToggle} sx={iconButtonSx}>
+          <IconButton aria-label={isPlayerFullscreen ? 'Выйти из полноэкранного режима' : 'Полноэкранный режим'} size="small" onClick={onFullscreenToggle} sx={iconButtonSx}>
             {isPlayerFullscreen ? <FullscreenExitIcon /> : <FitScreen />}
           </IconButton>
         </Stack>
@@ -264,7 +265,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             <Tooltip
               arrow
               placement="top"
-              open={isPlaybackPaused || qrPreviewOpen}
+              open={qrPreviewOpen}
               enterDelay={80}
               leaveDelay={180}
               onOpen={() => {
@@ -306,6 +307,11 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                     width: 220,
                     maxWidth: 220,
                     color: '#111827',
+                    '@media (max-height: 520px)': {
+                      width: 156,
+                      maxWidth: 156,
+                      gap: 0.5,
+                    },
                   }}
                 >
                   <Typography variant="caption" textAlign="center" color="inherit">
@@ -320,6 +326,10 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                       height: 220,
                       borderRadius: 0.5,
                       bgcolor: '#fff',
+                      '@media (max-height: 520px)': {
+                        width: 156,
+                        height: 156,
+                      },
                     }}
                   />
                   <Typography variant="caption" textAlign="center" sx={{ width: '100%', color: 'rgba(17, 24, 39, 0.78)', whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.35 }}>
@@ -328,7 +338,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 </Stack>
               )}
             >
-              <IconButton size="small" onClick={onQrClick} sx={{ ...iconButtonSx, order: 1 }}>
+              <IconButton aria-label="QR-код комнаты" size="small" onClick={onQrClick} sx={{ ...iconButtonSx, order: 1 }}>
                 <QrCode2Icon />
               </IconButton>
             </Tooltip>
@@ -373,6 +383,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 <Box
                   component="input"
                   type="range"
+                  aria-label="Громкость"
                   min={0}
                   max={100}
                   value={Math.round(playbackVolume * 100)}
@@ -438,6 +449,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               <Box
                 component="input"
                 type="range"
+                aria-label="Громкость"
                 min={0}
                 max={100}
                 value={Math.round(playbackVolume * 100)}
@@ -489,6 +501,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
               />
             </Box>
             <IconButton
+              aria-label={isMobile ? 'Настроить громкость' : isMuted ? 'Включить звук' : 'Выключить звук'}
               size="small"
               onClick={() => {
                 if (isMobile) {
@@ -512,9 +525,9 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                   <Grow in={controlsFabOpen} mountOnEnter unmountOnExit timeout={180} style={{ transformOrigin: 'right bottom' }}>
                     <Paper elevation={0} sx={popupPaperSx}>
                       <Stack direction="row" spacing={.25}>
-                        {hasQualitySelector && <Tooltip title="Quality" placement="top" arrow><IconButton size="small" onClick={(event) => { onQualityMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><HighQualityIcon /></IconButton></Tooltip>}
-                        {hasAudioSelector && <Tooltip title="Audio" placement="top" arrow><IconButton size="small" onClick={(event) => { onAudioMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><AudiotrackIcon /></IconButton></Tooltip>}
-                        {speedDialActions.map((action) => <Tooltip key={action.key} title={action.title} placement="top" arrow><IconButton size="small" onClick={() => { onSpeedDialAction(action.key); onControlsFabOpenChange(false); }} sx={iconButtonSx}>{action.icon}</IconButton></Tooltip>)}
+                        {hasQualitySelector && <Tooltip title="Качество" placement="top" arrow><IconButton aria-label="Качество" size="small" onClick={(event) => { onQualityMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><HighQualityIcon /></IconButton></Tooltip>}
+                        {hasAudioSelector && <Tooltip title="Аудиодорожка" placement="top" arrow><IconButton aria-label="Аудиодорожка" size="small" onClick={(event) => { onAudioMenuOpen(event); onControlsFabOpenChange(false); }} sx={iconButtonSx}><AudiotrackIcon /></IconButton></Tooltip>}
+                        {speedDialActions.map((action) => <Tooltip key={action.key} title={action.title} placement="top" arrow><IconButton aria-label={action.title} size="small" onClick={() => { onSpeedDialAction(action.key); onControlsFabOpenChange(false); }} sx={iconButtonSx}>{action.icon}</IconButton></Tooltip>)}
                       </Stack>
                     </Paper>
                   </Grow>
@@ -523,7 +536,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
             </ClickAwayListener>
           ) : null}
           <Tooltip title={participantsVisible ? 'Скрыть участников' : 'Показать участников'} placement="top" arrow>
-            <IconButton size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, order: 2, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
+            <IconButton aria-label={participantsVisible ? 'Скрыть участников' : 'Показать участников'} size="small" onClick={onParticipantsToggle} sx={{ ...iconButtonSx, order: 2, color: participantsVisible ? '#fff' : iconButtonSx.color }}>
               <GroupsRoundedIcon />
             </IconButton>
           </Tooltip>
@@ -538,7 +551,7 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
                 <Grow in={reactionPickerOpen} mountOnEnter unmountOnExit timeout={180} style={{ transformOrigin: 'center bottom' }}>
                   <Paper elevation={0} onPointerDown={(event) => event.stopPropagation()} sx={{ ...popupPaperSx, px: .75, display: 'flex', alignItems: 'center', gap: .25 }}>
                     <Stack direction="row" spacing={.25}>
-                      {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
+                      {['👍', '🔥', '❤️', '😂', '💩'].map((reaction) => <IconButton aria-label={`Отправить реакцию ${reaction}`} key={reaction} onClick={() => onReaction(reaction)} sx={{ width: 42, height: 42, fontSize: 24 }}>{reaction}</IconButton>)}
                     </Stack>
                     <Box sx={{ width: '1px', height: 30, bgcolor: 'rgba(255,255,255,.12)', mx: .65 }}/>
                     <Tooltip title="Показывать реакции" placement="top" arrow>
