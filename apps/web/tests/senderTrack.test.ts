@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { addCanonicalConferenceTransceivers, desiredSenderDirection, isReplaceTrackRenegotiationError, replaceTrackWithPeerRebuildFallback, type ConferenceSenderLane } from '../src/conference/senderTrack';
+import { addCanonicalConferenceTransceivers, desiredSenderDirection, isReplaceTrackRenegotiationError, remoteReceivingTransceiver, replaceTrackWithPeerRebuildFallback, type ConferenceSenderLane } from '../src/conference/senderTrack';
 
 const makeLane = (replaceTrack: (track: MediaStreamTrack | null) => Promise<void>) => {
   const transceiver = {
@@ -11,6 +11,18 @@ const makeLane = (replaceTrack: (track: MediaStreamTrack | null) => Promise<void
 };
 
 describe('conference sender track fallback', () => {
+  test('selects the exact offered m-line on which the remote peer receives video', () => {
+    const stale = { mid: '0', receiver: { track: { kind: 'video' } } } as unknown as RTCRtpTransceiver;
+    const active = { mid: '2', receiver: { track: { kind: 'video' } } } as unknown as RTCRtpTransceiver;
+    const pc = {
+      remoteDescription: { sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=sendonly\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:1\r\na=sendrecv\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:2\r\na=recvonly\r\n' },
+      getTransceivers: () => [stale, active],
+    } as unknown as RTCPeerConnection;
+
+    expect(remoteReceivingTransceiver(pc, 'video')).toBe(active);
+    expect(remoteReceivingTransceiver(pc, 'audio')).toBeNull();
+  });
+
   test('creates canonical video then audio m-lines and seeds available local tracks', () => {
     const added: Array<{ source: string | MediaStreamTrack; init: RTCRtpTransceiverInit }> = [];
     const pc = {

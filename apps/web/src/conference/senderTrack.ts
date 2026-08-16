@@ -5,6 +5,20 @@ export interface ConferenceSenderLane {
   transceiver: RTCRtpTransceiver;
 }
 
+const mediaSections = (sdp: string) => sdp.split(/(?=^m=)/m).filter((section) => section.startsWith('m='));
+
+export const remoteReceivingTransceiver = (pc: RTCPeerConnection, kind: MediaKind) => {
+  const sdp = pc.remoteDescription?.sdp;
+  if (!sdp) return null;
+  const acceptingMids = new Set(mediaSections(sdp)
+    .filter((section) => section.startsWith(`m=${kind} `))
+    .filter((section) => /(?:^|\r?\n)a=(?:recvonly|sendrecv)(?:\r?\n|$)/m.test(section))
+    .map((section) => section.match(/(?:^|\r?\n)a=mid:([^\r\n]+)/m)?.[1])
+    .filter((mid): mid is string => Boolean(mid)));
+  if (!acceptingMids.size) return null;
+  return pc.getTransceivers().find((transceiver) => transceiver.mid != null && acceptingMids.has(transceiver.mid) && transceiver.receiver.track.kind === kind) ?? null;
+};
+
 export const addCanonicalConferenceTransceivers = ({
   pc,
   stream,

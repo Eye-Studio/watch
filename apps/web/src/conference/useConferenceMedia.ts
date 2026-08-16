@@ -5,7 +5,7 @@ import { selectedIceTransport } from './iceTransport';
 import { describeConferenceSignal, type ConferenceSignal, type ConferenceSignalPayload } from './protocol';
 import { inboundRtpBytes } from './rtpHealth';
 import { PeerSegmentTransport } from './p2pSegmentTransport';
-import { addCanonicalConferenceTransceivers, desiredSenderDirection, replaceTrackWithPeerRebuildFallback, type ConferenceSenderLane } from './senderTrack';
+import { addCanonicalConferenceTransceivers, desiredSenderDirection, remoteReceivingTransceiver, replaceTrackWithPeerRebuildFallback, type ConferenceSenderLane } from './senderTrack';
 
 const stunIceServers: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -252,8 +252,13 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const senderLaneFor = useCallback((peerId: string, kind: MediaKind, pc: RTCPeerConnection) => {
     const key = `${peerId}:${kind}`;
     const current = senderLanesRef.current.get(key);
-    if (current?.pc === pc && current.transceiver.sender) return current;
-    const transceiver = negotiatedTransceiver(pc, kind);
+    const remoteReceiving = remoteReceivingTransceiver(pc, kind);
+    if (current?.pc === pc && current.transceiver.sender && (!remoteReceiving || current.transceiver === remoteReceiving)) return current;
+    // A native peer can preserve its RTCPeerConnection while replacing the
+    // active socket or adding a fresh offered m-line. Do not keep attaching the
+    // local camera to the stale cached lane: answer on the exact m-line where
+    // the remote SDP says it is ready to receive.
+    const transceiver = remoteReceiving ?? negotiatedTransceiver(pc, kind);
     if (!transceiver) return null;
     const lane: ConferenceSenderLane = { pc, transceiver };
     senderLanesRef.current.set(key, lane);
