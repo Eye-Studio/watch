@@ -24,3 +24,8 @@ body {
   background: #000;
   color: #fff;
 }
+/* Global locale control stays reachable on landing, dashboard and player. */
+.watch-language-switcher{position:fixed;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));z-index:1700;display:flex;gap:3px;padding:4px;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:rgba(8,10,14,.78);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.watch-language-switcher button{min-width:42px;min-height:38px;border:0;border-radius:8px;background:transparent;color:#aeb2ba;font:700 12px/1 system-ui;letter-spacing:.08em;cursor:pointer}
+.watch-language-switcher button[aria-pressed=true]{background:#fff;color:#080a0e}
+.watch-language-switcher button:focus-visible{outline:2px solid #fff;outline-offset:2px}

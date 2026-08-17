@@ -135,3 +135,6 @@ footer a { color: #91959e; text-decoration: none; }
 }
 
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+.legal-language-switcher{display:flex;gap:3px;margin-left:auto;padding:3px;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(0,0,0,.35)}
+.legal-language-switcher button{min-width:42px;min-height:36px;border:0;border-radius:7px;background:transparent;color:#aaa;font-weight:800;cursor:pointer}
+.legal-language-switcher button[aria-pressed=true]{background:#fff;color:#08090c}

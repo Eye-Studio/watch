@@ -11,7 +11,7 @@ describe('AuthController mobile callbacks', () => {
     process.env.FRONTEND_URL = 'https://watch.net.ru';
     const oauth = { isProvider: () => true, callback: jest.fn().mockResolvedValue({ returnTo, user: { id: 'user-1' } }) };
     const set = jest.fn().mockResolvedValue('OK');
-    const controller = new AuthController(oauth as never, {} as never, {} as never, { getClient: () => ({ set }) } as never, {} as never, {} as never);
+    const controller = new AuthController(oauth as never, {} as never, {} as never, { getClient: () => ({ set }) } as never, {} as never, {} as never, {} as never);
     const redirect = jest.fn();
     await controller.auth('google', { code: 'oauth-code', state: 'oauth-state' }, { redirect } as never);
     expect(set).toHaveBeenCalledWith(expect.stringMatching(/^cinema:v1:mobile-auth:/), 'user-1', { EX: 120 });
@@ -47,6 +47,7 @@ describe('AuthController mobile callbacks', () => {
       { getClient: () => redisClient } as never,
       {} as never,
       {} as never,
+      {} as never,
     );
     const scanResponse = { json: jest.fn((value) => value) };
 
@@ -76,7 +77,7 @@ describe('AuthController mobile callbacks', () => {
   });
 
   it('exposes foreign-provider eligibility from a trusted country header', async () => {
-    const controller = new AuthController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const controller = new AuthController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     await expect(controller.clientRegion({ headers: { 'cf-ipcountry': 'DE' } } as never))
       .resolves.toEqual({ countryCode: 'DE', foreign: true });
     await expect(controller.clientRegion({ headers: { 'x-country-code': 'RU' } } as never))
@@ -84,7 +85,7 @@ describe('AuthController mobile callbacks', () => {
   });
 
   it('fails closed when the proxy does not provide a country', async () => {
-    const controller = new AuthController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const controller = new AuthController({} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never);
     await expect(controller.clientRegion({ headers: { 'x-real-ip': '203.0.113.8' }, socket: {} } as never))
       .resolves.toEqual({ countryCode: null, foreign: false });
   });

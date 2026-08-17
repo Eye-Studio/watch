@@ -18,6 +18,7 @@ import { AppLinksController } from './app-links.controller';
 import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
 import { FeedbackController } from './feedback.controller';
 import { FeedbackService } from './feedback.service';
+import { ReviewerAuthService } from './reviewer-auth.service';
 
 @Module({
   imports: [],
@@ -34,6 +35,7 @@ import { FeedbackService } from './feedback.service';
     PushNotificationService,
     RoomLifecycleNotificationService,
     FeedbackService,
+    ReviewerAuthService,
   ],
 })
 export class AppModule {}

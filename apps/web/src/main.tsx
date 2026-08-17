@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { AppDialogProvider } from './components/AppDialogProvider.tsx'
+import { LanguageSwitcher, LocaleProvider, TranslationBoundary } from './i18n/LocaleProvider.tsx'
 
 const syncFaviconToTheme = () => {
   const link = document.getElementById('app-favicon') as HTMLLinkElement | null
@@ -20,8 +21,13 @@ document.body.style.background = '#0b0d10'
 
 createRoot(document.getElementById('root')!).render(
   // <StrictMode>
-    <AppDialogProvider>
-      <App />
-    </AppDialogProvider>
+    <LocaleProvider>
+      <TranslationBoundary>
+        <AppDialogProvider>
+          <App />
+          <LanguageSwitcher />
+        </AppDialogProvider>
+      </TranslationBoundary>
+    </LocaleProvider>
   // </StrictMode>,
 )

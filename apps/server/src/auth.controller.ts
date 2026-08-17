@@ -7,10 +7,11 @@ import { CinemaRoomService } from './cinema-room.service';
 import { OAuthService } from './oauth.service';
 import { RedisService } from './redis.service';
 import { SessionService } from './session.service';
+import { ReviewerAuthService } from './reviewer-auth.service';
 
 @Controller()
 export class AuthController {
-  constructor(private readonly oauth: OAuthService, private readonly sessions: SessionService, private readonly accounts: AccountsService, private readonly redis: RedisService, private readonly rooms: CinemaRoomService, private readonly appleIdentity: AppleIdentityService) {}
+  constructor(private readonly oauth: OAuthService, private readonly sessions: SessionService, private readonly accounts: AccountsService, private readonly redis: RedisService, private readonly rooms: CinemaRoomService, private readonly appleIdentity: AppleIdentityService, private readonly reviewerAuth: ReviewerAuthService) {}
   private readonly pairingPendingTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_PENDING_TTL_SEC ?? 900));
   private readonly pairingApprovedTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_APPROVED_TTL_SEC ?? 900));
   private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
@@ -107,6 +108,13 @@ export class AuthController {
       type: 'ios', platform: 'ios', client: 'app', formFactor: body.formFactor ?? 'phone',
     });
     return { accessToken: await this.sessions.create(user.id, body.deviceId), user };
+  }
+  @Post('api/mobile-session/reviewer')
+  async reviewerSession(@Body() body: {
+    login?: string; password?: string; deviceId?: string; name?: string;
+    type?: 'ios' | 'android' | 'tv'; platform?: 'ios' | 'android'; client?: 'app'; formFactor?: 'phone' | 'tablet' | 'tv';
+  }, @Req() req: Request) {
+    return this.reviewerAuth.login(body.login, body.password, body, req.ip || req.socket?.remoteAddress || 'unknown');
   }
   @Post('api/devices/current')
   async registerCurrentDevice(@Body() body: {
