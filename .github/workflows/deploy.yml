@@ -77,9 +77,11 @@ jobs:
         run: echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Login GHCR (push)
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push server image
         run: |
@@ -201,89 +203,79 @@ jobs:
             --data-urlencode "text=${text}" \
             -d "disable_web_page_preview=true" >/dev/null
 
-      - name: Prepare SSH key
-        env:
-          SSH_KEY: ${{ secrets.SSH_KEY }}
-        run: |
-          key_path="$RUNNER_TEMP/watch-deploy-key"
-          install -m 600 /dev/null "$key_path"
-          printf '%s\n' "$SSH_KEY" > "$key_path"
-          echo "WATCH_SSH_KEY=$key_path" >> "$GITHUB_ENV"
-
       - name: Upload compose file
-        env:
-          SSH_HOST: ${{ vars.SSH_HOST }}
-          SSH_USER: ${{ vars.SSH_USER }}
-          SSH_PORT: ${{ vars.SSH_PORT }}
-          SERVER_DIR: ${{ vars.SERVER_DIR }}
-        run: |
-          ssh -o StrictHostKeyChecking=accept-new -i "$WATCH_SSH_KEY" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$SERVER_DIR'"
-          scp -o StrictHostKeyChecking=accept-new -i "$WATCH_SSH_KEY" -P "$SSH_PORT" \
-            deploy/docker-compose.prod.yml deploy/nginx.conf \
-            "$SSH_USER@$SSH_HOST:$SERVER_DIR/"
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ vars.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ vars.SSH_PORT }}
+          source: "deploy/docker-compose.prod.yml,deploy/nginx.conf"
+          target: "${{ vars.SERVER_DIR }}"
+          strip_components: 1
 
       - name: Deploy over SSH
-        env:
-          SSH_HOST: ${{ vars.SSH_HOST }}
-          SSH_USER: ${{ vars.SSH_USER }}
-          SSH_PORT: ${{ vars.SSH_PORT }}
-        run: |
-          ssh -o StrictHostKeyChecking=accept-new -i "$WATCH_SSH_KEY" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" <<'WATCH_DEPLOY'
-          set -e
-          mkdir -p "${{ vars.SERVER_DIR }}"
-          cd "${{ vars.SERVER_DIR }}"
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ vars.SSH_HOST }}
+          username: ${{ vars.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ vars.SSH_PORT }}
+          script: |
+            set -e
+            mkdir -p "${{ vars.SERVER_DIR }}"
+            cd "${{ vars.SERVER_DIR }}"
 
-          cat > .env << 'EOF'
-          GHCR_OWNER=${{ vars.GHCR_OWNER }}
-          GHCR_REPO=${{ vars.GHCR_REPO }}
-          IMAGE_TAG=${{ needs.build-push.outputs.tag }}
-          PROJECT_WATCH_DOMAIN=${{ vars.PROJECT_WATCH_DOMAIN }}
-          PROJECT_WATCH_PORT=${{ vars.PROJECT_WATCH_PORT }}
-          ROOM_STATE_TTL_SEC=${{ vars.ROOM_STATE_TTL_SEC }}
-          REDIS_URL=${{ secrets.REDIS_URL }}
-          ADMIN_LOGIN=${{ secrets.ADMIN_LOGIN }}
-          ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
-          SESSION_SECRET=${{ secrets.SESSION_SECRET }}
-          REVIEW_ACCOUNTS_JSON_B64=${{ secrets.REVIEW_ACCOUNTS_JSON_B64 }}
-          FEEDBACK_TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}
-          FEEDBACK_TELEGRAM_CHAT_ID=${{ vars.TELEGRAM_CHAT_ID }}
-          GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
-          YANDEX_CLIENT_ID=${{ secrets.YANDEX_CLIENT_ID }}
-          YANDEX_CLIENT_SECRET=${{ secrets.YANDEX_CLIENT_SECRET }}
-          VK_CLIENT_ID=${{ secrets.VK_CLIENT_ID }}
-          VK_CLIENT_SECRET=${{ secrets.VK_CLIENT_SECRET }}
-          APPLE_CLIENT_ID=${{ vars.APPLE_CLIENT_ID }}
-          APPLE_TEAM_ID=${{ vars.APPLE_TEAM_ID }}
-          APPLE_KEY_ID=${{ vars.APPLE_KEY_ID }}
-          APPLE_PRIVATE_KEY_B64=${{ secrets.APPLE_PRIVATE_KEY_B64 }}
-          APPLE_TOKEN_ENCRYPTION_KEY=${{ secrets.APPLE_TOKEN_ENCRYPTION_KEY }}
-          APNS_TEAM_ID=${{ vars.APNS_TEAM_ID }}
-          APNS_KEY_ID=${{ vars.APNS_KEY_ID }}
-          APNS_PRIVATE_KEY_B64=${{ secrets.APNS_PRIVATE_KEY_B64 }}
-          APNS_BUNDLE_ID=${{ vars.APNS_BUNDLE_ID }}
-          FCM_PROJECT_ID=${{ vars.FCM_PROJECT_ID }}
-          FCM_CLIENT_EMAIL=${{ vars.FCM_CLIENT_EMAIL }}
-          FCM_PRIVATE_KEY_B64=${{ secrets.FCM_PRIVATE_KEY_B64 }}
-          PUSH_TOKEN_ENCRYPTION_KEY=${{ secrets.PUSH_TOKEN_ENCRYPTION_KEY }}
-          ANDROID_APP_PACKAGE=${{ vars.ANDROID_APP_PACKAGE }}
-          ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS=${{ vars.ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS }}
-          TURN_PUBLIC_HOST=${{ vars.PROJECT_WATCH_DOMAIN }}
-          TURN_AUTH_SECRET=${{ secrets.TURN_AUTH_SECRET }}
-          TURN_PORT=3480
-          TURN_ALT_PORT=3481
-          TURN_MIN_PORT=40000
-          TURN_MAX_PORT=44999
-          EOF
+            cat > .env << 'EOF'
+            GHCR_OWNER=${{ vars.GHCR_OWNER }}
+            GHCR_REPO=${{ vars.GHCR_REPO }}
+            IMAGE_TAG=${{ needs.build-push.outputs.tag }}
+            PROJECT_WATCH_DOMAIN=${{ vars.PROJECT_WATCH_DOMAIN }}
+            PROJECT_WATCH_PORT=${{ vars.PROJECT_WATCH_PORT }}
+            ROOM_STATE_TTL_SEC=${{ vars.ROOM_STATE_TTL_SEC }}
+            REDIS_URL=${{ secrets.REDIS_URL }}
+            ADMIN_LOGIN=${{ secrets.ADMIN_LOGIN }}
+            ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
+            SESSION_SECRET=${{ secrets.SESSION_SECRET }}
+            REVIEW_ACCOUNTS_JSON_B64=${{ secrets.REVIEW_ACCOUNTS_JSON_B64 }}
+            FEEDBACK_TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}
+            FEEDBACK_TELEGRAM_CHAT_ID=${{ vars.TELEGRAM_CHAT_ID }}
+            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+            GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
+            YANDEX_CLIENT_ID=${{ secrets.YANDEX_CLIENT_ID }}
+            YANDEX_CLIENT_SECRET=${{ secrets.YANDEX_CLIENT_SECRET }}
+            VK_CLIENT_ID=${{ secrets.VK_CLIENT_ID }}
+            VK_CLIENT_SECRET=${{ secrets.VK_CLIENT_SECRET }}
+            APPLE_CLIENT_ID=${{ vars.APPLE_CLIENT_ID }}
+            APPLE_TEAM_ID=${{ vars.APPLE_TEAM_ID }}
+            APPLE_KEY_ID=${{ vars.APPLE_KEY_ID }}
+            APPLE_PRIVATE_KEY_B64=${{ secrets.APPLE_PRIVATE_KEY_B64 }}
+            APPLE_TOKEN_ENCRYPTION_KEY=${{ secrets.APPLE_TOKEN_ENCRYPTION_KEY }}
+            APNS_TEAM_ID=${{ vars.APNS_TEAM_ID }}
+            APNS_KEY_ID=${{ vars.APNS_KEY_ID }}
+            APNS_PRIVATE_KEY_B64=${{ secrets.APNS_PRIVATE_KEY_B64 }}
+            APNS_BUNDLE_ID=${{ vars.APNS_BUNDLE_ID }}
+            FCM_PROJECT_ID=${{ vars.FCM_PROJECT_ID }}
+            FCM_CLIENT_EMAIL=${{ vars.FCM_CLIENT_EMAIL }}
+            FCM_PRIVATE_KEY_B64=${{ secrets.FCM_PRIVATE_KEY_B64 }}
+            PUSH_TOKEN_ENCRYPTION_KEY=${{ secrets.PUSH_TOKEN_ENCRYPTION_KEY }}
+            ANDROID_APP_PACKAGE=${{ vars.ANDROID_APP_PACKAGE }}
+            ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS=${{ vars.ANDROID_APP_LINK_SHA256_CERT_FINGERPRINTS }}
+            TURN_PUBLIC_HOST=${{ vars.PROJECT_WATCH_DOMAIN }}
+            TURN_AUTH_SECRET=${{ secrets.TURN_AUTH_SECRET }}
+            TURN_PORT=3480
+            TURN_ALT_PORT=3481
+            TURN_MIN_PORT=40000
+            TURN_MAX_PORT=44999
+            EOF
 
-          echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ vars.GHCR_OWNER }}" --password-stdin
+            echo "${{ secrets.GHCR_PAT }}" | docker login ghcr.io -u "${{ vars.GHCR_OWNER }}" --password-stdin
 
-          docker compose -p cinema -f docker-compose.prod.yml --env-file .env pull
-          docker compose -p cinema -f docker-compose.prod.yml --env-file .env run --rm --no-deps nginx nginx -t
-          docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d --force-recreate frontend backend
-          docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d --no-deps nginx
-          docker compose -p cinema -f docker-compose.prod.yml --env-file .env ps
-          WATCH_DEPLOY
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env pull
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env run --rm --no-deps nginx nginx -t
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d --force-recreate frontend backend
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env up -d --no-deps nginx
+            docker compose -p cinema -f docker-compose.prod.yml --env-file .env ps
 
       - name: Notify Telegram (deployed)
         if: ${{ success() }}
