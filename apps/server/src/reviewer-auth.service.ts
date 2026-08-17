@@ -28,7 +28,9 @@ export class ReviewerAuthService {
   constructor(private readonly accounts: AccountsService, private readonly sessions: SessionService, private readonly redis: RedisService) {}
 
   private configuredAccounts(): ReviewerAccount[] {
-    const raw = process.env.REVIEW_ACCOUNTS_JSON;
+    const raw = process.env.REVIEW_ACCOUNTS_JSON_B64
+      ? Buffer.from(process.env.REVIEW_ACCOUNTS_JSON_B64, 'base64').toString('utf8')
+      : process.env.REVIEW_ACCOUNTS_JSON;
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw) as ReviewerAccount[];
