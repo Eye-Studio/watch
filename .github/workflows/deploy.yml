@@ -25,17 +25,7 @@ jobs:
       telegram_message_id: ${{ steps.telegram_start.outputs.message_id }}
       started_at: ${{ steps.telegram_start.outputs.started_at }}
     steps:
-      - name: Checkout repository
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          git init .
-          git remote remove origin 2>/dev/null || true
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout --force --detach FETCH_HEAD
-          git clean -ffd
+      - uses: actions/checkout@v4
 
       - name: Notify Telegram (build started card)
         id: telegram_start
@@ -164,17 +154,7 @@ jobs:
     runs-on: self-hosted
     needs: [build-push]
     steps:
-      - name: Checkout repository
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          git init .
-          git remote remove origin 2>/dev/null || true
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout --force --detach FETCH_HEAD
-          git clean -ffd
+      - uses: actions/checkout@v4
 
       - name: Notify Telegram (deploy started)
         continue-on-error: true
