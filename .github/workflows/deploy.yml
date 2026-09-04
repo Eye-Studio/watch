@@ -190,7 +190,7 @@ jobs:
           username: ${{ vars.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
           port: ${{ vars.SSH_PORT }}
-          source: "deploy/docker-compose.prod.yml,deploy/nginx.conf"
+          source: "deploy/docker-compose.prod.yml,deploy/nginx.conf,deploy/preview-compose.yml,deploy/preview-deploy.sh,deploy/preview-destroy.sh,deploy/previews/nginx/.gitkeep"
           target: "${{ vars.SERVER_DIR }}"
           strip_components: 1
 
