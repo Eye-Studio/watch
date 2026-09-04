@@ -12,8 +12,8 @@ project="watch-preview-$slug"
 backend_alias="preview-$slug-backend"
 frontend_alias="preview-$slug-frontend"
 public_url="https://watch.net.ru/version/$slug"
-nginx_dir=${WATCH_PREVIEW_NGINX_DIR:-/opt/watch/deploy/previews/nginx}
-prod_compose_dir=${WATCH_PROD_COMPOSE_DIR:-/opt/watch/deploy}
+nginx_dir=${WATCH_PREVIEW_NGINX_DIR:-/var/www/watch/previews/nginx}
+prod_compose_dir=${WATCH_PROD_COMPOSE_DIR:-/var/www/watch}
 
 mkdir -p "$nginx_dir"
 docker network inspect watch-previews >/dev/null 2>&1 || docker network create watch-previews >/dev/null
