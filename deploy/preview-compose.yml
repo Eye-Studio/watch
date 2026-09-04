@@ -1,0 +1,63 @@
+services:
+  backend:
+    build:
+      context: ../apps/server
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      CORS_ORIGIN: ${PREVIEW_PUBLIC_URL}
+      APP_LINK_BASE: ${PREVIEW_PUBLIC_URL}
+      FRONTEND_URL: ${PREVIEW_PUBLIC_URL}
+      AUTH_CALLBACK_BASE: ${PREVIEW_PUBLIC_URL}
+      REDIS_URL: redis://redis:6379
+      SESSION_SECRET: ${SESSION_SECRET}
+      REVIEW_ACCOUNTS_JSON_B64: ${REVIEW_ACCOUNTS_JSON_B64:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      YANDEX_CLIENT_ID: ${YANDEX_CLIENT_ID:-}
+      YANDEX_CLIENT_SECRET: ${YANDEX_CLIENT_SECRET:-}
+      VK_CLIENT_ID: ${VK_CLIENT_ID:-}
+      VK_CLIENT_SECRET: ${VK_CLIENT_SECRET:-}
+      APPLE_CLIENT_ID: ${APPLE_CLIENT_ID:-}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      APPLE_KEY_ID: ${APPLE_KEY_ID:-}
+      APPLE_PRIVATE_KEY_B64: ${APPLE_PRIVATE_KEY_B64:-}
+      APPLE_TOKEN_ENCRYPTION_KEY: ${APPLE_TOKEN_ENCRYPTION_KEY:-}
+      TURN_PUBLIC_HOST: ${TURN_PUBLIC_HOST:-}
+      TURN_AUTH_SECRET: ${TURN_AUTH_SECRET:-}
+      TURN_PORT: ${TURN_PORT:-3480}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      watch-previews:
+        aliases:
+          - ${PREVIEW_BACKEND_ALIAS}
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../apps/web
+      args:
+        VITE_BASE_PATH: ${PREVIEW_BASE_PATH}
+    networks:
+      watch-previews:
+        aliases:
+          - ${PREVIEW_FRONTEND_ALIAS}
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    networks: [watch-previews]
+    restart: unless-stopped
+
+networks:
+  watch-previews:
+    external: true
+    name: watch-previews

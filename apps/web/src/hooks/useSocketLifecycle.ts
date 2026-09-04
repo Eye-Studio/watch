@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { runtimeBasePath } from '../runtimeBase';
 import type {
   JoinedRoomPayload,
   MediaControlRequestedPayload,
@@ -143,6 +144,7 @@ export const useSocketLifecycle = ({
     const socket = io(import.meta.env.VITE_SOCKET_URL ?? window.location.origin, {
       transports: ['websocket'],
       autoConnect: false,
+      path: `${runtimeBasePath}socket.io`,
     });
     socketRef.current = socket;
 

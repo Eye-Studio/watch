@@ -28,6 +28,7 @@ import VolumeOffRoundedIcon from '@mui/icons-material/VolumeOffRounded';
 import PictureInPictureAltRoundedIcon from '@mui/icons-material/PictureInPictureAltRounded';
 import { ThemeProvider } from '@mui/material/styles';
 import type { Socket } from 'socket.io-client';
+import { withRuntimeBase, withoutRuntimeBase } from './runtimeBase';
 import { FullscreenStreamVideo } from './components/FullscreenStreamVideo';
 import { AppOverlays } from './components/AppOverlays';
 import { PlayerBottomChrome } from './components/PlayerBottomChrome';
@@ -233,8 +234,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     const target = nextPath || '/join';
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     if (current === target) return;
-    window.history.replaceState({}, '', target);
-    setCurrentPath(window.location.pathname);
+    window.history.replaceState({}, '', withRuntimeBase(target));
+    setCurrentPath(withoutRuntimeBase(window.location.pathname));
   }, [setCurrentPath]);
 
   const replaceBrowserUrlFromInviteLink = useCallback(
@@ -479,7 +480,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const inviteLinkFromUrl = useMemo(() => {
     const token = getInviteTokenFromUrl();
     if (!token) return null;
-    return `${window.location.origin}/join?token=${encodeURIComponent(token)}`;
+    return `${window.location.origin}${withRuntimeBase(`/join?token=${encodeURIComponent(token)}`)}`;
   }, [getInviteTokenFromUrl]);
   const qrLink = roomId ? (roomInviteLink ?? inviteLinkFromUrl) : (devicePairing?.approvalUrl ?? waiterLink);
   const qrImageSrc = qrLink ? `/api/qr?url=${encodeURIComponent(qrLink)}&size=480` : null;
@@ -1647,7 +1648,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   useEffect(() => {
     const pairToken = new URLSearchParams(window.location.search).get('pairToken');
     if (!pairToken) return;
-    window.history.replaceState({}, '', '/join');
+    window.history.replaceState({}, '', withRuntimeBase('/join'));
     void processPairToken(pairToken);
   }, [processPairToken]);
   const revokeDevice = useCallback(async (targetDeviceId: string) => {

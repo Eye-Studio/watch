@@ -84,11 +84,15 @@ services:
       - "${PROJECT_WATCH_PORT:-3100}:80"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./previews/nginx:/etc/nginx/previews:ro
       - /var/www/pub:/var/www/pub:ro
     depends_on:
       - backend
       - frontend
     restart: unless-stopped
+    networks:
+      - default
+      - watch-previews
 
   redis:
     image: redis:7-alpine
@@ -104,3 +108,7 @@ services:
 
 volumes:
   redis_data:
+
+networks:
+  watch-previews:
+    name: watch-previews

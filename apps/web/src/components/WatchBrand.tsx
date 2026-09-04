@@ -1,11 +1,12 @@
 import React from 'react';
 import { Box, Stack, Typography } from '@mui/material';
+import { withRuntimeBase } from '../runtimeBase';
 
 export const WatchBrand: React.FC<{ transportLabel?: 'direct' | 'hls' | 'dash' | 'p2p' | 'webrtc' }> = ({ transportLabel }) => (
   <Stack direction="row" alignItems="center">
     <Box
       component="img"
-      src="/logo-light.svg"
+      src={withRuntimeBase('/logo-light.svg')}
       alt=""
       aria-hidden="true"
       sx={{ width: 34, height: 34, flex: '0 0 34px', objectFit: 'contain' }}

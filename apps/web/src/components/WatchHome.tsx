@@ -20,6 +20,7 @@ import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import { DeviceIcon, type Device, type WatchUser } from './AuthProfileDialog';
 import { formatPlaybackClock, getDeviceId } from '../utils/watch';
 import type { SourceType } from '../types/watch';
+import { withRuntimeBase } from '../runtimeBase';
 
 type DiscoveryRoom = {
   roomId: string;
@@ -155,7 +156,7 @@ const PeopleList = ({ title, people }: { title: string; people?: WatchUser[] }) 
   <Typography fontWeight={820} sx={{ mb: 1, color: 'rgba(255,255,255,.72)' }}>{title}</Typography>
   <Paper elevation={0} sx={{ ...glass, p: .8, borderRadius: '15px' }}>
     {people?.length ? <Stack>{people.map((person, index) => <Stack key={person.id} direction="row" alignItems="center" spacing={1.15} sx={{ p: 1, borderBottom: index < people.length - 1 ? '1px solid rgba(255,255,255,.06)' : 0 }}>
-      <Box component="img" src={person.avatarUrl || '/logo-light.svg'} alt="" sx={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', bgcolor: 'rgba(255,255,255,.08)' }}/>
+      <Box component="img" src={person.avatarUrl || withRuntimeBase('/logo-light.svg')} alt="" sx={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', bgcolor: 'rgba(255,255,255,.08)' }}/>
       <Box minWidth={0}><Typography fontWeight={760} noWrap>{person.displayName || person.email || 'Пользователь Watch'}</Typography><Typography variant="caption" color="rgba(255,255,255,.43)" noWrap>watch/{person.shareId}</Typography></Box>
     </Stack>)}</Stack> : <Typography sx={{ p: 1.2 }} color="rgba(255,255,255,.45)">Пока никого.</Typography>}
   </Paper>

@@ -4,13 +4,16 @@ import './index.css'
 import App from './App.tsx'
 import { AppDialogProvider } from './components/AppDialogProvider.tsx'
 import { LanguageSwitcher, LocaleProvider, TranslationBoundary } from './i18n/LocaleProvider.tsx'
+import { installRuntimeFetchBase, withRuntimeBase } from './runtimeBase.ts'
+
+installRuntimeFetchBase()
 
 const syncFaviconToTheme = () => {
   const link = document.getElementById('app-favicon') as HTMLLinkElement | null
   if (!link) return
 
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-  link.href = prefersDark ? '/logo-light.svg' : '/logo-dark.svg'
+  link.href = withRuntimeBase(prefersDark ? '/logo-light.svg' : '/logo-dark.svg')
 }
 
 syncFaviconToTheme()

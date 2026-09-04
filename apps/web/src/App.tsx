@@ -6,6 +6,7 @@ import { WatchLoader } from './components/WatchLoader';
 import { lightTheme } from './theme/watchTheme';
 import { appBackdropGradient } from './utils/watch';
 import { PairDevicePage } from './components/PairDevicePage';
+import { withRuntimeBase, withoutRuntimeBase } from './runtimeBase';
 
 const Web = lazy(() => import('./Web'));
 const AdminApp = lazy(() => import('./AdminApp'));
@@ -24,7 +25,7 @@ const AppShellFallback: React.FC = () => (
 );
 
 const App: React.FC = () => {
-  const [currentPath, setCurrentPath] = useState(() => window.location.pathname);
+  const [currentPath, setCurrentPath] = useState(() => withoutRuntimeBase(window.location.pathname));
 
   const iosStoreUrl =
     (import.meta.env.VITE_IOS_APP_URL as string | undefined) ??
@@ -42,15 +43,16 @@ const App: React.FC = () => {
 
   const pushBrowserUrl = useCallback((nextPath: string) => {
     const target = nextPath || '/join';
+    const browserTarget = withRuntimeBase(target);
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (current === target) return;
-    window.history.pushState({}, '', target);
-    setCurrentPath(window.location.pathname);
+    if (current === browserTarget) return;
+    window.history.pushState({}, '', browserTarget);
+    setCurrentPath(withoutRuntimeBase(window.location.pathname));
   }, []);
 
   useEffect(() => {
     const handlePopState = () => {
-      setCurrentPath(window.location.pathname);
+      setCurrentPath(withoutRuntimeBase(window.location.pathname));
     };
 
     window.addEventListener('popstate', handlePopState);

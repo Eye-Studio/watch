@@ -19,6 +19,7 @@ import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded';
 import { FeedbackForm } from './FeedbackForm';
+import { withRuntimeBase } from '../runtimeBase';
 
 interface LandingPageProps {
   iosUrl?: string;
@@ -114,7 +115,7 @@ const BrandLogo = ({ footer = false }: { footer?: boolean }) => (
   <Stack direction="row" alignItems="center" spacing={footer ? 1.15 : 1.35}>
     <Box
       component="img"
-      src="/logo-light.svg"
+      src={withRuntimeBase('/logo-light.svg')}
       alt=""
       aria-hidden="true"
       sx={{
@@ -135,9 +136,9 @@ const StoreBadges = ({ iosUrl, playStoreUrl, ruStoreUrl, compact = false }: Pick
 
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '220px', sm: 'repeat(3, 220px)' }, justifyContent: 'center', alignItems: 'center', gap: { xs: 2, sm: 2.5, md: 3.5 }, width: '100%', mx: 'auto', '& a': { boxSizing: 'border-box', display: 'grid', placeItems: 'center', width: 220, height: { xs: 70, md: compact ? 72 : 76 }, borderRadius: '11px', transition: 'transform .2s ease', '&:hover': { transform: 'translateY(-3px)' }, '&:focus-visible': { outline: '2px solid #fff', outlineOffset: '4px' } }, '@media (prefers-reduced-motion: reduce)': { '& a:hover': { transform: 'none' } } }}>
-      {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store" sx={artwork('/landing/app-store-badge.svg')}/>}
-      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play" sx={{ p: .65, bgcolor: '#050607', border: '1px solid rgba(255,255,255,.48)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.8)', ...artwork('/landing/google-play-badge-tight.png'), backgroundOrigin: 'content-box', backgroundClip: 'content-box' }}/>
-      <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore" sx={artwork('/landing/rustore-badge.svg')}/>
+      {iosUrl && <Box component="a" href={iosUrl} target="_blank" rel="noreferrer" aria-label="Загрузить в App Store" sx={artwork(withRuntimeBase('/landing/app-store-badge.svg'))}/>}
+      <Box component="a" href={playStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в Google Play" sx={{ p: .65, bgcolor: '#050607', border: '1px solid rgba(255,255,255,.48)', boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.8)', ...artwork(withRuntimeBase('/landing/google-play-badge-tight.png')), backgroundOrigin: 'content-box', backgroundClip: 'content-box' }}/>
+      <Box component="a" href={ruStoreUrl} target="_blank" rel="noreferrer" aria-label="Скачать в RuStore" sx={artwork(withRuntimeBase('/landing/rustore-badge.svg'))}/>
     </Box>
   );
 };
@@ -154,7 +155,7 @@ const FooterLink = ({ children, href, onClick }: { children: React.ReactNode; hr
 );
 
 export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteNavigate }: LandingPageProps) => {
-  const playerImage = '/landing/player-scene-web.avif';
+  const playerImage = withRuntimeBase('/landing/player-scene-web.avif');
   const heroRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLElement | null>(null);
 
@@ -237,9 +238,9 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
           <Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, sm: 52, md: 62 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Один вечер.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.38)' }}>Ощущение, что все рядом.</Box></Typography>
         </Box></Reveal>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
-          <Reveal><FeatureVisual image="/landing/sync-web.avif" eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников."/></Reveal>
-          <Reveal delay={80}><FeatureVisual image="/landing/people-web.avif" eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями."/></Reveal>
-          <Reveal delay={160}><FeatureVisual image="/landing/qr-web.avif" eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
+          <Reveal><FeatureVisual image={withRuntimeBase('/landing/sync-web.avif')} eyebrow="ОДИН ТАЙМЛАЙН" title="Всегда синхронно" text="Пауза, перемотка и продолжение происходят одновременно у всех участников."/></Reveal>
+          <Reveal delay={80}><FeatureVisual image={withRuntimeBase('/landing/people-web.avif')} eyebrow="ЖИВОЕ ПРИСУТСТВИЕ" title="Люди рядом" text="Голос, видео и реакции превращают обычный просмотр в живой вечер с друзьями."/></Reveal>
+          <Reveal delay={160}><FeatureVisual image={withRuntimeBase('/landing/qr-web.avif')} eyebrow="БЕЗ ПАРОЛЕЙ" title="Один QR — любой экран" text="Телефон, браузер, планшет или телевизор подключаются к комнате за одно движение."/></Reveal>
         </Box>
       </Container>
 
@@ -254,9 +255,9 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         <Reveal>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3,minmax(0,1fr))' }, gap: { xs: 2, md: 2.2 } }}>
             {[
-              { image: '/landing/devices/projector-web.avif', eyebrow: 'БОЛЬШОЙ ЭКРАН', title: 'На проекторе', text: 'Домашний кинозал — с общей паузой, реакциями и голосом.' },
-              { image: '/landing/devices/car-web.avif', eyebrow: 'В ДОРОГЕ И НА СТОЯНКЕ', title: 'В автомобиле', text: 'Продолжайте просмотр на экране машины, когда это безопасно.' },
-              { image: '/landing/devices/screens-web.avif', eyebrow: 'ЛЮБОЕ УСТРОЙСТВО', title: 'ТВ, ПК и мобильные', text: 'Телевизор, компьютер, планшет и телефон остаются в одном моменте.' },
+              { image: withRuntimeBase('/landing/devices/projector-web.avif'), eyebrow: 'БОЛЬШОЙ ЭКРАН', title: 'На проекторе', text: 'Домашний кинозал — с общей паузой, реакциями и голосом.' },
+              { image: withRuntimeBase('/landing/devices/car-web.avif'), eyebrow: 'В ДОРОГЕ И НА СТОЯНКЕ', title: 'В автомобиле', text: 'Продолжайте просмотр на экране машины, когда это безопасно.' },
+              { image: withRuntimeBase('/landing/devices/screens-web.avif'), eyebrow: 'ЛЮБОЕ УСТРОЙСТВО', title: 'ТВ, ПК и мобильные', text: 'Телевизор, компьютер, планшет и телефон остаются в одном моменте.' },
             ].map((item) => <Paper key={item.title} component="article" sx={{ ...glass, overflow: 'hidden', borderRadius: { xs: '18px', md: '22px' }, bgcolor: '#11151c' }}>
               <Box component="img" src={item.image} alt="" loading="lazy" decoding="async" width="960" height="600" sx={{ display: 'block', width: '100%', aspectRatio: '8 / 5', objectFit: 'cover' }}/>
               <Box sx={{ p: { xs: 2.25, sm: 2.6 } }}><Typography variant="overline" sx={{ color: 'rgba(255,255,255,.45)', fontWeight: 800, letterSpacing: '.15em' }}>{item.eyebrow}</Typography><Typography component="h3" sx={{ mt: .35, fontSize: { xs: 27, lg: 31 }, lineHeight: 1.05, letterSpacing: '-.04em', fontWeight: 900 }}>{item.title}</Typography><Typography sx={{ mt: 1, color: 'rgba(255,255,255,.58)', lineHeight: 1.55 }}>{item.text}</Typography></Box>
