@@ -4,6 +4,7 @@ import english from './en.json';
 export type WatchLocale = 'ru' | 'en';
 const STORAGE_KEY = 'watch:locale:v1';
 const translations = english as Record<string, string>;
+const toEnglish = (source: string) => translations[source] ?? source;
 
 const detectLocale = (): WatchLocale => {
   const stored = localStorage.getItem(STORAGE_KEY);
@@ -19,11 +20,21 @@ export const useWatchLocale = () => useContext(LocaleContext);
 export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [locale, updateLocale] = useState<WatchLocale>(detectLocale);
   const setLocale = useCallback((next: WatchLocale) => { localStorage.setItem(STORAGE_KEY, next); updateLocale(next); }, []);
-  const t = useCallback((source: string) => locale === 'en' ? translations[source] ?? source : source, [locale]);
+  const t = useCallback((source: string) => locale === 'en' ? toEnglish(source) : source, [locale]);
   useEffect(() => {
     document.documentElement.lang = locale;
     document.documentElement.dataset.watchLocale = locale;
   }, [locale]);
+  useEffect(() => {
+    const syncLocale = (next: string | null) => {
+      if (next === 'ru' || next === 'en') updateLocale(next);
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY) syncLocale(event.newValue);
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
   const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 };
@@ -36,6 +47,7 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
   const { locale, t } = useWatchLocale();
   useEffect(() => {
     let translating = false;
+    const shouldReplaceSource = (source: string, current: string) => current !== source && current !== toEnglish(source);
     const translateRoot = (root: Node) => {
       if (translating) return;
       translating = true;
@@ -46,7 +58,12 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
         if (node.nodeType === Node.TEXT_NODE) {
           const textNode = node as Text;
           const current = textNode.data;
-          if (!originalText.has(textNode) || (locale === 'ru' && originalText.get(textNode) !== current)) originalText.set(textNode, current);
+          const previousSource = originalText.get(textNode);
+          if (!previousSource) {
+            originalText.set(textNode, current);
+          } else if (locale === 'ru' && shouldReplaceSource(previousSource, current)) {
+            originalText.set(textNode, current);
+          }
           const source = originalText.get(textNode) ?? current;
           const trimmed = source.trim();
           if (!trimmed) continue;
@@ -58,7 +75,12 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
           const originals = originalAttributes.get(element) ?? new Map<string, string>();
           translatedAttributes.forEach((name) => {
             const current = element.getAttribute(name);
-            if (current != null && (!originals.has(name) || locale === 'ru')) originals.set(name, current);
+            const knownSource = originals.get(name);
+            if (current != null && !knownSource) {
+              originals.set(name, current);
+            } else if (current != null && knownSource && locale === 'ru' && shouldReplaceSource(knownSource, current)) {
+              originals.set(name, current);
+            }
             const source = originals.get(name);
             if (source) {
               const next = locale === 'en' ? t(source) : source;
