@@ -38,6 +38,15 @@ const glass = {
   boxShadow: '0 28px 80px rgba(0,0,0,.38)',
 };
 
+const landingButtonTypography = {
+  fontFamily: 'inherit',
+  fontSize: { xs: '.96rem', md: '.985rem' },
+  lineHeight: 1.15,
+  fontWeight: 720,
+  letterSpacing: '-.015em',
+  textTransform: 'none',
+};
+
 const useReveal = <T extends HTMLElement>() => {
   const ref = useRef<T | null>(null);
   const [visible, setVisible] = useState(() => typeof window === 'undefined'
@@ -196,8 +205,8 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
           <Stack component="header" direction="row" alignItems="center" justifyContent="space-between" sx={{ height: { xs: 78, md: 92 } }}>
             <BrandLogo/>
             <Stack direction="row" spacing={1}>
-              <Button component="a" href={siteUrl} onClick={openSite} sx={{ color: '#fff', display: { xs: 'none', sm: 'inline-flex' } }}>Войти</Button>
-              <Button component="a" href={siteUrl} onClick={openSite} variant="contained" endIcon={<ArrowForwardRoundedIcon/>} sx={{ minHeight: 44, color: '#0a0b0e', bgcolor: '#fff', borderRadius: '12px', px: 2.2, fontWeight: 800, boxShadow: 'none', '&:hover': { bgcolor: '#e9ebef', boxShadow: 'none' } }}>Смотреть</Button>
+              <Button component="a" href={siteUrl} onClick={openSite} sx={{ ...landingButtonTypography, color: '#fff', display: { xs: 'none', sm: 'inline-flex' }, fontSize: '.925rem', fontWeight: 680 }}>Войти</Button>
+              <Button component="a" href={siteUrl} onClick={openSite} variant="contained" endIcon={<ArrowForwardRoundedIcon/>} sx={{ ...landingButtonTypography, minHeight: 44, color: '#0a0b0e', bgcolor: '#fff', borderRadius: '12px', px: 2.2, fontSize: '.93rem', fontWeight: 730, boxShadow: 'none', '&:hover': { bgcolor: '#e9ebef', boxShadow: 'none' } }}>Смотреть</Button>
             </Stack>
           </Stack>
         </Container>
@@ -210,8 +219,8 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
               <Typography component="h1" sx={{ mt: 2, fontSize: { xs: '3.25rem', sm: '4.6rem', lg: '5.4rem' }, fontWeight: 900, lineHeight: .96, letterSpacing: '-.065em', maxWidth: 620 }}>Смотрите вместе.<br/><Box component="span" sx={{ color: 'rgba(255,255,255,.42)' }}>Где угодно.</Box></Typography>
               <Typography sx={{ mt: 3, maxWidth: 550, color: 'rgba(255,255,255,.63)', fontSize: { xs: 17, md: 19 }, lineHeight: 1.65 }}>Создайте комнату, пригласите друзей и смотрите видео синхронно — с реакциями, голосом и живым присутствием.</Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.3} mt={4} alignItems={{ sm: 'center' }}>
-                <Button component="a" href={siteUrl} onClick={openSite} variant="contained" startIcon={<PlayArrowRoundedIcon/>} sx={{ minHeight: 52, px: 3, bgcolor: '#fff', color: '#090b0f', borderRadius: '13px', fontWeight: 850, boxShadow: '0 12px 34px rgba(0,0,0,.3)', '&:hover': { bgcolor: '#e9ebef' } }}>Смотреть в браузере</Button>
-                <Button href="#apps" sx={{ minHeight: 52, px: 2.5, color: '#fff', borderRadius: '13px' }}>Скачать приложение</Button>
+                <Button component="a" href={siteUrl} onClick={openSite} variant="contained" startIcon={<PlayArrowRoundedIcon/>} sx={{ ...landingButtonTypography, minHeight: 52, px: 3, bgcolor: '#fff', color: '#090b0f', borderRadius: '13px', fontWeight: 735, boxShadow: '0 12px 34px rgba(0,0,0,.3)', '&:hover': { bgcolor: '#e9ebef' } }}>Смотреть в браузере</Button>
+                <Button href="#apps" sx={{ ...landingButtonTypography, minHeight: 52, px: 2.5, color: '#fff', borderRadius: '13px', fontWeight: 690, '&:hover': { backgroundColor: 'rgba(255,255,255,.06)' } }}>Скачать приложение</Button>
               </Stack>
             </Box>
 
