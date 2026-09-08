@@ -66,7 +66,7 @@ const App: React.FC = () => {
           iosUrl={iosStoreUrl}
           playStoreUrl={playStoreUrl}
           ruStoreUrl={ruStoreUrl}
-          siteUrl="/join"
+          siteUrl={withRuntimeBase('/join')}
           onSiteNavigate={() => pushBrowserUrl('/join')}
         />
       ) : isAdminRoute ? (
