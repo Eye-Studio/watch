@@ -15,6 +15,13 @@ export class AuthController {
   private readonly pairingPendingTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_PENDING_TTL_SEC ?? 900));
   private readonly pairingApprovedTtlSec = Math.max(600, Number(process.env.DEVICE_PAIRING_APPROVED_TTL_SEC ?? 900));
   private async userId(req: Request) { const id = await this.sessions.getUserId(req); if (!id) throw new UnauthorizedException(); return id; }
+  private frontendUrl() { return new URL(process.env.FRONTEND_URL ?? 'http://localhost:3100'); }
+  private frontendRedirect(returnTo: string) {
+    const frontend = this.frontendUrl();
+    const basePath = frontend.pathname.replace(/\/$/, '');
+    const target = basePath && !returnTo.startsWith(`${basePath}/`) && returnTo !== basePath ? `${basePath}${returnTo}` : returnTo;
+    return new URL(target, frontend.origin).toString();
+  }
 
   @Get('api/client-region')
   async clientRegion(@Req() req: Request) {
@@ -30,7 +37,7 @@ export class AuthController {
     if (!query.code) return res.redirect(await this.oauth.start(name, query.returnTo));
     if (!query.state) throw new BadRequestException('Invalid OAuth callback');
     const result = await this.oauth.callback(name, query.code, query.state, query.device_id);
-    const frontendOrigin = new URL(process.env.FRONTEND_URL ?? 'http://localhost:3100').origin;
+    const frontendOrigin = this.frontendUrl().origin;
     const httpsMobileCallback = `${frontendOrigin}/mobile/oauth`;
     if (result.returnTo === 'watch://oauth' || result.returnTo === httpsMobileCallback) {
       const mobileCode = randomBytes(32).toString('base64url');
@@ -42,10 +49,10 @@ export class AuthController {
     }
     this.sessions.setCookie(res, await this.sessions.create(result.user.id));
     if (result.returnTo?.startsWith('/') && !result.returnTo.startsWith('//')) {
-      return res.redirect(new URL(result.returnTo, process.env.FRONTEND_URL ?? 'http://localhost:3100').toString());
+      return res.redirect(this.frontendRedirect(result.returnTo));
     }
     const payload = JSON.stringify({ ok: true, provider: name, userId: result.user.id });
-    const origin = new URL(process.env.FRONTEND_URL ?? 'http://localhost:3100').origin;
+    const origin = this.frontendUrl().origin;
     res.type('html');
     return res.send(`<!doctype html><html><head><meta charset="utf-8"><title>Watch</title></head><body><script>try{window.opener&&window.opener.postMessage(${payload},${JSON.stringify(origin)})}catch{}setTimeout(()=>window.close(),150)</script></body></html>`);
   }

@@ -21,6 +21,19 @@ describe('AuthController mobile callbacks', () => {
     expect(callback.searchParams.get('code')).toBeTruthy();
   });
 
+  it('preserves the preview base path when redirecting to a root-relative returnTo', async () => {
+    process.env.FRONTEND_URL = 'https://watch.net.ru/version/review-123';
+    const oauth = { isProvider: () => true, callback: jest.fn().mockResolvedValue({ returnTo: '/account/delete', user: { id: 'user-1' } }) };
+    const sessions = { create: jest.fn().mockResolvedValue('session-1'), setCookie: jest.fn() };
+    const controller = new AuthController(oauth as never, sessions as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+    const redirect = jest.fn();
+
+    await controller.auth('google', { code: 'oauth-code', state: 'oauth-state' }, { redirect } as never);
+
+    expect(sessions.setCookie).toHaveBeenCalled();
+    expect(redirect).toHaveBeenCalledWith('https://watch.net.ru/version/review-123/account/delete');
+  });
+
   it('publishes a stable target session and allows pairing status retries', async () => {
     const pairings = new Map<string, string>([
       ['cinema:v1:pair:pair-token', JSON.stringify({ deviceId: 'tv-1', name: 'TV', status: 'pending' })],
