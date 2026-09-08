@@ -18,6 +18,7 @@ import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import QrCode2RoundedIcon from '@mui/icons-material/QrCode2Rounded';
 import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
 import { DeviceIcon, type Device, type WatchUser } from './AuthProfileDialog';
+import { useWatchLocale } from '../i18n/LocaleProvider';
 import { formatPlaybackClock, getDeviceId } from '../utils/watch';
 import type { SourceType } from '../types/watch';
 import { withRuntimeBase } from '../runtimeBase';
@@ -130,11 +131,11 @@ const RoomCard = ({ room, now, onJoin, compact = false }: { room: DiscoveryRoom;
   </Paper>;
 };
 
-const HistoryCard = ({ item, onJoin }: { item: HistoryEntry; onJoin: () => void }) => {
+const HistoryCard = ({ item, onJoin, locale }: { item: HistoryEntry; onJoin: () => void; locale: 'ru' | 'en' }) => {
   const duration = Math.max(0, item.durationMs ?? 0);
   const position = Math.min(Math.max(0, item.positionMs ?? 0), duration || Number.MAX_SAFE_INTEGER);
   const withHours = duration >= 3_600_000;
-  const watchedAt = new Date(item.watchedAt).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const watchedAt = new Intl.DateTimeFormat(locale === 'ru' ? 'ru-RU' : 'en-US', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(item.watchedAt));
   return <Paper elevation={0} sx={{ ...glass, minWidth: 0, px: { xs: 1.25, sm: 1.5 }, py: 1.05, borderRadius: '13px', boxShadow: '0 10px 28px rgba(0,0,0,.18)', transition: 'border-color 180ms ease, background-color 180ms ease', '@media (hover: hover)': { '&:hover': { borderColor: 'rgba(255,255,255,.17)', bgcolor: 'rgba(18,23,31,.72)' } } }}>
     <Stack direction="row" alignItems="center" spacing={1.2}>
       <HistoryRoundedIcon sx={{ flex: '0 0 auto', color: 'rgba(255,255,255,.38)', fontSize: 20 }}/>
@@ -143,7 +144,7 @@ const HistoryCard = ({ item, onJoin }: { item: HistoryEntry; onJoin: () => void 
         <Stack direction="row" spacing={.65} alignItems="center" color="rgba(255,255,255,.48)" minWidth={0}>
           <Typography variant="caption" noWrap>{watchedAt}</Typography>
           <Box sx={{ width: 3, height: 3, flex: '0 0 auto', borderRadius: '50%', bgcolor: 'currentColor' }}/>
-          <Typography variant="caption" noWrap>{item.ownerDisplayName ? `с ${item.ownerDisplayName}` : 'в Watch'}</Typography>
+          <Typography variant="caption" noWrap>{item.ownerDisplayName ? (locale === 'en' ? `with ${item.ownerDisplayName}` : `с ${item.ownerDisplayName}`) : 'в Watch'}</Typography>
           {duration > 0 && <><Box sx={{ width: 3, height: 3, flex: '0 0 auto', borderRadius: '50%', bgcolor: 'currentColor' }}/><Typography variant="caption" noWrap sx={{ fontFamily: 'monospace' }}>{formatPlaybackClock(position, withHours)}</Typography></>}
         </Stack>
       </Box>
@@ -163,6 +164,7 @@ const PeopleList = ({ title, people }: { title: string; people?: WatchUser[] }) 
 </Box>;
 
 export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrLink, canScanQr, onScanQr, onCopyQr, onOpenProfile, onRevokeDevice, onJoinRoom, onTransitionEnd, leaving }: WatchHomeProps) => {
+  const { locale } = useWatchLocale();
   const [social, setSocial] = useState<SocialSnapshot>({});
   const [section, setSection] = useState<'home' | 'rooms' | 'devices' | 'history' | 'friends' | 'follows'>('home');
   const [qrCopied, setQrCopied] = useState(false);
@@ -188,6 +190,13 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
     { id: 'friends' as const, label: 'Друзья', icon: <PeopleAltRoundedIcon/> },
     { id: 'follows' as const, label: 'Подписки', icon: <PersonAddAltRoundedIcon/> },
   ];
+  const greetingName = (user?.displayName || (locale === 'en' ? 'friend' : 'друг')).split(' ')[0];
+  const greeting = user ? (locale === 'en' ? `Hello, ${greetingName}` : `Привет, ${greetingName}`) : (locale === 'en' ? 'Watch together' : 'Смотри вместе');
+  const roomsSummary = rooms.length
+    ? (locale === 'en'
+      ? `${rooms.length} ${rooms.length === 1 ? 'room available' : 'rooms available'} right now`
+      : `${rooms.length} ${rooms.length === 1 ? 'комната доступна' : 'комнаты доступны'} прямо сейчас`)
+    : (locale === 'en' ? 'Create a room or connect another device' : 'Создай комнату или подключи другое устройство');
   const show = (id: typeof section) => section === id || (section === 'home' && (id === 'rooms' || id === 'devices'));
   const copyQr = () => {
     if (!qrLink) return;
@@ -233,8 +242,8 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
     <Box sx={{ width: 'min(1320px, 100%)', mx: 'auto', px: 0, pt: { xs: 9, md: 10.5 }, pb: { xs: 12, md: 6 } }}>
       <Stack direction="row" alignItems="center" spacing={{ xs: 1.25, sm: 2 }} sx={{ mb: { xs: 3, md: 4.5 }, px: { xs: .25, sm: .5 } }}>
         <Box minWidth={0} flex={1}>
-          <Typography sx={{ fontSize: { xs: '1.75rem', sm: '2.15rem' }, lineHeight: 1.08 }} fontWeight={900} letterSpacing="-.045em">{user ? `Привет, ${(user.displayName || 'друг').split(' ')[0]}` : 'Смотри вместе'}</Typography>
-          <Typography color="rgba(255,255,255,.5)" mt={.65} sx={{ fontSize: { xs: '.92rem', sm: '1rem' } }}>{rooms.length ? `${rooms.length} ${rooms.length === 1 ? 'комната доступна' : 'комнаты доступны'} прямо сейчас` : 'Создай комнату или подключи другое устройство'}</Typography>
+          <Typography sx={{ fontSize: { xs: '1.75rem', sm: '2.15rem' }, lineHeight: 1.08 }} fontWeight={900} letterSpacing="-.045em">{greeting}</Typography>
+          <Typography color="rgba(255,255,255,.5)" mt={.65} sx={{ fontSize: { xs: '.92rem', sm: '1rem' } }}>{roomsSummary}</Typography>
         </Box>
         <Paper elevation={0} sx={{ ...glass, flex: '0 0 auto', p: .65, pr: { xs: .65, sm: 1 }, borderRadius: '14px' }}>
           <Stack direction="row" alignItems="center" spacing={1}>
@@ -269,8 +278,8 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
 
           {show('history') && <Box>
             <SectionTitle icon={<HistoryRoundedIcon/>}>Продолжить просмотр</SectionTitle>
-            {continueHistory.length ? <Stack spacing={1}>{continueHistory.map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack> : <Paper sx={{ ...glass, p: { xs: 2, sm: 2.5 }, borderRadius: '16px' }}><Typography color="rgba(255,255,255,.52)">Активных просмотров с сохранённым таймингом сейчас нет.</Typography></Paper>}
-            {history.length > continueHistory.length && <Box sx={{ mt: { xs: 2.5, md: 3 } }}><SectionTitle icon={<HistoryRoundedIcon/>}>Недавние просмотры</SectionTitle><Stack spacing={1}>{history.filter((item) => !continueHistory.includes(item)).slice(0, 12).map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} onJoin={() => item.active && item.inviteToken && onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack></Box>}
+            {continueHistory.length ? <Stack spacing={1}>{continueHistory.map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} locale={locale} onJoin={() => onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack> : <Paper sx={{ ...glass, p: { xs: 2, sm: 2.5 }, borderRadius: '16px' }}><Typography color="rgba(255,255,255,.52)">Активных просмотров с сохранённым таймингом сейчас нет.</Typography></Paper>}
+            {history.length > continueHistory.length && <Box sx={{ mt: { xs: 2.5, md: 3 } }}><SectionTitle icon={<HistoryRoundedIcon/>}>Недавние просмотры</SectionTitle><Stack spacing={1}>{history.filter((item) => !continueHistory.includes(item)).slice(0, 12).map((item) => <HistoryCard key={`${item.roomId}-${item.watchedAt}`} item={item} locale={locale} onJoin={() => item.active && item.inviteToken && onJoinRoom({ ...item, relationship: 'visited', onlineMembers: item.onlineMembers ?? 0, playback: { positionMs: item.positionMs ?? 0, paused: item.paused ?? true, updatedAt: item.watchedAt } })}/>)}</Stack></Box>}
           </Box>}
 
           {show('friends') && <Box>
@@ -287,7 +296,7 @@ export const WatchHome = ({ user, unread, devices, rooms, clock, qrImageSrc, qrL
             <Box>
               <SectionTitle icon={<DevicesRoundedIcon/>}>Ваши устройства</SectionTitle>
               <Paper sx={{ ...glass, p: 1, borderRadius: '16px' }}>
-                {devices.length ? <Stack>{devices.map((device, index) => <Stack key={device.id} direction="row" alignItems="center" spacing={1.25} sx={{ p: 1.1, borderBottom: index < devices.length - 1 ? '1px solid rgba(255,255,255,.065)' : 0 }}><DeviceIcon device={device}/><Box flex={1} minWidth={0}><Typography fontWeight={750} noWrap>{device.name}</Typography><Typography variant="caption" color={device.online ? '#75eaa8' : 'rgba(255,255,255,.4)'}>{device.online ? 'В сети' : device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <IconButton aria-label={`Разлогинить ${device.name}`} onClick={() => onRevokeDevice(device)} sx={{ color: 'rgba(255,118,132,.78)' }}><LogoutRoundedIcon fontSize="small"/></IconButton>}</Stack>)}</Stack> : <Typography sx={{ p: 2 }} color="rgba(255,255,255,.5)">{user ? 'Устройства появятся после авторизации.' : 'Войдите, чтобы управлять устройствами.'}</Typography>}
+                {devices.length ? <Stack>{devices.map((device, index) => <Stack key={device.id} direction="row" alignItems="center" spacing={1.25} sx={{ p: 1.1, borderBottom: index < devices.length - 1 ? '1px solid rgba(255,255,255,.065)' : 0 }}><DeviceIcon device={device}/><Box flex={1} minWidth={0}><Typography fontWeight={750} noWrap>{device.name}</Typography><Typography variant="caption" color={device.online ? '#75eaa8' : 'rgba(255,255,255,.4)'}>{device.online ? 'В сети' : device.formFactor || device.type}</Typography></Box>{device.id !== getDeviceId() && <IconButton aria-label={locale === 'en' ? `Log out ${device.name}` : `Разлогинить ${device.name}`} onClick={() => onRevokeDevice(device)} sx={{ color: 'rgba(255,118,132,.78)' }}><LogoutRoundedIcon fontSize="small"/></IconButton>}</Stack>)}</Stack> : <Typography sx={{ p: 2 }} color="rgba(255,255,255,.5)">{user ? 'Устройства появятся после авторизации.' : 'Войдите, чтобы управлять устройствами.'}</Typography>}
               </Paper>
             </Box>
           </Box>}
