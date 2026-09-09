@@ -110,4 +110,57 @@ describe('WatchHome locale updates', () => {
     expect(document.body.textContent).toContain('2 rooms available right now');
     expect(document.querySelector('[aria-label="Log out Living room TV"]')).not.toBeNull();
   });
+
+  test('syncs dynamic home copy with external english document language', async () => {
+    localStorage.setItem('watch:locale:v1', 'ru');
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        React.createElement(LocaleProvider, null,
+          React.createElement(WatchHome, {
+            user: { id: 'user-1', shareId: 'alice', displayName: 'Andrey Petrov', email: null, avatarUrl: null },
+            unread: 0,
+            devices: [
+              { id: 'device-current', name: 'Current', type: 'browser', lastSeenAt: 0, online: true },
+              { id: 'device-tv', name: 'Living room TV', type: 'tv', lastSeenAt: 0, online: false },
+            ],
+            rooms: [
+              { roomId: 'room-1', relationship: 'mine', onlineMembers: 1 },
+            ],
+            clock: Date.now(),
+            qrImageSrc: null,
+            qrLink: 'https://example.test/join',
+            canScanQr: false,
+            onScanQr: () => undefined,
+            onCopyQr: () => undefined,
+            onOpenProfile: () => undefined,
+            onRevokeDevice: () => undefined,
+            onJoinRoom: () => undefined,
+            onTransitionEnd: () => undefined,
+            leaving: false,
+          }),
+        ),
+      );
+    });
+
+    await flush();
+
+    expect(document.body.textContent).toContain('Привет, Andrey');
+    expect(document.body.textContent).toContain('1 комната доступна прямо сейчас');
+
+    await act(async () => {
+      document.documentElement.lang = 'en-US';
+      await Promise.resolve();
+    });
+
+    await flush();
+
+    expect(document.body.textContent).toContain('Hello, Andrey');
+    expect(document.body.textContent).toContain('1 room available right now');
+    expect(document.querySelector('[aria-label="Log out Living room TV"]')).not.toBeNull();
+  });
 });
