@@ -5,10 +5,19 @@ export type WatchLocale = 'ru' | 'en';
 const STORAGE_KEY = 'watch:locale:v1';
 const translations = english as Record<string, string>;
 const toEnglish = (source: string) => translations[source] ?? source;
+const normalizeLocale = (value: string | null | undefined): WatchLocale | null => {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'ru' || normalized.startsWith('ru-')) return 'ru';
+  if (normalized === 'en' || normalized.startsWith('en-')) return 'en';
+  return null;
+};
 
 const detectLocale = (): WatchLocale => {
-  const stored = localStorage.getItem(STORAGE_KEY);
-  if (stored === 'ru' || stored === 'en') return stored;
+  const stored = normalizeLocale(localStorage.getItem(STORAGE_KEY));
+  if (stored) return stored;
+  const documentLocale = normalizeLocale(document.documentElement.lang);
+  if (documentLocale) return documentLocale;
   return navigator.languages?.some((value) => value.toLowerCase().startsWith('ru')) ? 'ru' : 'en';
 };
 
@@ -19,7 +28,11 @@ export const useWatchLocale = () => useContext(LocaleContext);
 
 export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
   const [locale, updateLocale] = useState<WatchLocale>(detectLocale);
-  const setLocale = useCallback((next: WatchLocale) => { localStorage.setItem(STORAGE_KEY, next); updateLocale(next); }, []);
+  const setLocale = useCallback((next: WatchLocale) => {
+    const normalized = normalizeLocale(next) ?? 'en';
+    localStorage.setItem(STORAGE_KEY, normalized);
+    updateLocale(normalized);
+  }, []);
   const t = useCallback((source: string) => locale === 'en' ? toEnglish(source) : source, [locale]);
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -27,14 +40,26 @@ export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) 
   }, [locale]);
   useEffect(() => {
     const syncLocale = (next: string | null) => {
-      if (next === 'ru' || next === 'en') updateLocale(next);
+      const normalized = normalizeLocale(next);
+      if (normalized) updateLocale(normalized);
     };
     const handleStorage = (event: StorageEvent) => {
       if (event.key === STORAGE_KEY) syncLocale(event.newValue);
     };
+    const observer = new MutationObserver(() => {
+      const next = normalizeLocale(document.documentElement.lang);
+      if (next && next !== locale) updateLocale(next);
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    const handleLanguageChange = () => syncLocale(document.documentElement.lang);
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+    window.addEventListener('languagechange', handleLanguageChange);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('languagechange', handleLanguageChange);
+    };
+  }, [locale]);
   const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 };
