@@ -53,7 +53,7 @@ export const FeedbackForm = () => {
           <Button type="submit" variant="contained" disabled={pending} endIcon={pending ? <CircularProgress size={18} color="inherit" /> : <SendRoundedIcon />} sx={{ minHeight: 50, px: 3 }}>
             {pending ? 'Отправляем…' : 'Отправить'}
           </Button>
-          <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.48)' }}>Не отправляйте пароли, токены и приватные ссылки на видео.</Typography>
+          <Typography variant="caption" sx={{ color: 'rgba(255,255,255,.48)', fontStyle: 'italic' }}>Не отправляйте пароли, токены и приватные ссылки на видео.</Typography>
         </Stack>
       </Stack>
     </Box>
