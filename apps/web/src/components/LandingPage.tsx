@@ -292,7 +292,7 @@ export const LandingPage = ({ iosUrl, playStoreUrl, ruStoreUrl, siteUrl, onSiteN
         <Reveal>
           <Paper sx={{ ...glass, borderRadius: { xs: '20px', md: '24px' }, p: { xs: 3, md: 5.5 }, background: 'linear-gradient(145deg,rgba(24,28,36,.92),rgba(10,12,17,.9))' }}>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '.72fr 1.28fr' }, gap: { xs: 4, md: 7 } }}>
-              <Box><Typography variant="overline" sx={{ color: 'rgba(255,255,255,.45)', fontWeight: 800, letterSpacing: '.17em' }}>ОБРАТНАЯ СВЯЗЬ</Typography><Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, md: 52 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Есть идея<br/>или проблема?</Typography><Typography sx={{ mt: 2, color: 'rgba(255,255,255,.55)', lineHeight: 1.65 }}>Расскажите. Мы читаем обращения и используем их, чтобы Watch становился удобнее.</Typography></Box>
+              <Box><Typography variant="overline" sx={{ color: 'rgba(255,255,255,.45)', fontWeight: 800, letterSpacing: '.17em' }}>ОБРАТНАЯ СВЯЗЬ</Typography><Typography component="h2" sx={{ mt: 1, fontSize: { xs: 38, md: 52 }, lineHeight: .98, letterSpacing: '-.055em', fontWeight: 900 }}>Есть идея<br/>или проблема?</Typography><Typography sx={{ mt: 2, color: 'rgba(255,255,255,.55)', lineHeight: 1.65 }}>Опишите ситуацию или поделитесь предложением. Мы внимательно рассматриваем каждое обращение и используем обратную связь, чтобы делать Watch лучше.</Typography></Box>
               <FeedbackForm/>
             </Box>
           </Paper>
