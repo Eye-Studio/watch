@@ -127,6 +127,18 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
 
 export const LanguageSwitcher: React.FC = () => {
   const { locale, setLocale } = useWatchLocale();
+  const [roomModeActive, setRoomModeActive] = useState(() => document.documentElement.dataset.watchRoomMode === 'active');
+
+  useEffect(() => {
+    const syncRoomMode = () => setRoomModeActive(document.documentElement.dataset.watchRoomMode === 'active');
+    syncRoomMode();
+    const observer = new MutationObserver(syncRoomMode);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-watch-room-mode'] });
+    return () => observer.disconnect();
+  }, []);
+
+  if (roomModeActive) return null;
+
   return <div className="watch-language-switcher" role="group" aria-label="Язык интерфейса">
     {(['ru', 'en'] as const).map((value) => <button key={value} type="button" aria-pressed={locale === value} onClick={() => setLocale(value)}>{value.toUpperCase()}</button>)}
   </div>;

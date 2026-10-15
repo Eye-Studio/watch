@@ -96,4 +96,26 @@ describe('LocaleProvider', () => {
     await click(Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'EN') ?? null);
     expect(document.body.textContent).toContain('Friends');
   });
+
+  test('hides the language switcher while room mode is active', async () => {
+    localStorage.setItem('watch:locale:v1', 'ru');
+
+    await render(
+      React.createElement(LocaleProvider, null,
+        React.createElement(LanguageSwitcher),
+      ),
+    );
+
+    expect(document.querySelector('.watch-language-switcher')).not.toBeNull();
+
+    await act(async () => {
+      document.documentElement.dataset.watchRoomMode = 'active';
+    });
+    expect(document.querySelector('.watch-language-switcher')).toBeNull();
+
+    await act(async () => {
+      document.documentElement.dataset.watchRoomMode = 'inactive';
+    });
+    expect(document.querySelector('.watch-language-switcher')).not.toBeNull();
+  });
 });
