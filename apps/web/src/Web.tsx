@@ -415,6 +415,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [roomId]);
 
   useEffect(() => {
+    document.documentElement.dataset.watchRoomMode = roomId ? 'active' : 'inactive';
+    return () => {
+      delete document.documentElement.dataset.watchRoomMode;
+    };
+  }, [roomId]);
+
+  useEffect(() => {
     if (!authUser) { setSocialUnread(0); return; }
     let cancelled = false;
     const refresh = () => void fetch('/api/social/unread', { credentials: 'include' })
