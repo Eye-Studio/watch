@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { WatchHome } from '../src/components/WatchHome';
-import { LanguageSwitcher, LocaleProvider } from '../src/i18n/LocaleProvider';
+import { LanguageSwitcher, LocaleProvider, TranslationBoundary } from '../src/i18n/LocaleProvider';
 
 let root: Root | null = null;
 
@@ -67,31 +67,33 @@ describe('WatchHome locale updates', () => {
     await act(async () => {
       root!.render(
         React.createElement(LocaleProvider, null,
-          React.createElement(React.Fragment, null,
-            React.createElement(WatchHome, {
-              user: { id: 'user-1', shareId: 'alice', displayName: 'Alice Smith', email: null, avatarUrl: null },
-              unread: 0,
-              devices: [
-                { id: 'device-current', name: 'Current', type: 'browser', lastSeenAt: 0, online: true },
-                { id: 'device-tv', name: 'Living room TV', type: 'tv', lastSeenAt: 0, online: false },
-              ],
-              rooms: [
-                { roomId: 'room-1', relationship: 'mine', onlineMembers: 1 },
-                { roomId: 'room-2', relationship: 'friend', onlineMembers: 2 },
-              ],
-              clock: Date.now(),
-              qrImageSrc: null,
-              qrLink: 'https://example.test/join',
-              canScanQr: false,
-              onScanQr: () => undefined,
-              onCopyQr: () => undefined,
-              onOpenProfile: () => undefined,
-              onRevokeDevice: () => undefined,
-              onJoinRoom: () => undefined,
-              onTransitionEnd: () => undefined,
-              leaving: false,
-            }),
-            React.createElement(LanguageSwitcher),
+          React.createElement(TranslationBoundary, null,
+            React.createElement(React.Fragment, null,
+              React.createElement(WatchHome, {
+                user: { id: 'user-1', shareId: 'alice', displayName: 'Alice Smith', email: null, avatarUrl: null },
+                unread: 0,
+                devices: [
+                  { id: 'device-current', name: 'Current', type: 'browser', lastSeenAt: 0, online: true },
+                  { id: 'device-tv', name: 'Living room TV', type: 'tv', lastSeenAt: 0, online: false },
+                ],
+                rooms: [
+                  { roomId: 'room-1', relationship: 'mine', onlineMembers: 1 },
+                  { roomId: 'room-2', relationship: 'friend', onlineMembers: 2 },
+                ],
+                clock: Date.now(),
+                qrImageSrc: null,
+                qrLink: 'https://example.test/join',
+                canScanQr: false,
+                onScanQr: () => undefined,
+                onCopyQr: () => undefined,
+                onOpenProfile: () => undefined,
+                onRevokeDevice: () => undefined,
+                onJoinRoom: () => undefined,
+                onTransitionEnd: () => undefined,
+                leaving: false,
+              }),
+              React.createElement(LanguageSwitcher),
+            ),
           ),
         ),
       );
@@ -121,28 +123,30 @@ describe('WatchHome locale updates', () => {
     await act(async () => {
       root!.render(
         React.createElement(LocaleProvider, null,
-          React.createElement(WatchHome, {
-            user: { id: 'user-1', shareId: 'alice', displayName: 'Andrey Petrov', email: null, avatarUrl: null },
-            unread: 0,
-            devices: [
-              { id: 'device-current', name: 'Current', type: 'browser', lastSeenAt: 0, online: true },
-              { id: 'device-tv', name: 'Living room TV', type: 'tv', lastSeenAt: 0, online: false },
-            ],
-            rooms: [
-              { roomId: 'room-1', relationship: 'mine', onlineMembers: 1 },
-            ],
-            clock: Date.now(),
-            qrImageSrc: null,
-            qrLink: 'https://example.test/join',
-            canScanQr: false,
-            onScanQr: () => undefined,
-            onCopyQr: () => undefined,
-            onOpenProfile: () => undefined,
-            onRevokeDevice: () => undefined,
-            onJoinRoom: () => undefined,
-            onTransitionEnd: () => undefined,
-            leaving: false,
-          }),
+          React.createElement(TranslationBoundary, null,
+            React.createElement(WatchHome, {
+              user: { id: 'user-1', shareId: 'alice', displayName: 'Andrey Petrov', email: null, avatarUrl: null },
+              unread: 0,
+              devices: [
+                { id: 'device-current', name: 'Current', type: 'browser', lastSeenAt: 0, online: true },
+                { id: 'device-tv', name: 'Living room TV', type: 'tv', lastSeenAt: 0, online: false },
+              ],
+              rooms: [
+                { roomId: 'room-1', relationship: 'mine', onlineMembers: 1 },
+              ],
+              clock: Date.now(),
+              qrImageSrc: null,
+              qrLink: 'https://example.test/join',
+              canScanQr: false,
+              onScanQr: () => undefined,
+              onCopyQr: () => undefined,
+              onOpenProfile: () => undefined,
+              onRevokeDevice: () => undefined,
+              onJoinRoom: () => undefined,
+              onTransitionEnd: () => undefined,
+              leaving: false,
+            }),
+          ),
         ),
       );
     });

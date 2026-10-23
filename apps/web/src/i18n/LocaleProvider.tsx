@@ -73,6 +73,7 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
   useEffect(() => {
     let translating = false;
     const shouldReplaceSource = (source: string, current: string) => current !== source && current !== toEnglish(source);
+    const shouldPreserveCurrent = (source: string, next: string, current: string) => locale === 'en' && next === source && current.trim().length > 0 && current !== next;
     const translateRoot = (root: Node) => {
       if (translating) return;
       translating = true;
@@ -94,6 +95,7 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
           if (!trimmed) continue;
           const translated = locale === 'en' ? t(trimmed) : trimmed;
           const next = `${source.slice(0, source.indexOf(trimmed))}${translated}${source.slice(source.indexOf(trimmed) + trimmed.length)}`;
+          if (shouldPreserveCurrent(source, next, current)) continue;
           if (textNode.data !== next) textNode.data = next;
         } else if (node.nodeType === Node.ELEMENT_NODE) {
           const element = node as Element;
@@ -109,6 +111,7 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
             const source = originals.get(name);
             if (source) {
               const next = locale === 'en' ? t(source) : source;
+              if (shouldPreserveCurrent(source, next, element.getAttribute(name) ?? '')) return;
               if (element.getAttribute(name) !== next) element.setAttribute(name, next);
             }
           });
