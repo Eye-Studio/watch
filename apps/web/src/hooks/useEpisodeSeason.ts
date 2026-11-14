@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { RoomQueueItem } from '../types/watch';
 import { discoverEpisodeSeason, parseEpisodeSeason, SeasonQueueImport, type SeasonEpisode } from '../media/episodeSeason';
@@ -23,12 +23,14 @@ interface Session {
 }
 
 export function useEpisodeSeason(options: Options) {
+  const [busy, setBusy] = useState(false);
   const latest = useRef(options);
   latest.current = options;
   const session = useRef<Session | null>(null);
   const cancel = useCallback(() => {
     session.current?.abort.abort();
     session.current = null;
+    setBusy(false);
   }, []);
   const reconcile = useCallback(() => {
     const active = session.current;
@@ -48,15 +50,18 @@ export function useEpisodeSeason(options: Options) {
     if (!active.importer || !snapshot.canManage || !socket?.connected) return;
     const mutation = active.importer.next(snapshot.roomId, snapshot.queue);
     if (mutation) socket.emit(mutation.event, mutation.payload);
+    if (active.importer.complete) setBusy(false);
   }, [cancel]);
   const start = useCallback((url: string) => {
     cancel();
     if (!parseEpisodeSeason(url)) return;
+    setBusy(true);
     const active: Session = { url, requestedRoomId: latest.current.roomId, boundRoomId: latest.current.roomId,
       abort: new AbortController(), episodes: null, importer: null };
     session.current = active;
     void discoverEpisodeSeason(url, active.abort.signal).then((episodes) => {
-      if (session.current !== active || active.abort.signal.aborted || !episodes) return;
+      if (session.current !== active || active.abort.signal.aborted) return;
+      if (!episodes) { setBusy(false); return; }
       active.episodes = episodes;
       active.importer = new SeasonQueueImport(episodes);
       reconcile();
@@ -74,5 +79,5 @@ export function useEpisodeSeason(options: Options) {
     return () => { socket.off('room:joined', onJoined); };
   }, [options.socketRef, options.roomId, options.sourceMediaUrl]);
   useEffect(() => cancel, [cancel]);
-  return { start, cancel };
+  return { start, cancel, busy };
 }

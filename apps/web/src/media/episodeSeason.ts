@@ -1,4 +1,5 @@
 import type { RoomQueueItem } from '../types/watch';
+import { isAutomaticMediaTitle } from './mediaTitle';
 
 export interface SeasonEpisode { mediaUrl: string; title: string }
 type ProbeResult = 'available' | 'missing' | 'unknown';
@@ -93,6 +94,7 @@ export type SeasonQueueMutation =
 /** Mutates metadata/order only; selected item and transport are server-owned. */
 export class SeasonQueueImport {
   private waiting: string | null = null;
+  complete = false;
   private readonly episodes: SeasonEpisode[];
   constructor(episodes: SeasonEpisode[]) { this.episodes = episodes; }
   resetWaiting() { this.waiting = null; }
@@ -103,7 +105,10 @@ export class SeasonQueueImport {
     let mutation: SeasonQueueMutation | null = null;
     if (missing) mutation = { event: 'room:queue_add', payload: { roomId, ...missing } };
     else {
-      const rename = this.episodes.find((episode) => queue.find((item) => item.mediaUrl === episode.mediaUrl)?.title !== episode.title);
+      const rename = this.episodes.find((episode) => {
+        const current = queue.find((item) => item.mediaUrl === episode.mediaUrl);
+        return current?.title !== episode.title && isAutomaticMediaTitle(current?.title, current?.mediaUrl);
+      });
       if (rename) mutation = { event: 'room:queue_update', payload: { roomId, itemId: queue.find((item) => item.mediaUrl === rename.mediaUrl)!.id, ...rename } };
       else {
         const ids = this.episodes.map((episode) => queue.find((item) => item.mediaUrl === episode.mediaUrl)!.id);
@@ -112,6 +117,7 @@ export class SeasonQueueImport {
       }
     }
     this.waiting = mutation ? fingerprint : null;
+    this.complete = !mutation;
     return mutation;
   }
 }

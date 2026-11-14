@@ -43,6 +43,10 @@ import { p2pLog } from './media/p2pDebug';
 import { rotatePeerCandidates, type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useEpisodeSeason } from './hooks/useEpisodeSeason';
+import { useMediaTitle } from './hooks/useMediaTitle';
+import { mediaDisplayTitle, isAutomaticMediaTitle } from './media/mediaTitle';
+import { PlayerMediaTitle } from './components/PlayerMediaTitle';
+import { useWatchLocale } from './i18n/LocaleProvider';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
 import { WatchBrand } from './components/WatchBrand';
@@ -136,6 +140,7 @@ const loadViewerPreferences = () => {
 };
 
 const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
+  const { t: translateUi } = useWatchLocale();
   const initialViewerPreferences = useMemo(loadViewerPreferences, []);
   const socketRef = useRef<Socket | null>(null);
   const socketReadyRef = useRef(false);
@@ -1383,7 +1388,18 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     currentQueueItemId, queue: roomQueue,
     canManage: ['owner', 'admin'].includes(roomMembers.find((member) => member.socketId === socketRef.current?.id)?.role ?? ''),
   });
-  cancelEpisodeSeasonRef.current = episodeSeason.cancel;
+  const mediaTitle = useMediaTitle({
+    socketRef, roomId, sourceType, sourceMediaUrl, sourcePublisherSocketId,
+    currentQueueItemId, queue: roomQueue, deferPublication: episodeSeason.busy,
+    canManage: ['owner', 'admin'].includes(roomMembers.find((member) => member.socketId === socketRef.current?.id)?.role ?? ''),
+  });
+  cancelEpisodeSeasonRef.current = () => { episodeSeason.cancel(); mediaTitle.cancel(); };
+  const currentQueueItem = roomQueue.find((item) => item.id === currentQueueItemId && item.mediaUrl === sourceMediaUrl);
+  const currentMediaTitle = mediaDisplayTitle({
+    mediaUrl: sourceMediaUrl,
+    title: isAutomaticMediaTitle(currentQueueItem?.title, sourceMediaUrl)
+      ? mediaTitle.metadataTitle || currentQueueItem?.title : currentQueueItem?.title,
+  }, translateUi('Видео'));
 
   const handlePlayUrl = useCallback((rawUrl: string) => {
     const nextUrl = rawUrl.trim();
@@ -1432,8 +1448,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     }
     updateRoomSource('url', nextUrl);
     episodeSeason.start(nextUrl);
+    mediaTitle.start(nextUrl);
   }, [
     episodeSeason.start,
+    mediaTitle.start,
     clearPlaybackVariantOptions,
     cleanupHlsPlayer,
     isSafariClient,
@@ -2287,6 +2305,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease' }}>
             <WatchBrand transportLabel={playerTransportLabel} />
           </Stack>
+          {(sourceType === 'url' || sourceType === 'webrtc_file') && <PlayerMediaTitle
+            title={currentMediaTitle}
+            visible={isMobileClient ? bottomChromeVisible : !desktopChromeIdle}
+            hasMobileModes={isMobileViewModeClient && Boolean(roomId)}
+          />}
           {roomId && (
             <Paper component="button" onClick={() => setRoomParticipantsOpen(true)} aria-label={isOwnRoom ? 'Ваша комната' : `Комната: ${roomOwner?.displayName || 'пользователь Watch'}`} sx={{ appearance: 'none', position: 'fixed', top: 12, right: 60, zIndex: 1311, height: 40, boxSizing: 'border-box', px: 1.1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: .65, overflow: 'hidden', cursor: 'pointer', color: '#fff', bgcolor: 'rgba(12,16,23,.62)', border: '1px solid rgba(255,255,255,.13)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: '12px', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease, background-color 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.13)' }, '&:hover .room-owner-name': { maxWidth: 'min(220px, calc(100vw - 230px))', opacity: 1 } }}>
               {isOwnRoom ? <Typography variant="caption" fontWeight={750} noWrap>Ваша комната</Typography> : <>

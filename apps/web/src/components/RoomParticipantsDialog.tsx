@@ -13,6 +13,8 @@ import CancelRoundedIcon from '@mui/icons-material/CancelRounded';
 import type { RoomMember, RoomQueueItem } from '../types/watch';
 import type { WatchUser } from './AuthProfileDialog';
 import { GlassConfirmDialog, type ConfirmationRequest } from './GlassConfirmDialog';
+import { mediaDisplayTitle as getMediaDisplayTitle } from '../media/mediaTitle';
+import { useWatchLocale } from '../i18n/LocaleProvider';
 
 type Relationship = { self: boolean; following: boolean; friend: boolean; incoming: boolean; outgoing: boolean };
 
@@ -36,6 +38,8 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser, lo
 }) => {
   const people = useMemo(() => [...new Map(members.map((member) => [member.shareId || member.socketId, member])).values()], [members]);
   const [relationships, setRelationships] = useState<Record<string, Relationship>>({});
+  const { t: translateUi } = useWatchLocale();
+  const mediaDisplayTitle = (item: RoomQueueItem) => getMediaDisplayTitle(item, translateUi('Видео'));
   const [newUrl, setNewUrl] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingUrl, setEditingUrl] = useState('');
@@ -110,7 +114,7 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser, lo
           direction="row" spacing={.75} alignItems="center"
           sx={{ p: .8, borderRadius: '12px', border: `1px solid ${current ? 'rgba(74,220,136,.5)' : 'rgba(255,255,255,.08)'}`, bgcolor: current ? 'rgba(74,220,136,.08)' : 'rgba(255,255,255,.045)' }}
         >
-          {canManageQueue && <DragIndicatorRoundedIcon sx={{ cursor: 'grab', color: 'rgba(255,255,255,.38)' }}/>} {editing ? <TextField autoFocus size="small" fullWidth value={editingUrl} onChange={(event) => setEditingUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && editingUrl.trim()) { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); setEditingUrl(''); } else if (event.key === 'Escape') { setEditingId(null); setEditingUrl(''); } }} sx={{ '& input': { color: '#fff' } }}/> : <Box onClick={() => onQueueSelect(item.id)} sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }}><Typography noWrap fontWeight={current ? 800 : 600}>{item.title || item.mediaUrl || 'Видео'}</Typography><Typography variant="caption" noWrap sx={{ display: 'block', color: 'rgba(255,255,255,.43)' }}>{current ? 'Сейчас воспроизводится' : 'Нажмите для воспроизведения'}</Typography></Box>}
+          {canManageQueue && <DragIndicatorRoundedIcon sx={{ cursor: 'grab', color: 'rgba(255,255,255,.38)' }}/>} {editing ? <TextField autoFocus size="small" fullWidth value={editingUrl} onChange={(event) => setEditingUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && editingUrl.trim()) { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); setEditingUrl(''); } else if (event.key === 'Escape') { setEditingId(null); setEditingUrl(''); } }} sx={{ '& input': { color: '#fff' } }}/> : <Box onClick={() => onQueueSelect(item.id)} sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }}><Typography translate="no" noWrap fontWeight={current ? 800 : 600}>{mediaDisplayTitle(item)}</Typography><Typography variant="caption" noWrap sx={{ display: 'block', color: 'rgba(255,255,255,.43)' }}>{current ? 'Сейчас воспроизводится' : 'Нажмите для воспроизведения'}</Typography></Box>}
           {canManageQueue && (editing ? <><Tooltip title="Сохранить"><span><IconButton size="small" disabled={!editingUrl.trim()} onClick={() => { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); setEditingUrl(''); }} sx={{ color: '#72e8a5' }}><CheckRoundedIcon fontSize="small"/></IconButton></span></Tooltip><Tooltip title="Отменить"><IconButton size="small" onClick={() => { setEditingId(null); setEditingUrl(''); }} sx={{ color: 'rgba(255,255,255,.68)' }}><CancelRoundedIcon fontSize="small"/></IconButton></Tooltip></> : <><Tooltip title="Изменить ссылку"><IconButton size="small" onClick={() => { setEditingId(item.id); setEditingUrl(item.mediaUrl ?? ''); }} sx={{ color: 'rgba(255,255,255,.7)' }}><EditRoundedIcon fontSize="small"/></IconButton></Tooltip><Tooltip title="Удалить"><IconButton size="small" onClick={() => confirm(current ? 'Удалить текущее видео?' : 'Удалить видео?', current ? 'Воспроизведение переключится на следующее видео или комната останется без видео.' : 'Видео будет удалено из очереди.', 'Удалить', () => onQueueRemove(item.id))} sx={{ color: '#ff9ca5' }}><DeleteOutlineRoundedIcon fontSize="small"/></IconButton></Tooltip></>)}
         </Stack>;
       })}</Stack> : <Typography color="rgba(255,255,255,.52)">Видео не выбрано</Typography>}
