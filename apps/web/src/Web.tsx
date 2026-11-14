@@ -42,6 +42,7 @@ import { HlsSegmentStore, type HlsPeerTransport } from './media/p2pHls';
 import { p2pLog } from './media/p2pDebug';
 import { rotatePeerCandidates, type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
+import { useEpisodeSeason } from './hooks/useEpisodeSeason';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
 import { WatchBrand } from './components/WatchBrand';
@@ -138,6 +139,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const initialViewerPreferences = useMemo(loadViewerPreferences, []);
   const socketRef = useRef<Socket | null>(null);
   const socketReadyRef = useRef(false);
+  const cancelEpisodeSeasonRef = useRef<() => void>(() => {});
   const localStreamRef = useRef<MediaStream | null>(null);
   const roomIdRef = useRef<string | null>(null);
   const sourceTypeRef = useRef<SourceType | null>(null);
@@ -1074,6 +1076,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, []);
 
   const resetRoomState = useCallback(() => {
+    cancelEpisodeSeasonRef.current();
     if (playbackUiRafRef.current !== null) {
       window.cancelAnimationFrame(playbackUiRafRef.current);
       playbackUiRafRef.current = null;
@@ -1267,6 +1270,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const joinByInviteToken = useCallback(
     async (token: string) => {
       if (!token.trim()) return;
+      cancelEpisodeSeasonRef.current();
       pendingJoinTokenRef.current = token.trim();
       const socket = socketRef.current;
       if (!socket?.connected || !socketReadyRef.current) {
@@ -1374,6 +1378,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setStreamVideoFrameVisible(false);
   }, [activeRemoteStream, localPreviewStream, sourceType]);
 
+  const episodeSeason = useEpisodeSeason({
+    socketRef, roomId, sourceType, sourceMediaUrl, sourcePublisherSocketId,
+    currentQueueItemId, queue: roomQueue,
+    canManage: ['owner', 'admin'].includes(roomMembers.find((member) => member.socketId === socketRef.current?.id)?.role ?? ''),
+  });
+  cancelEpisodeSeasonRef.current = episodeSeason.cancel;
+
   const handlePlayUrl = useCallback((rawUrl: string) => {
     const nextUrl = rawUrl.trim();
     if (!nextUrl) return;
@@ -1420,7 +1431,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       }
     }
     updateRoomSource('url', nextUrl);
+    episodeSeason.start(nextUrl);
   }, [
+    episodeSeason.start,
     clearPlaybackVariantOptions,
     cleanupHlsPlayer,
     isSafariClient,

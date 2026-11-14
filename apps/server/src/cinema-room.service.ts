@@ -728,10 +728,15 @@ export class CinemaRoomService {
     if (!room) return null;
     const item = room.queue?.find((entry) => entry.id === itemId);
     if (!item) return room;
-    item.mediaUrl = patch.mediaUrl;
-    item.title = patch.title || patch.mediaUrl;
-    item.durationMs = undefined;
-    if (room.currentQueueItemId === itemId) this.applyQueueItem(room, item);
+    const nextMediaUrl = patch.mediaUrl?.trim() ?? '';
+    const sourceChanged = item.mediaUrl?.trim() !== nextMediaUrl;
+    item.mediaUrl = nextMediaUrl;
+    item.title = patch.title || nextMediaUrl;
+    // A title edit is queue metadata, not a request to restart playback.
+    if (sourceChanged) {
+      item.durationMs = undefined;
+      if (room.currentQueueItemId === itemId) this.applyQueueItem(room, item);
+    }
     room.updatedAt = Date.now();
     await this.saveRoomState(room);
     return room;
