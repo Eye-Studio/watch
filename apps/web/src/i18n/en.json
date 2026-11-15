@@ -1933,5 +1933,12 @@
   "Видеоплеер для совместного просмотра.": "Video player for shared viewing.",
   "Приложения": "Applications",
   "Обратная связь": "Feedback",
-  "Одно кино. Один момент. Где угодно.": "One movie. One moment. Anywhere."
+  "Одно кино. Один момент. Где угодно.": "One movie. One moment. Anywhere.",
+  "Предыдущее видео": "Previous video",
+  "Следующее видео": "Next video",
+  "Скопировать ссылку на видео": "Copy video link",
+  "Скопировать ссылку": "Copy link",
+  "Не удалось скопировать ссылку": "Could not copy link",
+  "Фрагменты": "Chunks",
+  "Видеопоток": "Video stream"
 }

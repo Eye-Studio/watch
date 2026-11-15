@@ -79,7 +79,14 @@ export const useUrlPlayback = ({
   const [selectedQualityLevel, setSelectedQualityLevel] = useState(-1);
   const [audioTrackOptions, setAudioTrackOptions] = useState<AudioTrackOption[]>([]);
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState(0);
-  const [activeHlsTransport, setActiveHlsTransport] = useState<'origin' | 'peer' | null>(null);
+  const transportEpoch = `${roomId ?? ''}\u0000${sourceType ?? ''}\u0000${sourceMediaUrl ?? ''}`;
+  const [transportSample, setTransportSample] = useState<{ epoch: string; value: 'origin' | 'peer' | null } | null>(null);
+  // Old loaders can finish during a source switch. Never carry their last P2P
+  // observation into another movie, even before the new loader's effect runs.
+  const setActiveHlsTransport = useCallback((value: 'origin' | 'peer' | null) => {
+    setTransportSample({ epoch: transportEpoch, value });
+  }, [transportEpoch]);
+  const activeHlsTransport = transportSample?.epoch === transportEpoch ? transportSample.value : null;
 
   const hlsRef = useRef<Hls | null>(null);
   const dashRef = useRef<MediaPlayerClass | null>(null);

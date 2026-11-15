@@ -10,6 +10,7 @@ import PlaylistPlayRoundedIcon from '@mui/icons-material/PlaylistPlayRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CancelRoundedIcon from '@mui/icons-material/CancelRounded';
+import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import type { RoomMember, RoomQueueItem } from '../types/watch';
 import type { WatchUser } from './AuthProfileDialog';
 import { GlassConfirmDialog, type ConfirmationRequest } from './GlassConfirmDialog';
@@ -42,6 +43,17 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser, lo
   const mediaDisplayTitle = (item: RoomQueueItem) => getMediaDisplayTitle(item, translateUi('Видео'));
   const [newUrl, setNewUrl] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<{ id: string; url: string; failed: boolean } | null>(null);
+  const copyMediaUrl = async (item: RoomQueueItem) => {
+    const url = item.mediaUrl;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyStatus({ id: item.id, url, failed: false });
+    } catch {
+      setCopyStatus({ id: item.id, url, failed: true });
+    }
+  };
   const [editingUrl, setEditingUrl] = useState('');
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
@@ -96,6 +108,7 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser, lo
       {queue.length ? <Stack spacing={.7}>{queue.map((item) => {
         const current = item.id === currentQueueItemId;
         const editing = item.id === editingId;
+        const matchingCopyStatus = copyStatus?.id === item.id && copyStatus.url === item.mediaUrl ? copyStatus : null;
         return <Stack
           key={item.id}
           draggable={canManageQueue}
@@ -114,7 +127,17 @@ export const RoomParticipantsDialog = ({ open, onClose, members, currentUser, lo
           direction="row" spacing={.75} alignItems="center"
           sx={{ p: .8, borderRadius: '12px', border: `1px solid ${current ? 'rgba(74,220,136,.5)' : 'rgba(255,255,255,.08)'}`, bgcolor: current ? 'rgba(74,220,136,.08)' : 'rgba(255,255,255,.045)' }}
         >
-          {canManageQueue && <DragIndicatorRoundedIcon sx={{ cursor: 'grab', color: 'rgba(255,255,255,.38)' }}/>} {editing ? <TextField autoFocus size="small" fullWidth value={editingUrl} onChange={(event) => setEditingUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && editingUrl.trim()) { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); setEditingUrl(''); } else if (event.key === 'Escape') { setEditingId(null); setEditingUrl(''); } }} sx={{ '& input': { color: '#fff' } }}/> : <Box onClick={() => onQueueSelect(item.id)} sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }}><Typography translate="no" noWrap fontWeight={current ? 800 : 600}>{mediaDisplayTitle(item)}</Typography><Typography variant="caption" noWrap sx={{ display: 'block', color: 'rgba(255,255,255,.43)' }}>{current ? 'Сейчас воспроизводится' : 'Нажмите для воспроизведения'}</Typography></Box>}
+          {canManageQueue && <DragIndicatorRoundedIcon sx={{ cursor: 'grab', color: 'rgba(255,255,255,.38)' }}/>} {editing ? <TextField autoFocus size="small" fullWidth value={editingUrl} onChange={(event) => setEditingUrl(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && editingUrl.trim()) { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); setEditingUrl(''); } else if (event.key === 'Escape') { setEditingId(null); setEditingUrl(''); } }} sx={{ '& input': { color: '#fff' } }}/>  : <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box component="button" onClick={() => onQueueSelect(item.id)} sx={{ display: 'block', width: '100%', p: 0, border: 0, bgcolor: 'transparent', color: 'inherit', textAlign: 'left', cursor: 'pointer', borderRadius: '4px', '&:focus-visible': { outline: '2px solid #72aaff' } }}>
+              <Typography component="span" translate="no" noWrap fontWeight={current ? 800 : 600} sx={{ display: 'block' }}>{mediaDisplayTitle(item)}</Typography>
+              <Typography component="span" variant="caption" noWrap sx={{ display: 'block', color: 'rgba(255,255,255,.43)' }}>{current ? 'Сейчас воспроизводится' : 'Нажмите для воспроизведения'}</Typography>
+            </Box>
+            {item.mediaUrl && <Stack direction="row" spacing={.25} alignItems="center" sx={{ minWidth: 0 }}>
+              <Typography component="span" translate="no" variant="caption" title={item.mediaUrl} sx={{ flex: 1, minWidth: 0, fontSize: '10px', color: 'rgba(255,255,255,.43)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', userSelect: 'text' }}>{item.mediaUrl}</Typography>
+              <Tooltip title={matchingCopyStatus ? matchingCopyStatus.failed ? 'Не удалось скопировать ссылку' : 'Ссылка скопирована' : 'Скопировать ссылку'}><IconButton size="small" aria-label="Скопировать ссылку на видео" draggable={false} onClick={() => void copyMediaUrl(item)} sx={{ p: .5, color: 'rgba(255,255,255,.65)' }}>{matchingCopyStatus && !matchingCopyStatus.failed ? <CheckRoundedIcon sx={{ fontSize: 15 }}/> : <ContentCopyRoundedIcon sx={{ fontSize: 15 }}/>}</IconButton></Tooltip>
+            </Stack>}
+            {matchingCopyStatus && <Typography role="status" variant="caption" sx={{ fontSize: '10px', color: matchingCopyStatus.failed ? '#ff9ca5' : '#72e8a5' }}>{matchingCopyStatus.failed ? 'Не удалось скопировать ссылку' : 'Ссылка скопирована'}</Typography>}
+          </Box>}
           {canManageQueue && (editing ? <><Tooltip title="Сохранить"><span><IconButton size="small" disabled={!editingUrl.trim()} onClick={() => { onQueueUpdate(item.id, editingUrl.trim()); setEditingId(null); setEditingUrl(''); }} sx={{ color: '#72e8a5' }}><CheckRoundedIcon fontSize="small"/></IconButton></span></Tooltip><Tooltip title="Отменить"><IconButton size="small" onClick={() => { setEditingId(null); setEditingUrl(''); }} sx={{ color: 'rgba(255,255,255,.68)' }}><CancelRoundedIcon fontSize="small"/></IconButton></Tooltip></> : <><Tooltip title="Изменить ссылку"><IconButton size="small" onClick={() => { setEditingId(item.id); setEditingUrl(item.mediaUrl ?? ''); }} sx={{ color: 'rgba(255,255,255,.7)' }}><EditRoundedIcon fontSize="small"/></IconButton></Tooltip><Tooltip title="Удалить"><IconButton size="small" onClick={() => confirm(current ? 'Удалить текущее видео?' : 'Удалить видео?', current ? 'Воспроизведение переключится на следующее видео или комната останется без видео.' : 'Видео будет удалено из очереди.', 'Удалить', () => onQueueRemove(item.id))} sx={{ color: '#ff9ca5' }}><DeleteOutlineRoundedIcon fontSize="small"/></IconButton></Tooltip></>)}
         </Stack>;
       })}</Stack> : <Typography color="rgba(255,255,255,.52)">Видео не выбрано</Typography>}

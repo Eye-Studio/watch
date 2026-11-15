@@ -13,6 +13,8 @@ import {
 } from '@mui/material';
 import PauseIcon from '@mui/icons-material/Pause';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import SkipPreviousRoundedIcon from '@mui/icons-material/SkipPreviousRounded';
+import SkipNextRoundedIcon from '@mui/icons-material/SkipNextRounded';
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit';
 import HighQualityIcon from '@mui/icons-material/HighQuality';
 import AudiotrackIcon from '@mui/icons-material/Audiotrack';
@@ -58,6 +60,8 @@ interface PlayerBottomChromeProps {
   speedDialActions: SpeedDialActionItem[];
   onSpeedDialAction: (key: string) => void;
   onTransportToggle: () => void;
+  onPreviousItem?: () => void;
+  onNextItem?: () => void;
   onSeekPointerDown: () => void;
   onSeekPointerUp: (event: React.PointerEvent<HTMLInputElement>) => void;
   onSeekChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
@@ -104,6 +108,8 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
   speedDialActions,
   onSpeedDialAction,
   onTransportToggle,
+  onPreviousItem,
+  onNextItem,
   onSeekPointerDown,
   onSeekPointerUp,
   onSeekChange,
@@ -206,10 +212,14 @@ export const PlayerBottomChrome: React.FC<PlayerBottomChromeProps> = ({
       }}
     >
       <Stack spacing={0.1}>
-        <Stack direction="row" spacing={1.5} alignItems="center">
+        <Stack direction="row" spacing={{ xs: .5, sm: 1.5 }} alignItems="center">
+          <Stack direction="row" spacing={0} alignItems="center">
+          {onPreviousItem && <Tooltip title="Предыдущее видео"><IconButton aria-label="Предыдущее видео" size="small" onClick={onPreviousItem} sx={iconButtonSx}><SkipPreviousRoundedIcon /></IconButton></Tooltip>}
           <IconButton aria-label={isPlaybackPaused ? 'Воспроизвести' : 'Пауза'} size="small" disabled={!canTransport} onClick={onTransportToggle} sx={iconButtonSx}>
             {isPlaybackPaused ? <PlayArrowIcon /> : <PauseIcon />}
           </IconButton>
+          {onNextItem && <Tooltip title="Следующее видео"><IconButton aria-label="Следующее видео" size="small" onClick={onNextItem} sx={iconButtonSx}><SkipNextRoundedIcon /></IconButton></Tooltip>}
+          </Stack>
           <Typography ref={playbackLabelRef} variant="caption" sx={{ color: 'rgba(255,255,255,.64)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
             {playbackPositionLabel}
           </Typography>

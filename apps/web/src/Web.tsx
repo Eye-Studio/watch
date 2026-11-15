@@ -18,6 +18,7 @@ import TonalityIcon from '@mui/icons-material/Tonality';
 import VolumeUpIcon from '@mui/icons-material/VolumeUp';
 import AccountCircleRoundedIcon from '@mui/icons-material/AccountCircleRounded';
 import GroupsRoundedIcon from '@mui/icons-material/GroupsRounded';
+import MeetingRoomRoundedIcon from '@mui/icons-material/MeetingRoomRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import QrCodeScannerRoundedIcon from '@mui/icons-material/QrCodeScannerRounded';
@@ -50,6 +51,7 @@ import { useWatchLocale } from './i18n/LocaleProvider';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
 import { WatchBrand } from './components/WatchBrand';
+import { usePlaybackVideoSize } from './hooks/usePlaybackVideoSize';
 import { WatchHome } from './components/WatchHome';
 import { useAppUiStore } from './stores/useAppUiStore';
 import { lightTheme } from './theme/watchTheme';
@@ -1395,6 +1397,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   });
   cancelEpisodeSeasonRef.current = () => { episodeSeason.cancel(); mediaTitle.cancel(); };
   const currentQueueItem = roomQueue.find((item) => item.id === currentQueueItemId && item.mediaUrl === sourceMediaUrl);
+  const decodedVideoSize = usePlaybackVideoSize(
+    sourceType === 'url' ? urlVideoRef : streamVideoRef,
+    showPlayer ? `${roomId ?? ''}:${sourceType ?? ''}:${sourceMediaUrl ?? ''}` : null,
+    sourceType === 'url' ? null : localPreviewStream ?? activeRemoteStream,
+  );
+  const queuePosition = roomQueue.findIndex((item) => item.id === currentQueueItemId);
+  const previousQueueItem = queuePosition > 0 ? roomQueue[queuePosition - 1] : undefined;
+  const nextQueueItem = queuePosition >= 0 ? roomQueue[queuePosition + 1] : undefined;
   const currentMediaTitle = mediaDisplayTitle({
     mediaUrl: sourceMediaUrl,
     title: isAutomaticMediaTitle(currentQueueItem?.title, sourceMediaUrl)
@@ -2303,7 +2313,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           sx={{ position: 'fixed', inset: 0, background: appBackdropGradient, zIndex: 1201, cursor: !isMobileClient && desktopChromeIdle ? 'none' : undefined, animation: playerTransitionVisible ? 'playerShellEnter 360ms ease both' : 'playerShellExit 320ms ease both', '@keyframes playerShellEnter': { from: { opacity: 0 }, to: { opacity: 1 } }, '@keyframes playerShellExit': { from: { opacity: 1 }, to: { opacity: 0 } }, '@media (prefers-reduced-motion: reduce)': { animationDuration: '1ms' } }}
         >
           <Stack direction="row" spacing={.8} alignItems="center" sx={{ position: 'fixed', top: 12, left: 12, zIndex: 1312, height: 40, color: '#fff', filter: 'drop-shadow(0 2px 8px rgba(0,0,0,.72))', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: 'none', transition: 'transform 220ms ease, opacity 180ms ease' }}>
-            <WatchBrand transportLabel={playerTransportLabel} />
+            <WatchBrand transportLabel={playerTransportLabel} videoSize={decodedVideoSize} />
           </Stack>
           {(sourceType === 'url' || sourceType === 'webrtc_file') && <PlayerMediaTitle
             title={currentMediaTitle}
@@ -2322,8 +2332,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
               </>}
             </Paper>
           )}
-          <IconButton onClick={() => setAuthDialogOpen(true)} aria-label="Профиль" sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
-            <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>
+          <IconButton onClick={() => roomId ? setRoomParticipantsOpen(true) : setAuthDialogOpen(true)} aria-label={roomId ? 'Участники комнаты' : 'Профиль'} sx={{ position: 'fixed', top: 12, right: 12, zIndex: 1312, width: 40, height: 40, color: '#fff', bgcolor: 'rgba(12,16,23,.58)', border: '1px solid rgba(255,255,255,.12)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', transform: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'translateY(0)' : 'translateY(calc(-100% - 24px))', opacity: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 1 : 0, pointerEvents: (isMobileClient ? bottomChromeVisible : !desktopChromeIdle) ? 'auto' : 'none', transition: 'transform 220ms ease, opacity 180ms ease', '&:hover': { bgcolor: 'rgba(255,255,255,.14)' } }}>
+            {roomId ? <MeetingRoomRoundedIcon/> : <Badge badgeContent={socialUnread} color="error" overlap="circular" max={99}>{authUser?.avatarUrl ? <Box component="img" src={authUser.avatarUrl} alt="" sx={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}/> : <AccountCircleRoundedIcon/>}</Badge>}
           </IconButton>
           {isMobileViewModeClient && roomId && (
             <Paper
@@ -2647,6 +2657,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
             qrImageSrc={qrImageSrc}
             qrHint={qrHint}
             canTransport={canTransport}
+            onPreviousItem={roomId && previousQueueItem ? () => socketRef.current?.emit('room:queue_select', { roomId, itemId: previousQueueItem.id }) : undefined}
+            onNextItem={roomId && nextQueueItem ? () => socketRef.current?.emit('room:queue_select', { roomId, itemId: nextQueueItem.id }) : undefined}
             isPlaybackPaused={isPlaybackPaused}
             sliderMaxSeconds={sliderMaxSeconds}
             playbackPositionMs={playbackPositionMs}
