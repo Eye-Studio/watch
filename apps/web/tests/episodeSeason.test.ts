@@ -97,4 +97,62 @@ describe('canonical season queue import', () => {
     expect(importer.next('room', [])?.event).toBe('room:queue_add');
     expect(importer.next('room', [item('seven', selected, 'seven')])).toBeNull();
   });
+  it('does not resend a pending add when enrichment changes unrelated titles', () => {
+    const first = selected.replace('e07_', 'e01_');
+    const second = selected.replace('e07_', 'e02_');
+    const importer = new SeasonQueueImport([{ mediaUrl: first, title: 'S14 E01' }, { mediaUrl: second, title: 'S14 E02' }]);
+    const initial = [item('seven', selected, 'S14 E07')];
+    expect(importer.next('room', initial)).toMatchObject({ event: 'room:queue_add', payload: { mediaUrl: first } });
+    for (let revision = 0; revision < 20; revision++) {
+      expect(importer.next('room', [item('seven', selected, `Real metadata ${revision}`)])).toBeNull();
+      expect(importer.complete).toBe(false);
+    }
+    const acknowledged = [...initial, item('one', first, 'Real first episode title')];
+    expect(importer.next('room', acknowledged)).toMatchObject({ event: 'room:queue_add', payload: { mediaUrl: second } });
+    const completeQueue = [...acknowledged, item('two', second, 'Real second episode title')];
+    const reorder = importer.next('room', completeQueue);
+    expect(reorder).toBeNull(); // The imported episodes already have their relative order.
+    expect(importer.next('room', completeQueue.map((entry) => ({ ...entry, title: `New ${entry.title}` })))).toBeNull();
+    expect(importer.complete).toBe(true);
+  });
+  it('waits for the exact rename result despite unrelated queue changes', () => {
+    const importer = new SeasonQueueImport([{ mediaUrl: selected, title: 'Episode seven' }]);
+    const initial = [item('seven', selected, 'S14 E07')];
+    expect(importer.next('room', initial)?.event).toBe('room:queue_update');
+    expect(importer.next('room', [...initial, item('other', 'https://example.test/other.mp4', 'Other metadata')])).toBeNull();
+    expect(importer.next('room', [item('seven', selected, 'Episode seven')])).toBeNull();
+    expect(importer.complete).toBe(true);
+  });
+
+  it('accepts later catalog names on the same importer without releasing a pending add', () => {
+    const first = selected.replace('e07_', 'e01_');
+    const second = selected.replace('e07_', 'e02_');
+    const importer = new SeasonQueueImport([{ mediaUrl: first, title: 'S14 E01' }, { mediaUrl: second, title: 'S14 E02' }]);
+    const initial = [item('one', first, 'My explicit title')];
+    expect(importer.next('room', initial)).toMatchObject({ event: 'room:queue_add', payload: { mediaUrl: second, title: 'S14 E02' } });
+    importer.updateEpisodes([{ mediaUrl: first, title: 'Каталог один' }, { mediaUrl: second, title: 'Каталог два' }]);
+    expect(importer.next('room', initial)).toBeNull();
+    const acked = [...initial, item('two', second, 'S14 E02')];
+    expect(importer.next('room', acked)).toMatchObject({ event: 'room:queue_update', payload: { itemId: 'two', mediaUrl: second, title: 'Каталог два' } });
+    expect(importer.next('room', [initial[0], item('two', second, 'Каталог два')])).toBeNull();
+    expect(importer.complete).toBe(true);
+    expect(initial[0].title).toBe('My explicit title');
+  });
+
+  it('accepts a user title override instead of waiting for or overwriting its pending rename', () => {
+    const importer = new SeasonQueueImport([{ mediaUrl: selected, title: 'Catalog name' }]);
+    expect(importer.next('room', [item('seven', selected, 'S14 E07')])?.event).toBe('room:queue_update');
+    expect(importer.next('room', [item('seven', selected, 'My explicit replacement')])).toBeNull();
+    expect(importer.complete).toBe(true);
+  });
+  it('acknowledges relative surviving order despite unrelated new items and removed entries', () => {
+    const first = selected.replace('e07_', 'e01_');
+    const second = selected.replace('e07_', 'e02_');
+    const importer = new SeasonQueueImport([{ mediaUrl: first, title: 'One' }, { mediaUrl: second, title: 'Two' }]);
+    expect(importer.next('room', [item('two', second, 'Two'), item('one', first, 'One'), item('removed', 'https://example.test/removed', 'Removed')])?.event).toBe('room:queue_reorder');
+    expect(importer.next('room', [item('two', second, 'Updated Two'), item('one', first, 'Updated One')])).toBeNull();
+    expect(importer.next('room', [item('new', 'https://example.test/new', 'New'), item('one', first, 'One'), item('two', second, 'Two')])).toBeNull();
+    expect(importer.complete).toBe(true);
+  });
+
 });

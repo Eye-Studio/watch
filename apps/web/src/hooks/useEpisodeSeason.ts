@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import type { RoomQueueItem } from '../types/watch';
+import { EpisodeCatalog } from '../media/episodeCatalog';
+import { isAutomaticMediaTitle } from '../media/mediaTitle';
 import { discoverEpisodeSeason, parseEpisodeSeason, SeasonQueueImport, type SeasonEpisode } from '../media/episodeSeason';
+
+const episodeCatalog = new EpisodeCatalog();
 
 interface SeasonSnapshot {
   roomId: string | null;
@@ -63,8 +67,26 @@ export function useEpisodeSeason(options: Options) {
       if (session.current !== active || active.abort.signal.aborted) return;
       if (!episodes) { setBusy(false); return; }
       active.episodes = episodes;
+      // Import immediately so optional catalog latency cannot delay the next episode.
       active.importer = new SeasonQueueImport(episodes);
       reconcile();
+      // Later names update this same importer without releasing its pending operation.
+      const known = latest.current.queue;
+      const candidates = episodes.map((episode, index) => ({ id: `episode-${index}`, sourceType: 'url' as const,
+        mediaUrl: episode.mediaUrl, title: known.find((item) => item.mediaUrl === episode.mediaUrl)?.title ?? episode.title, addedAt: 0 }));
+      void episodeCatalog.titles(candidates).catch(() => []).then((patches) => {
+        if (session.current !== active || active.abort.signal.aborted) return;
+        const titles = new Map(patches.map((patch) => [patch.mediaUrl, patch.title]));
+        const named = episodes.map((episode) => {
+          const current = latest.current.queue.find((item) => item.mediaUrl === episode.mediaUrl);
+          const explicit = current && !isAutomaticMediaTitle(current.title, current.mediaUrl) ? current.title : null;
+          return { ...episode, title: explicit || titles.get(episode.mediaUrl) || episode.title };
+        });
+        active.episodes = named;
+        active.importer?.updateEpisodes(named);
+        setBusy(true);
+        reconcile();
+      });
     });
   }, [cancel, reconcile]);
 

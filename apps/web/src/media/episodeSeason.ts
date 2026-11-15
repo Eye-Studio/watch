@@ -93,14 +93,39 @@ export type SeasonQueueMutation =
 
 /** Mutates metadata/order only; selected item and transport are server-owned. */
 export class SeasonQueueImport {
-  private waiting: string | null = null;
+  private waiting: { mutation: SeasonQueueMutation; originalTitle?: string } | null = null;
   complete = false;
-  private readonly episodes: SeasonEpisode[];
+  private episodes: SeasonEpisode[];
   constructor(episodes: SeasonEpisode[]) { this.episodes = episodes; }
   resetWaiting() { this.waiting = null; }
+  updateEpisodes(episodes: SeasonEpisode[]) {
+    // Metadata changes desired labels only, never the discovered URLs/order or pending ACK.
+    const titles = new Map(episodes.map((episode) => [episode.mediaUrl, episode.title]));
+    this.episodes = this.episodes.map((episode) => ({ ...episode, title: titles.get(episode.mediaUrl) ?? episode.title }));
+    this.complete = false;
+  }
   next(roomId: string, queue: RoomQueueItem[]): SeasonQueueMutation | null {
-    const fingerprint = JSON.stringify(queue.map(({ id, mediaUrl, title }) => [id, mediaUrl, title]));
-    if (this.waiting === fingerprint) return null;
+    // Only the outstanding operation's result acknowledges it. An unrelated title update
+    // is not an ACK for an ADD and must never make us send that ADD a second time.
+    const pending = this.waiting?.mutation;
+    if (pending) {
+      const acknowledged = pending.event === 'room:queue_add'
+        ? queue.some((item) => item.mediaUrl === pending.payload.mediaUrl)
+        : pending.event === 'room:queue_update'
+          ? (() => {
+            const item = queue.find((entry) => entry.id === pending.payload.itemId);
+            return !item || item.mediaUrl !== pending.payload.mediaUrl || item.title !== this.waiting?.originalTitle;
+          })()
+          : (() => {
+            const present = new Set(queue.map((item) => item.id));
+            const expected = pending.payload.itemIds.filter((id) => present.has(id));
+            const requested = new Set(expected);
+            const actual = queue.filter((item) => requested.has(item.id));
+            return expected.every((id, index) => actual[index]?.id === id);
+          })();
+      if (!acknowledged) return null;
+      this.waiting = null;
+    }
     const missing = this.episodes.find((episode) => !queue.some((item) => item.mediaUrl === episode.mediaUrl));
     let mutation: SeasonQueueMutation | null = null;
     if (missing) mutation = { event: 'room:queue_add', payload: { roomId, ...missing } };
@@ -113,10 +138,12 @@ export class SeasonQueueImport {
       else {
         const ids = this.episodes.map((episode) => queue.find((item) => item.mediaUrl === episode.mediaUrl)!.id);
         const order = [...ids, ...queue.filter((item) => !ids.includes(item.id)).map((item) => item.id)];
-        if (order.some((id, i) => queue[i]?.id !== id)) mutation = { event: 'room:queue_reorder', payload: { roomId, itemIds: order } };
+        const seasonIds = new Set(ids);
+        const actualSeason = queue.filter((item) => seasonIds.has(item.id));
+        if (ids.some((id, index) => actualSeason[index]?.id !== id)) mutation = { event: 'room:queue_reorder', payload: { roomId, itemIds: order } };
       }
     }
-    this.waiting = mutation ? fingerprint : null;
+    this.waiting = mutation ? { mutation, originalTitle: mutation.event === 'room:queue_update' ? queue.find((item) => item.id === mutation.payload.itemId)?.title : undefined } : null;
     this.complete = !mutation;
     return mutation;
   }
