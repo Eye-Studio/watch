@@ -1303,6 +1303,17 @@ export class SignalingGateway {
       (member) => member.deviceId === session.deviceId,
     );
     if (!isMember) return;
+    // URL sync is metadata only; it must not reset playback or publish authority.
+    if (room.source.sourceType === 'url') {
+      const previousDurationMs = room.source.durationMs;
+      const updatedRoom = typeof payload.durationMs === 'number' && Number.isFinite(payload.durationMs) && payload.durationMs > 0
+        ? await this.cinemaRooms.updateSourceDuration(payload.roomId, payload.durationMs)
+        : room;
+      if (updatedRoom && updatedRoom.source.durationMs !== previousDurationMs) {
+        this.emitRoomsChanged('source-duration', payload.roomId);
+      }
+      return;
+    }
     if (
       room.source.sourceType === 'webrtc_file' &&
       room.source.publisherSocketId &&
