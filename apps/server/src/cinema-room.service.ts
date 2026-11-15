@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { RedisService } from './redis.service';
 import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
+import { EXPECTED_URL_DURATION_LUA } from './cinema-room.duration';
 
 export type DeviceType = 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car';
 export type DeviceState = 'idle' | 'waiter' | 'in_room' | 'offline';
@@ -682,7 +683,33 @@ export class CinemaRoomService {
     return room;
   }
 
-  async updateSourceDuration(roomId: string, durationMs: number) {
+  async updateSourceDuration(roomId: string, durationMs: number, expectedMediaUrl?: string) {
+    if (expectedMediaUrl !== undefined) {
+      if (!Number.isFinite(durationMs) || durationMs <= 0) return this.getRoom(roomId);
+      const client = this.redisService.getClient();
+      const key = this.roomKey(roomId);
+      let raw = await client.get(key);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const room = this.parseJson<CinemaRoom>(raw);
+        if (!room) return null;
+        if (room.source.sourceType !== 'url' || room.source.mediaUrl !== expectedMediaUrl) return this.normalizeRoom(room);
+        room.source.durationMs = Math.round(durationMs);
+        const current = room.queue?.find((item) => item.id === room.currentQueueItemId);
+        if (current) current.durationMs = Math.round(durationMs);
+        room.updatedAt = Date.now();
+        // Serialize in JS: Redis cjson re-encoding can change unrelated empty arrays to objects.
+        const result = await client.eval(EXPECTED_URL_DURATION_LUA, {
+          keys: [key], arguments: [expectedMediaUrl, raw!, JSON.stringify(room)],
+        }) as [number, string];
+        if (!Array.isArray(result) || result[0] === 0) return null;
+        raw = result[1];
+        if (result[0] !== 3) {
+          const updated = this.parseJson<CinemaRoom>(raw);
+          return updated ? this.normalizeRoom(updated) : null;
+        }
+      }
+      return null;
+    }
     const room = await this.getRoom(roomId);
     if (!room || !Number.isFinite(durationMs) || durationMs <= 0) return room;
     room.source.durationMs = Math.round(durationMs);

@@ -95,6 +95,7 @@ interface MediaSyncPayload {
   positionMs: number;
   paused: boolean;
   durationMs?: number;
+  expectedMediaUrl?: string;
 }
 
 interface MediaControlRequestPayload {
@@ -1304,12 +1305,15 @@ export class SignalingGateway {
     );
     if (!isMember) return;
     // URL sync is metadata only; it must not reset playback or publish authority.
+    if (payload.expectedMediaUrl !== undefined && (room.source.sourceType !== 'url' || payload.expectedMediaUrl !== room.source.mediaUrl)) return;
     if (room.source.sourceType === 'url') {
+      const expectedMediaUrl = payload.expectedMediaUrl === undefined ? room.source.mediaUrl : payload.expectedMediaUrl;
+      if (typeof expectedMediaUrl !== 'string' || expectedMediaUrl !== room.source.mediaUrl) return;
       const previousDurationMs = room.source.durationMs;
       const updatedRoom = typeof payload.durationMs === 'number' && Number.isFinite(payload.durationMs) && payload.durationMs > 0
-        ? await this.cinemaRooms.updateSourceDuration(payload.roomId, payload.durationMs)
+        ? await this.cinemaRooms.updateSourceDuration(payload.roomId, payload.durationMs, expectedMediaUrl)
         : room;
-      if (updatedRoom && updatedRoom.source.durationMs !== previousDurationMs) {
+      if (updatedRoom && updatedRoom.source.sourceType === 'url' && updatedRoom.source.mediaUrl === expectedMediaUrl && updatedRoom.source.durationMs !== previousDurationMs) {
         this.emitRoomsChanged('source-duration', payload.roomId);
       }
       return;

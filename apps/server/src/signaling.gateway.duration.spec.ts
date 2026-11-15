@@ -25,8 +25,8 @@ describe('URL duration discovery notifications', () => {
     const clientBroadcast = jest.fn();
     const client = { id: 'duration-socket', emit: jest.fn(), to: jest.fn(() => ({ emit: clientBroadcast })) };
     gateway.server = { emit: broadcast, to: jest.fn(() => ({ emit: clientBroadcast })), sockets: { sockets: new Map([[client.id, client]]) } } as never;
-    const sync = (durationMs?: number) => gateway.handleMediaSync(client as never, {
-      roomId: room.roomId, positionMs: 0, paused: !paused, durationMs,
+    const sync = (durationMs?: number, expectedMediaUrl?: string) => gateway.handleMediaSync(client as never, {
+      roomId: room.roomId, positionMs: 0, paused: !paused, durationMs, expectedMediaUrl,
     });
     return { room, service, gateway, client, broadcast, clientBroadcast, sync };
   }
@@ -36,6 +36,7 @@ describe('URL duration discovery notifications', () => {
     const playback = structuredClone(f.room.playback);
     await f.sync(3_600_000);
     expect(f.room.source.durationMs).toBe(3_600_000);
+    expect(f.service.updateSourceDuration).toHaveBeenCalledWith(f.room.roomId, 3_600_000, f.room.source.mediaUrl);
     expect(f.broadcast).toHaveBeenCalledTimes(1);
     expect(f.broadcast).toHaveBeenCalledWith('rooms:changed', expect.objectContaining({ reason: 'source-duration', roomId: f.room.roomId }));
     expect(f.room.playback).toEqual(playback);
@@ -65,5 +66,41 @@ describe('URL duration discovery notifications', () => {
     expect(f.broadcast).not.toHaveBeenCalled();
     expect(f.clientBroadcast).not.toHaveBeenCalled();
     expect(f.service.updatePlayback).not.toHaveBeenCalled();
+  });
+
+  it('rejects a decoder advisory explicitly belonging to the previous URL', async () => {
+    const f = fixture();
+    const playback = structuredClone(f.room.playback);
+    await f.sync(3_600_000, 'https://example.test/previous.mp4');
+    expect(f.service.updateSourceDuration).not.toHaveBeenCalled();
+    expect(f.broadcast).not.toHaveBeenCalled();
+    expect(f.room.playback).toEqual(playback);
+  });
+
+  it('does not publish duration when the atomic update returns a different source', async () => {
+    const f = fixture();
+    f.service.updateSourceDuration.mockImplementationOnce(async () => {
+      f.room.source = { ...f.room.source, mediaUrl: 'https://example.test/next.mp4', durationMs: 90_000 };
+      return structuredClone(f.room);
+    });
+    const playback = structuredClone(f.room.playback);
+    await f.sync(3_600_000);
+    expect(f.broadcast).not.toHaveBeenCalled();
+    expect(f.clientBroadcast).not.toHaveBeenCalled();
+    expect(f.room.source.durationMs).toBe(90_000);
+    expect(f.room.playback).toEqual(playback);
+  });
+
+  it('does not treat a delayed URL advisory as authoritative file playback after a source-kind change', async () => {
+    const f = fixture();
+    const oldUrl = f.room.source.mediaUrl;
+    f.room.source = { sourceType: 'webrtc_file', publisherSocketId: f.client.id };
+    const playback = structuredClone(f.room.playback);
+    await f.sync(3_600_000, oldUrl);
+    expect(f.service.updateSourceDuration).not.toHaveBeenCalled();
+    expect(f.service.updatePlayback).not.toHaveBeenCalled();
+    expect(f.broadcast).not.toHaveBeenCalled();
+    expect(f.clientBroadcast).not.toHaveBeenCalled();
+    expect(f.room.playback).toEqual(playback);
   });
 });
