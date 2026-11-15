@@ -17,6 +17,7 @@ import { SessionService } from './session.service';
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { RedisService } from './redis.service';
+import { EpisodeCatalog } from './episode-catalog';
 
 interface SignalPayload {
   to: string;
@@ -286,6 +287,41 @@ export class SignalingGateway {
       roomId,
       members: this.publicRoom(room).members,
     });
+    void this.enrichEpisodeTitles(room);
+  }
+
+  private episodeCatalog?: EpisodeCatalog;
+  private catalogRooms?: Set<string>;
+  private pendingCatalogRooms?: Map<string, CinemaRoom>;
+
+  private async enrichEpisodeTitles(room: CinemaRoom) {
+    this.episodeCatalog ??= new EpisodeCatalog();
+    this.catalogRooms ??= new Set<string>();
+    this.pendingCatalogRooms ??= new Map<string, CinemaRoom>();
+    if (!this.episodeCatalog.enabled) return;
+    if (this.catalogRooms.has(room.roomId)) {
+      this.pendingCatalogRooms.set(room.roomId, room);
+      return;
+    }
+    if (this.catalogRooms.size >= 32) return;
+    this.catalogRooms.add(room.roomId);
+    try {
+      const patches = await this.episodeCatalog.titles(room.queue ?? []);
+      const updated = await this.cinemaRooms.enrichQueueTitles(room.roomId, patches);
+      if (!updated) return;
+      const state = this.publicRoom(updated);
+      this.server.to(updated.roomId).emit('room:queue_changed', {
+        roomId: updated.roomId, queue: state.queue, currentQueueItemId: state.currentQueueItemId,
+        source: state.source, playback: state.playback, reason: 'titles-enriched',
+      });
+      this.emitRoomsChanged('queue-titles-enriched', updated.roomId);
+    } catch { /* Metadata outages must never affect playback or expose signed URLs. */ }
+    finally {
+      this.catalogRooms.delete(room.roomId);
+      const pending = this.pendingCatalogRooms.get(room.roomId);
+      this.pendingCatalogRooms.delete(room.roomId);
+      if (pending) void this.enrichEpisodeTitles(pending);
+    }
   }
 
   private emitQueueChanged(room: CinemaRoom, reason: string) {
@@ -299,6 +335,7 @@ export class SignalingGateway {
       capabilities: this.getPlaybackCapabilities(room.source.sourceType),
     });
     this.emitRoomsChanged(`queue-${reason}`, room.roomId);
+    void this.enrichEpisodeTitles(room);
   }
 
   private appLinkBase =
