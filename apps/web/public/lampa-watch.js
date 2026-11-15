@@ -5,6 +5,9 @@
     function install() {
         var L = window.Lampa;
         if (installed || !L || !L.Android || !L.SettingsApi) return;
+        var original = L.Android.openPlayer;
+        if (typeof original !== 'function') return;
+        if (original.watchPlaylistBridge) { installed = true; return; }
         installed = true;
         L.SettingsApi.addComponent({ component: 'watch_player', name: 'Watch' });
         L.SettingsApi.addParam({
@@ -15,12 +18,11 @@
                 description: 'Включите, только если внешний плеер — Watch 1.0.44 или новее. Перед выбором VLC или другого плеера выключите.'
             }
         });
-        var original = L.Android.openPlayer;
         L.Android.openPlayer = function (link, data) {
             if (!L.Storage.field('watch_playlist_bridge') || !data || typeof data !== 'object') {
                 return original.apply(this, arguments);
             }
-            var source = Array.isArray(data.playlist) ? data.playlist :
+            var source = Array.isArray(data.playlist) && data.playlist.length ? data.playlist :
                 (L.PlayerPlaylist && L.PlayerPlaylist.get ? L.PlayerPlaylist.get() : []);
             var items = [], seen = Object.create(null);
             function safeUrl(value) {
@@ -47,6 +49,7 @@
             // Preserve the native for-result launch, headers, resume and Lampa timeline callback.
             return original.call(this, link, copy);
         };
+        L.Android.openPlayer.watchPlaylistBridge = true;
     }
     if (window.Lampa && window.Lampa.SettingsApi) install();
     else if (window.Lampa && window.Lampa.Listener) window.Lampa.Listener.follow('app', function (event) {

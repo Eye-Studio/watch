@@ -44,4 +44,18 @@ describe('Lampa Watch title carrier', () => {
     Lampa.Android.openPlayer(url, { title: 'Серия' });
     expect(JSON.parse((calls[0][1] as { title: string }).title.slice(18)).items).toHaveLength(1);
   });
+  it('uses the current Lampa playlist when the supplied list is empty', () => {
+    const url = 'https://example.test/1.mp4';
+    const { Lampa, calls } = fixture(true, [{ url, title: 'Первая' }, { url: 'https://example.test/2.mp4', title: 'Вторая' }]);
+    Lampa.Android.openPlayer(url, { title: 'Первая', playlist: [] });
+    expect(JSON.parse((calls[0][1] as { title: string }).title.slice(18)).items.map((item: { title: string }) => item.title)).toEqual(['Первая', 'Вторая']);
+  });
+  it('does not wrap or register settings twice when the plugin is reloaded', () => {
+    const url = 'https://example.test/1.mp4';
+    const { Lampa, calls, settings } = fixture(true, [{ url, title: 'Личный Иисус' }]);
+    runInNewContext(source, { window: { Lampa } });
+    Lampa.Android.openPlayer(url, { title: 'Личный Иисус' });
+    expect(settings).toHaveLength(1);
+    expect(JSON.parse((calls[0][1] as { title: string }).title.slice(18)).title).toBe('Личный Иисус');
+  });
 });
