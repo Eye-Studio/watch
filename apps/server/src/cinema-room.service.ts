@@ -3,7 +3,6 @@ import { randomBytes } from 'crypto';
 import { RedisService } from './redis.service';
 import { RoomLifecycleNotificationService } from './room-lifecycle-notification.service';
 import { EXPECTED_URL_DURATION_LUA } from './cinema-room.duration';
-import { QueueTitlePatch, QUEUE_TITLES_CAS_LUA } from './episode-catalog';
 
 export type DeviceType = 'phone' | 'tablet' | 'desktop' | 'tv' | 'projector' | 'car';
 export type DeviceState = 'idle' | 'waiter' | 'in_room' | 'offline';
@@ -736,32 +735,6 @@ export class CinemaRoomService {
     room.updatedAt = Date.now();
     await this.saveRoomState(room);
     return room;
-  }
-
-  async enrichQueueTitles(roomId: string, patches: QueueTitlePatch[]): Promise<CinemaRoom | null> {
-    if (!patches.length) return null;
-    const client = this.redisService.getClient();
-    const key = this.roomKey(roomId);
-    let raw = await client.get(key);
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const room = this.parseJson<CinemaRoom>(raw);
-      if (!room) return null;
-      let changed = false;
-      for (const patch of patches) {
-        const item = room.queue?.find((entry) => entry.id === patch.id);
-        if (item?.sourceType !== 'url' || item.mediaUrl !== patch.mediaUrl || item.title !== patch.originalTitle || item.title === patch.title) continue;
-        item.title = patch.title;
-        changed = true;
-      }
-      if (!changed) return null;
-      const result = await client.eval(QUEUE_TITLES_CAS_LUA, {
-        keys: [key], arguments: [raw!, JSON.stringify(room)],
-      }) as [number, string];
-      if (!Array.isArray(result) || result[0] === 0) return null;
-      if (result[0] === 1) return this.parseJson<CinemaRoom>(result[1]);
-      raw = result[1];
-    }
-    return null;
   }
 
   async addQueueItem(roomId: string, item: Omit<RoomQueueItem, 'id' | 'addedAt'>) {
