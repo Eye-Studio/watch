@@ -1081,6 +1081,162 @@ test('fragment loader joins an in-flight prefetch peer job without a second requ
   loader.destroy();
 });
 
+test('fLoader join completes from delayed exact-key cache put while peer flight stays unresolved', async () => {
+  // 78020: joinProvide + readyTip=1 while FRAG_LOADING never buffered — peer/provide
+  // join must race keyed cache-ready so a later matching put can feed MSE once.
+  const store = new HlsSegmentStore();
+  const url = 'https://cdn.test/tip-409.m4s';
+  const request = createHlsSegmentRequest({ url });
+  store.register({
+    key: request.key,
+    url,
+    mediaStartSeconds: 818,
+    mediaDurationSeconds: 2,
+    mediaOrdinal: 409,
+  });
+  let peerStarts = 0;
+  let originLoads = 0;
+  let successCount = 0;
+  void store.acquirePeer(request.key, new AbortController().signal, () => {
+    peerStarts += 1;
+    // Deliberately never settles — mirrors an unresolved prior acquisition.
+    return new Promise<ArrayBuffer>(() => {});
+  });
+  assert.equal(store.hasPeerJob(request.key), true);
+
+  class CountingOrigin {
+    load() {
+      originLoads += 1;
+      throw new Error('origin must not run after cache-ready join');
+    }
+    abort() {}
+    destroy() {}
+  }
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store,
+    originLoader: CountingOrigin as never,
+    transport: {
+      requestSegment: async () => {
+        peerStarts += 1;
+        throw new Error('loader must join existing peer flight');
+      },
+    },
+  });
+  const loader = new LoaderClass({} as never);
+  const done = new Promise<ArrayBuffer>((resolve, reject) => {
+    loader.load({
+      url,
+      frag: { start: 818, duration: 2, sn: 409 },
+      responseType: 'arraybuffer',
+    } as never, { timeout: 5_000, loadPolicy: { maxLoadTimeMs: 5_000 } } as never, {
+      onSuccess: (response: { data: ArrayBuffer }) => {
+        successCount += 1;
+        resolve(response.data);
+      },
+      onError: (error: { text: string }) => reject(new Error(error.text)),
+      onTimeout: () => reject(new Error('timeout')),
+      onAbort: () => reject(new Error('aborted')),
+    } as never);
+  });
+
+  const body = Uint8Array.from([4, 0, 9]);
+  await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+  store.put({
+    ...request,
+    data: body.buffer,
+    mediaStartSeconds: 818,
+    mediaDurationSeconds: 2,
+    cachedAtMs: Date.now(),
+    mediaOrdinal: 409,
+    acquiredVia: 'origin',
+  });
+
+  const data = await done;
+  assert.deepEqual([...new Uint8Array(data)], [4, 0, 9]);
+  assert.equal(successCount, 1);
+  assert.equal(peerStarts, 1);
+  assert.equal(originLoads, 0);
+  assert.equal(store.hasPeerJob(request.key), false);
+  assert.ok(store.get(request.key));
+  loader.destroy();
+});
+
+test('provide join completes from delayed peer put without starting duplicate CDN', async () => {
+  const store = new HlsSegmentStore({ fixedSeedSharedPrefetch: true });
+  const url = 'https://cdn.test/tip-410.m4s';
+  const request = createHlsSegmentRequest({ url });
+  store.register({
+    key: request.key,
+    url,
+    mediaStartSeconds: 820,
+    mediaDurationSeconds: 2,
+    mediaOrdinal: 410,
+  });
+  let fetchStarts = 0;
+  const hanging = new AbortController();
+  const slotPromises: Promise<ArrayBuffer | null>[] = [];
+  // Fill both active CDN slots so a third exact key would otherwise wait forever.
+  for (const sn of [411, 412]) {
+    const otherUrl = `https://cdn.test/tip-${sn}.m4s`;
+    const other = createHlsSegmentRequest({ url: otherUrl });
+    store.register({
+      key: other.key,
+      url: otherUrl,
+      mediaStartSeconds: sn * 2,
+      mediaDurationSeconds: 2,
+      mediaOrdinal: sn,
+    });
+    const pending = store.provide(other.key, {
+      allowOrigin: true,
+      signal: hanging.signal,
+      onPending: () => {},
+      ownerDemandDeadlineAt: performance.now() + 60_000,
+      ownerDemandLocal: true,
+    }, async () => {
+      fetchStarts += 1;
+      return new Promise<Response>(() => {});
+    });
+    assert.ok(pending instanceof Promise);
+    slotPromises.push(pending as Promise<ArrayBuffer | null>);
+  }
+  assert.equal(store.admittedOriginExactKeyCount(), 2);
+
+  const joinSignal = new AbortController();
+  const joined = store.provide(request.key, {
+    allowOrigin: true,
+    signal: joinSignal.signal,
+    onPending: () => {},
+    ownerDemandDeadlineAt: performance.now() + 60_000,
+    ownerDemandLocal: true,
+  }, async () => {
+    fetchStarts += 1;
+    return new Promise<Response>(() => {});
+  });
+  assert.ok(joined instanceof Promise);
+  assert.equal(store.waitingOriginExactKeyCount() >= 1 || store.hasFragmentOrOriginJob(request.key), true);
+
+  const body = Uint8Array.from([4, 1, 0]);
+  await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+  store.put({
+    ...request,
+    data: body.buffer,
+    mediaStartSeconds: 820,
+    mediaDurationSeconds: 2,
+    cachedAtMs: Date.now(),
+    mediaOrdinal: 410,
+    acquiredVia: 'peer',
+  });
+
+  const data = await joined;
+  assert.ok(data);
+  assert.deepEqual([...new Uint8Array(data!)], [4, 1, 0]);
+  // Tip 410 must not have started its own CDN body once cache-ready won.
+  assert.equal(fetchStarts, 2);
+  hanging.abort();
+  await Promise.allSettled(slotPromises);
+});
+
 test.each([
   // ownership null: exact cache-only miss → local Direct (emergency/unprepared).
   ['immediate cache miss', true, 'miss', 'none', ['cache'], 'origin'],

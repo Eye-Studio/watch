@@ -483,6 +483,15 @@ export class HlsSegmentStore {
   private readonly waitingDemandJobs = new Map<string, HlsDemandJob>();
   /** Shared peer/cache acquisitions (prefetch + fLoader); never starts HTTP. */
   private readonly peerJobs = new Map<string, { controller: AbortController; promise: Promise<ArrayBuffer>; subscribers: number }>();
+  /**
+   * Exact-key waiters racing an unresolved provide/peer join against a later
+   * matching `put` (78020: joinProvide stuck while readyTip=1 from the other
+   * acquisition family). Generation-scoped; unregister on every settle.
+   */
+  private readonly cacheReadyWaiters = new Map<string, Set<{
+    generation: number;
+    onReady: (data: ArrayBuffer) => void;
+  }>>();
   private generation = 0;
   private originObserver: ((segment: CachedHlsSegment) => void) | null = null;
 
@@ -515,6 +524,8 @@ export class HlsSegmentStore {
   /**
    * Single-flight peer acquisition per key. Join an in-flight job when present;
    * otherwise run `fetchPeer` under a shared AbortController. Never starts origin HTTP.
+   * Joiners also race a keyed cache-ready notification so a later matching `put`
+   * (e.g. parallel provide) can complete them without waiting on the peer body.
    */
   acquirePeer(
     key: string,
@@ -524,6 +535,7 @@ export class HlsSegmentStore {
     const cached = this.get(key);
     if (cached) return Promise.resolve(cached.data);
     if (signal.aborted) return Promise.reject(new DOMException('Peer acquisition aborted', 'AbortError'));
+    const generation = this.generation;
     let job = this.peerJobs.get(key);
     if (!job) {
       const controller = new AbortController();
@@ -539,9 +551,11 @@ export class HlsSegmentStore {
     current.subscribers++;
     return new Promise<ArrayBuffer>((resolve, reject) => {
       let finished = false;
+      let unregisterCache = () => {};
       const finish = (error: unknown, value?: ArrayBuffer) => {
         if (finished) return;
         finished = true;
+        unregisterCache();
         signal.removeEventListener('abort', onAbort);
         current.subscribers--;
         if (current.subscribers === 0) {
@@ -553,6 +567,18 @@ export class HlsSegmentStore {
       };
       const onAbort = () => finish(new DOMException('Peer acquisition aborted', 'AbortError'));
       signal.addEventListener('abort', onAbort, { once: true });
+      unregisterCache = this.watchCacheReady(key, generation, (data) => {
+        if (signal.aborted) onAbort();
+        else finish(null, data);
+      });
+      // put may have won between the opening miss and waiter registration.
+      if (!finished && generation === this.generation) {
+        const ready = this.get(key);
+        if (ready) {
+          finish(null, ready.data);
+          return;
+        }
+      }
       current.promise.then(
         value => { if (signal.aborted) onAbort(); else finish(null, value.slice(0)); },
         error => finish(error),
@@ -707,8 +733,10 @@ export class HlsSegmentStore {
     options.onPending(this.admittedOriginExactKeyCount());
     job.subscribers++;
     const current = job;
+    const generation = this.generation;
     return new Promise((resolve, reject) => {
       let finished = false;
+      let unregisterCache = () => {};
       const abort = () => {
         if (finished) return;
         cleanup();
@@ -717,10 +745,26 @@ export class HlsSegmentStore {
       const cleanup = () => {
         if (finished) return;
         finished = true;
+        unregisterCache();
         options.signal.removeEventListener('abort', abort);
         if (--current.subscribers === 0) this.releaseDemandJob(current);
       };
       options.signal.addEventListener('abort', abort, { once: true });
+      // Race unresolved demand against a later matching put (peer warm / other family).
+      unregisterCache = this.watchCacheReady(key, generation, (data) => {
+        if (finished) return;
+        if (options.signal.aborted) { abort(); return; }
+        cleanup();
+        resolve(data);
+      });
+      if (!finished && generation === this.generation) {
+        const ready = this.get(key);
+        if (ready) {
+          cleanup();
+          resolve(ready.data);
+          return;
+        }
+      }
       current.promise.then(
         value => {
           if (finished) return;
@@ -949,6 +993,8 @@ export class HlsSegmentStore {
     this.entries.set(segment.key, stored);
     this.totalBytes += stored.data.byteLength;
     this.evict();
+    // Wake exact-key joiners even when their prior peer/provide body is still open.
+    this.notifyCacheReady(segment.key, stored.data);
   }
 
   get(key: string): CachedHlsSegment | null {
@@ -956,8 +1002,46 @@ export class HlsSegmentStore {
     return segment ? { ...segment, data: copyArrayBuffer(segment.data) } : null;
   }
 
+  /**
+   * Subscribe to the next matching `put` for `key` while `generation` remains current.
+   * Returns an unregister that is safe to call more than once.
+   */
+  private watchCacheReady(
+    key: string,
+    generation: number,
+    onReady: (data: ArrayBuffer) => void,
+  ): () => void {
+    if (generation !== this.generation) return () => {};
+    let set = this.cacheReadyWaiters.get(key);
+    if (!set) {
+      set = new Set();
+      this.cacheReadyWaiters.set(key, set);
+    }
+    const waiter = { generation, onReady };
+    set.add(waiter);
+    return () => {
+      const current = this.cacheReadyWaiters.get(key);
+      if (!current) return;
+      current.delete(waiter);
+      if (current.size === 0) this.cacheReadyWaiters.delete(key);
+    };
+  }
+
+  private notifyCacheReady(key: string, data: ArrayBuffer): void {
+    const set = this.cacheReadyWaiters.get(key);
+    if (!set?.size) return;
+    const waiters = [...set];
+    set.clear();
+    this.cacheReadyWaiters.delete(key);
+    for (const waiter of waiters) {
+      if (waiter.generation !== this.generation) continue;
+      waiter.onReady(copyArrayBuffer(data));
+    }
+  }
+
   clear(options: { keepRecipes?: boolean } = {}): void {
     this.generation++;
+    this.cacheReadyWaiters.clear();
     const doomed = [...this.activeDemandJobs.values(), ...this.waitingDemandJobs.values()];
     this.activeDemandJobs.clear();
     this.waitingDemandJobs.clear();
