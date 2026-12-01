@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { createConferencePeerState, negotiationOwner, type ConferencePeerState, type ConferenceTransport, type MediaKind } from './model';
-import { selectedIceTransport } from './iceTransport';
+import {
+  SEGMENT_DC_CLOSED_RECOVERY_MS,
+  SEGMENT_DC_STALL_MS,
+  selectedIcePairTypes,
+  shouldArmSegmentDcClosedRecovery,
+  shouldArmSegmentDcStallRecovery,
+  shouldFireSegmentDcClosedRecovery,
+  shouldFireSegmentDcStallRecovery,
+  type SegmentDcClosedRecoverySnapshot,
+  type SegmentDcStallSnapshot,
+} from './iceTransport';
 import { describeConferenceSignal, type ConferenceSignal, type ConferenceSignalPayload } from './protocol';
 import { inboundRtpBytes } from './rtpHealth';
 import { PeerSegmentTransport } from './p2pSegmentTransport';
@@ -40,6 +50,15 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
   const makingOfferRef = useRef(new Set<string>());
   const reconnectTimersRef = useRef(new Map<string, number>());
   const connectionWatchdogsRef = useRef(new Map<string, number>());
+  /**
+   * Bounded watch-segments-v1 stall / open→closed recovery: one rebuild per peer
+   * membership, negotiation-owner only. Shares the attempt budget across both.
+   */
+  const segmentDcStallWatchdogsRef = useRef(new Map<string, {
+    refresh: (iceHint?: { localType: string | null; remoteType: string | null }) => void;
+    cancel: () => void;
+  }>());
+  const segmentDcStallAttemptedRef = useRef(new Set<string>());
   const transportPollTimersRef = useRef(new Map<string, number>());
   const videoDisableTimersRef = useRef(new Map<string, number>());
   const reconnectAttemptsRef = useRef(new Map<string, number>());
@@ -98,6 +117,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       'video:send-start', 'video:send-stop', 'audio:send-start', 'audio:send-stop',
       'video:sender-peer-rebuild', 'audio:sender-peer-rebuild',
       'video:sender-config-error', 'audio:sender-config-error',
+      'peer:segment-dc-stall',
+      'peer:segment-dc-closed',
     ]);
     if (!important.has(event)) return;
     console.info('[Conference]', event, JSON.stringify({ local: socketRef.current?.id ?? null, roomId, ...details }));
@@ -138,8 +159,17 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (previous != null) window.clearTimeout(previous);
     const poll = async () => {
       if (peersRef.current.get(peerId) !== pc || pc.connectionState === 'closed') return;
-      const transport = await selectedIceTransport(pc).catch(() => null);
-      if (transport) publishPeerTransport(peerId, transport);
+      const pair = await selectedIcePairTypes(pc).catch(() => null);
+      if (pair) publishPeerTransport(peerId, pair.transport);
+      // Late-selected direct ICE can appear after `connected`; refresh stall arm without TURN.
+      if (pair?.transport === 'stun') {
+        segmentDcStallWatchdogsRef.current.get(peerId)?.refresh({
+          localType: pair.localType,
+          remoteType: pair.remoteType,
+        });
+      } else {
+        segmentDcStallWatchdogsRef.current.get(peerId)?.refresh();
+      }
       transportPollTimersRef.current.set(peerId, window.setTimeout(() => { void poll(); }, 2000));
     };
     void poll();
@@ -381,6 +411,104 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (existing) return existing;
     const relay = turnFallbackPeersRef.current.has(peerId) && turnServersRef.current.length > 0;
     const pc = new RTCPeerConnection({ iceServers: relay ? turnServersRef.current : stunIceServers, iceTransportPolicy: relay ? 'relay' : 'all' });
+    let segmentDcStallTimer: number | null = null;
+    let segmentDcStallArmedAt: number | null = null;
+    let segmentDcRecoveryMode: 'stall' | 'closed' | null = null;
+    const cancelSegmentDcStall = () => {
+      if (segmentDcStallTimer != null) window.clearTimeout(segmentDcStallTimer);
+      segmentDcStallTimer = null;
+      segmentDcStallArmedAt = null;
+      segmentDcRecoveryMode = null;
+    };
+    const segmentDcStallSnapshot = (
+      iceHint?: { localType: string | null; remoteType: string | null },
+    ): SegmentDcStallSnapshot => {
+      const view = segmentTransportRef.current?.segmentChannelRecoveryView(peerId);
+      return {
+        connectionState: pc.connectionState,
+        currentGeneration: peersRef.current.get(peerId) === pc,
+        isNegotiationOwner: negotiationOwner(socketRef.current?.id ?? '', peerId),
+        alreadyAttempted: segmentDcStallAttemptedRef.current.has(peerId),
+        localIceType: view?.localIceType ?? iceHint?.localType ?? null,
+        remoteIceType: view?.remoteIceType ?? iceHint?.remoteType ?? null,
+        channelReadyState: view?.readyState ?? null,
+        helloCompatible: view?.helloCompatible === true,
+      };
+    };
+    const segmentDcClosedSnapshot = (
+      iceHint?: { localType: string | null; remoteType: string | null },
+    ): SegmentDcClosedRecoverySnapshot => {
+      const view = segmentTransportRef.current?.segmentChannelRecoveryView(peerId);
+      return {
+        ...segmentDcStallSnapshot(iceHint),
+        hadOpened: view?.hadOpened === true,
+        peerStillInRoom: peerSocketIdsRef.current.includes(peerId),
+        // Watchdog is cancelled before intentional closePeer/detach; any armed
+        // path here is an unexpected open→closed death while mapped.
+        intentionalClose: false,
+      };
+    };
+    const refreshSegmentDcStall = (iceHint?: { localType: string | null; remoteType: string | null }) => {
+      // Relay peers never serve watch-segments-v1; do not escalate this stall to TURN.
+      if (relay || segmentDcStallAttemptedRef.current.has(peerId)) {
+        cancelSegmentDcStall();
+        return;
+      }
+      const stallSnapshot = segmentDcStallSnapshot(iceHint);
+      const closedSnapshot = segmentDcClosedSnapshot(iceHint);
+      const armClosed = shouldArmSegmentDcClosedRecovery(closedSnapshot);
+      // Prefer closed recovery when the channel previously opened; otherwise stall.
+      const armStall = !armClosed && shouldArmSegmentDcStallRecovery(stallSnapshot);
+      if (!armClosed && !armStall) {
+        cancelSegmentDcStall();
+        return;
+      }
+      const nextMode = armClosed ? 'closed' : 'stall';
+      const delayMs = armClosed ? SEGMENT_DC_CLOSED_RECOVERY_MS : SEGMENT_DC_STALL_MS;
+      if (segmentDcStallTimer != null) {
+        if (segmentDcRecoveryMode === nextMode) return;
+        cancelSegmentDcStall();
+      }
+      segmentDcRecoveryMode = nextMode;
+      segmentDcStallArmedAt = performance.now();
+      segmentDcStallTimer = window.setTimeout(() => {
+        segmentDcStallTimer = null;
+        const armedAt = segmentDcStallArmedAt;
+        const mode = segmentDcRecoveryMode;
+        segmentDcStallArmedAt = null;
+        segmentDcRecoveryMode = null;
+        if (armedAt == null || peersRef.current.get(peerId) !== pc) return;
+        if (segmentDcStallAttemptedRef.current.has(peerId)) return;
+        const elapsed = performance.now() - armedAt;
+        if (mode === 'closed') {
+          const fireClosed = segmentDcClosedSnapshot(iceHint);
+          if (!shouldFireSegmentDcClosedRecovery(fireClosed, elapsed)) return;
+          segmentDcStallAttemptedRef.current.add(peerId);
+          conferenceLog('peer:segment-dc-closed', {
+            peerId,
+            hadOpened: fireClosed.hadOpened,
+            channelReadyState: fireClosed.channelReadyState,
+            localIceType: fireClosed.localIceType,
+            remoteIceType: fireClosed.remoteIceType,
+          });
+          // Existing generation-safe recreate; does not count toward TURN fallback.
+          rebuildPeerRef.current(peerId, 'segment-dc-closed');
+          return;
+        }
+        const fireStall = segmentDcStallSnapshot(iceHint);
+        if (!shouldFireSegmentDcStallRecovery(fireStall, elapsed)) return;
+        segmentDcStallAttemptedRef.current.add(peerId);
+        conferenceLog('peer:segment-dc-stall', {
+          peerId,
+          channelReadyState: fireStall.channelReadyState,
+          localIceType: fireStall.localIceType,
+          remoteIceType: fireStall.remoteIceType,
+        });
+        // Existing generation-safe recreate; does not count toward TURN fallback.
+        rebuildPeerRef.current(peerId, 'segment-dc-stall');
+      }, delayMs);
+    };
+    segmentDcStallWatchdogsRef.current.set(peerId, { refresh: refreshSegmentDcStall, cancel: cancelSegmentDcStall });
     conferenceLog('peer:create', { peerId, transport: relay ? 'turn' : 'stun' });
     const peer = stateFor(peerId);
     const stream = localStreamRef.current;
@@ -417,6 +545,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     };
     pc.onconnectionstatechange = () => {
       peer.connection = pc.connectionState === 'new' ? 'connecting' : pc.connectionState;
+      refreshSegmentDcStall();
       if (pc.connectionState === 'connected') {
         conferenceLog('peer:connected', { peerId, transport: peer.transport });
         const connectionWatchdog = connectionWatchdogsRef.current.get(peerId);
@@ -430,6 +559,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
         void configureVideoSender(peerId);
         void configureAudioSender(peerId);
         monitorPeerTransport(peerId, pc);
+        refreshSegmentDcStall();
       }
       if (pc.connectionState !== 'connected' && pc.connectionState !== 'closed') publishPeerTransport(peerId, 'connecting');
       if (!['failed', 'disconnected'].includes(pc.connectionState) || reconnectTimersRef.current.has(peerId)) return;
@@ -452,8 +582,14 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
       }, delay);
       reconnectTimersRef.current.set(peerId, timer);
     };
-    pc.onsignalingstatechange = () => conferenceLog('peer:signaling-state', { peerId, state: pc.signalingState });
-    pc.oniceconnectionstatechange = () => conferenceLog('peer:ice-state', { peerId, state: pc.iceConnectionState });
+    pc.onsignalingstatechange = () => {
+      conferenceLog('peer:signaling-state', { peerId, state: pc.signalingState });
+      refreshSegmentDcStall();
+    };
+    pc.oniceconnectionstatechange = () => {
+      conferenceLog('peer:ice-state', { peerId, state: pc.iceConnectionState });
+      refreshSegmentDcStall();
+    };
     peersRef.current.set(peerId, pc);
     const watchdog = window.setTimeout(() => {
       if (connectionWatchdogsRef.current.get(peerId) !== watchdog) return;
@@ -551,6 +687,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     const connectionWatchdog = connectionWatchdogsRef.current.get(peerId);
     if (connectionWatchdog != null) window.clearTimeout(connectionWatchdog);
     connectionWatchdogsRef.current.delete(peerId);
+    segmentDcStallWatchdogsRef.current.get(peerId)?.cancel();
+    segmentDcStallWatchdogsRef.current.delete(peerId);
     const transportPollTimer = transportPollTimersRef.current.get(peerId);
     if (transportPollTimer != null) window.clearTimeout(transportPollTimer);
     transportPollTimersRef.current.delete(peerId);
@@ -572,6 +710,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (forgetPreferences) peerStatesRef.current.delete(peerId);
     if (forgetPreferences) remoteCameraEnabledRef.current.delete(peerId);
     if (forgetPreferences) { fallbackFailuresRef.current.delete(peerId); turnFallbackPeersRef.current.delete(peerId); }
+    if (forgetPreferences) segmentDcStallAttemptedRef.current.delete(peerId);
     setRemoteStreams((current) => { const next = { ...current }; delete next[peerId]; return next; });
     setRemoteCameraEnabled((current) => { const next = { ...current }; delete next[peerId]; return next; });
     setPeerTransports((current) => { const next = { ...current }; delete next[peerId]; return next; });
@@ -799,6 +938,8 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     if (!roomId) {
       reconnectTimersRef.current.forEach((timer) => window.clearTimeout(timer)); reconnectTimersRef.current.clear(); reconnectAttemptsRef.current.clear();
       connectionWatchdogsRef.current.forEach((timer) => window.clearTimeout(timer)); connectionWatchdogsRef.current.clear();
+      segmentDcStallWatchdogsRef.current.forEach(({ cancel }) => cancel()); segmentDcStallWatchdogsRef.current.clear();
+      segmentDcStallAttemptedRef.current.clear();
       transportPollTimersRef.current.forEach((timer) => window.clearTimeout(timer)); transportPollTimersRef.current.clear();
       videoDisableTimersRef.current.forEach((timer) => window.clearTimeout(timer)); videoDisableTimersRef.current.clear();
       renegotiationTimersRef.current.forEach((timer) => window.clearTimeout(timer)); renegotiationTimersRef.current.clear();
@@ -814,6 +955,28 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     }
     Array.from(peersRef.current.keys()).forEach((peerId) => { if (!peerSocketIds.includes(peerId)) removePeer(peerId); });
   }, [conferenceLog, peerSocketIds, removePeer, roomId]);
+
+  // Open→closed mesh death: transport onclose refreshes the shared DC recovery watchdog.
+  useEffect(() => {
+    if (!roomId) return;
+    const transport = segmentTransportRef.current;
+    if (!transport) return;
+    return transport.observeUnexpectedChannelClose((closedPeerId) => {
+      if (!peerSocketIdsRef.current.includes(closedPeerId)) return;
+      const pc = peersRef.current.get(closedPeerId);
+      // Channel is already detached; read direct ICE from the still-mapped PC so
+      // closed recovery can arm without waiting for the next stats poll.
+      const pair = pc?.sctp?.transport.iceTransport.getSelectedCandidatePair?.();
+      if (pair) {
+        segmentDcStallWatchdogsRef.current.get(closedPeerId)?.refresh({
+          localType: pair.local.type ?? null,
+          remoteType: pair.remote.type ?? null,
+        });
+        return;
+      }
+      segmentDcStallWatchdogsRef.current.get(closedPeerId)?.refresh();
+    });
+  }, [roomId]);
 
   useEffect(() => {
     if (!navigator.permissions?.query) return;
@@ -856,6 +1019,7 @@ export const useParticipantMedia = ({ socketRef, roomId, peerSocketIds, visibleV
     peersRef.current.forEach((pc) => pc.close());
     reconnectTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     connectionWatchdogsRef.current.forEach((timer) => window.clearTimeout(timer));
+    segmentDcStallWatchdogsRef.current.forEach(({ cancel }) => cancel());
     transportPollTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     videoDisableTimersRef.current.forEach((timer) => window.clearTimeout(timer));
     renegotiationTimersRef.current.forEach((timer) => window.clearTimeout(timer));
