@@ -12,10 +12,16 @@ import type {
   RoomMembersChangedPayload,
   RoomQueueChangedPayload,
   RoomQueueItem,
+  RoomSourceProjection,
   SignalPayload,
   SourceType,
   WaiterRegisteredPayload,
 } from '../types/watch';
+import {
+  isSamePreparedUrlSource,
+  resolvePreparedPlaybackDescriptor,
+  type PreparedPlaybackDescriptor,
+} from '../media/preparedPlayback';
 
 interface UseSocketLifecycleOptions {
   enabled: boolean;
@@ -25,6 +31,7 @@ interface UseSocketLifecycleOptions {
   localStreamRef: React.RefObject<MediaStream | null> | { current: MediaStream | null };
   sourceTypeRef: React.RefObject<SourceType | null> | { current: SourceType | null };
   sourceMediaUrlRef: React.RefObject<string | null> | { current: string | null };
+  preparedPlaybackRef: React.RefObject<PreparedPlaybackDescriptor | null> | { current: PreparedPlaybackDescriptor | null };
   sourcePublisherSocketIdRef: React.RefObject<string | null> | { current: string | null };
   roomIdRef: React.RefObject<string | null> | { current: string | null };
   isPlaybackPausedRef: React.RefObject<boolean> | { current: boolean };
@@ -70,6 +77,7 @@ interface UseSocketLifecycleOptions {
   setCurrentQueueItemId: (value: string | null) => void;
   setSourceType: (value: SourceType | null) => void;
   setSourceMediaUrl: (value: string | null) => void;
+  setPreparedPlayback: (value: PreparedPlaybackDescriptor | null) => void;
   setSourcePublisherSocketId: (value: string | null) => void;
   setPlaybackDurationMs: (value: number) => void;
   setUrlAutoplayOnMount: (value: boolean) => void;
@@ -85,6 +93,7 @@ export const useSocketLifecycle = ({
   localStreamRef,
   sourceTypeRef,
   sourceMediaUrlRef,
+  preparedPlaybackRef,
   sourcePublisherSocketIdRef,
   roomIdRef,
   isPlaybackPausedRef,
@@ -126,11 +135,24 @@ export const useSocketLifecycle = ({
   onRoomsChanged,
   setSourceType,
   setSourceMediaUrl,
+  setPreparedPlayback,
   setSourcePublisherSocketId,
   setPlaybackDurationMs,
   setUrlAutoplayOnMount,
   webrtcLog,
 }: UseSocketLifecycleOptions) => {
+  const applyAuthorizedRoomSource = (source: RoomSourceProjection) => {
+    setSourceType(source.sourceType);
+    setSourceMediaUrl(source.mediaUrl ?? null);
+    // Atomic with canonical identity: legacy absence / invalid pairs clear any prior descriptor.
+    setPreparedPlayback(
+      source.sourceType === 'url'
+        ? resolvePreparedPlaybackDescriptor(source, window.location.origin)
+        : null,
+    );
+    setSourcePublisherSocketId(source.publisherSocketId ?? null);
+  };
+
   const onRoomsChangedRef = useRef(onRoomsChanged);
 
   useEffect(() => {
@@ -253,7 +275,12 @@ export const useSocketLifecycle = ({
         pendingUrlAutoplayRef.current &&
         sourceTypeRef.current === 'url' &&
         sourceMediaUrlRef.current != null &&
-        sourceMediaUrlRef.current === payload.room.source.mediaUrl &&
+        isSamePreparedUrlSource(
+          sourceMediaUrlRef.current,
+          preparedPlaybackRef.current,
+          payload.room.source,
+          window.location.origin,
+        ) &&
         isPlaybackPausedRef.current === false;
       pendingUrlAutoplayRef.current =
         preserveLocalUrlStartupAutoplay || Boolean(
@@ -275,9 +302,7 @@ export const useSocketLifecycle = ({
       setCurrentQueueItemId(payload.room.currentQueueItemId ?? null);
       console.info('[Conference]', 'members:joined-snapshot', { local: socket.id, roomId: payload.room.roomId, peers: payload.room.members.map((member) => member.socketId).filter((id) => id !== socket.id) });
       socket.emit('room:members_request');
-      setSourceType(payload.room.source.sourceType);
-      setSourceMediaUrl(payload.room.source.mediaUrl ?? null);
-      setSourcePublisherSocketId(payload.room.source.publisherSocketId ?? null);
+      applyAuthorizedRoomSource(payload.room.source);
       if (payload.room.source.sourceType === 'webrtc_camera') {
         setPlaybackDurationMs(0);
       } else {
@@ -449,7 +474,14 @@ export const useSocketLifecycle = ({
     });
 
     socket.on('media:state_changed', (payload?: MediaStateChangedPayload) => {
-      if (!payload?.source || !payload.playback) return;
+      if (!payload?.source || !payload.playback || payload.roomId !== roomIdRef.current) return;
+      const sameUrlSource = sourceTypeRef.current === 'url' &&
+        isSamePreparedUrlSource(
+          sourceMediaUrlRef.current,
+          preparedPlaybackRef.current,
+          payload.source,
+          window.location.origin,
+        );
       if (payload.source.sourceType === 'url') {
         stopLocalStream();
       }
@@ -457,7 +489,7 @@ export const useSocketLifecycle = ({
         pendingUrlAutoplayRef.current &&
         sourceTypeRef.current === 'url' &&
         sourceMediaUrlRef.current != null &&
-        sourceMediaUrlRef.current === payload.source.mediaUrl &&
+        sameUrlSource &&
         isPlaybackPausedRef.current === false;
       pendingUrlAutoplayRef.current =
         preserveLocalUrlStartupAutoplay || Boolean(
@@ -468,9 +500,7 @@ export const useSocketLifecycle = ({
       if (!preserveLocalUrlStartupAutoplay) {
         setUrlAutoplayOnMount(false);
       }
-      setSourceType(payload.source.sourceType);
-      setSourceMediaUrl(payload.source.mediaUrl ?? null);
-      setSourcePublisherSocketId(payload.source.publisherSocketId ?? null);
+      applyAuthorizedRoomSource(payload.source);
       if (payload.source.sourceType === 'webrtc_camera') {
         setPlaybackDurationMs(0);
       } else {
@@ -478,7 +508,8 @@ export const useSocketLifecycle = ({
       }
       applyPlaybackSnapshot(payload.playback);
 
-      if (payload.source.sourceType === 'url' && payload.source.mediaUrl) {
+      // Same canonical + prepared snapshot: seek/play in place. Revision/path change remounts via load effect.
+      if (payload.source.sourceType === 'url' && payload.source.mediaUrl && sameUrlSource) {
         applyPlaybackToUrlVideo(payload.playback.positionMs, payload.playback.paused);
       }
 

@@ -23,6 +23,7 @@ interface UseLocalMediaPublishingOptions {
   tryAutoplayHiddenVideo: (video: HTMLVideoElement) => Promise<void>;
   setErrorText: (value: string | null) => void;
   setSourceMediaUrl: (value: string | null) => void;
+  setPreparedPlayback: (value: null) => void;
   setSourceType: (value: SourceType | null) => void;
   setPlaybackDurationMs: (value: number) => void;
   setPlaybackPositionMs: (value: number) => void;
@@ -45,6 +46,7 @@ export const useLocalMediaPublishing = ({
   tryAutoplayHiddenVideo,
   setErrorText,
   setSourceMediaUrl,
+  setPreparedPlayback,
   setSourceType,
   setPlaybackDurationMs,
   setPlaybackPositionMs,
@@ -269,6 +271,7 @@ export const useLocalMediaPublishing = ({
       durationMs?: number,
     ) => {
       setSourceMediaUrl(mediaUrl ?? null);
+      setPreparedPlayback(null);
       setPlaybackDurationMs(Math.max(0, durationMs ?? 0));
       setPlaybackPositionMs(0);
       setIsPlaybackPaused(false);
@@ -307,6 +310,7 @@ export const useLocalMediaPublishing = ({
       setPlaybackAnchorStartedAtMs,
       setPlaybackDurationMs,
       setPlaybackPositionMs,
+      setPreparedPlayback,
       setSourceMediaUrl,
       setSourceType,
       sourceTypeRef,
@@ -342,6 +346,7 @@ export const useLocalMediaPublishing = ({
       const fileUrl = URL.createObjectURL(file);
       localFileUrlRef.current = fileUrl;
       setSourceMediaUrl(`file://${encodeURIComponent(file.name)}`);
+      setPreparedPlayback(null);
 
       const video = localVideoRef.current as StreamableVideoElement | null;
       if (!video) {
@@ -451,6 +456,7 @@ export const useLocalMediaPublishing = ({
       localVideoRef,
       publishStream,
       setErrorText,
+      setPreparedPlayback,
       setSourceMediaUrl,
       tryAutoplayHiddenVideo,
       waitForVideoCurrentData,

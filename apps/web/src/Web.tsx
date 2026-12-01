@@ -40,7 +40,12 @@ import { useSocketLifecycle } from './hooks/useSocketLifecycle';
 import { useUrlPlayback } from './hooks/useUrlPlayback';
 import { HlsSegmentStore, type HlsPeerTransport } from './media/p2pHls';
 import { p2pLog } from './media/p2pDebug';
-import { rotatePeerCandidates, type PeerSegmentTransport } from './conference/p2pSegmentTransport';
+import {
+  effectiveUrlMediaUrl,
+  playbackMediaCacheEpoch,
+  type PreparedPlaybackDescriptor,
+} from './media/preparedPlayback';
+import { type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
 import { WatchLoader } from './components/WatchLoader';
@@ -142,6 +147,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const roomIdRef = useRef<string | null>(null);
   const sourceTypeRef = useRef<SourceType | null>(null);
   const sourceMediaUrlRef = useRef<string | null>(null);
+  const preparedPlaybackRef = useRef<PreparedPlaybackDescriptor | null>(null);
+  const urlPlaybackMediaUrlRef = useRef<string | null>(null);
   const sourcePublisherSocketIdRef = useRef<string | null>(null);
   const participantSegmentTransportRef = useRef<PeerSegmentTransport | null>(null);
   const hlsSegmentStoreRef = useRef(new HlsSegmentStore({ retentionSeconds: 60 }));
@@ -167,39 +174,24 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const canScanQr = deviceType === 'phone' || deviceType === 'tablet';
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
   const hlsPeerTransport = useMemo<HlsPeerTransport>(() => ({
-    requestSegment: async (request, signal) => {
+    requestSegment: async (request, signal, onPending) => {
       const transport = participantSegmentTransportRef.current;
       if (!transport) throw new Error('HLS peer transport is not ready');
-      const channelDeadline = Date.now() + 3_000;
-      let available = transport.availablePeers();
-      while (available.length === 0) {
+      const channelDeadline = performance.now() + 3_000;
+      while (transport.availablePeers().length === 0) {
         if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-        if (Date.now() >= channelDeadline) throw new Error('No web HLS peer is available');
+        if (performance.now() >= channelDeadline) throw new Error('No web HLS peer is available');
         await new Promise((resolve) => window.setTimeout(resolve, 100));
-        available = transport.availablePeers();
       }
       const cursor = hlsPeerCursorRef.current;
       hlsPeerCursorRef.current = (hlsPeerCursorRef.current + 1) % Number.MAX_SAFE_INTEGER;
-      // Bound peer misses so a large room cannot postpone the origin fallback
-      // beyond the fragment loader's useful window. The rotating start still
-      // spreads first-choice traffic evenly across every compatible web peer.
-      const candidates = rotatePeerCandidates(available, cursor).slice(0, 3);
-      p2pLog('segment:candidates', { key: request.key, available, candidates, cursor });
-      let lastError: unknown = null;
-      for (const peerId of candidates) {
-        if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-        try {
-          p2pLog('segment:request', { peerId, key: request.key });
-          const data = await transport.request(peerId, request.key, { timeoutMs: 2_500 });
-          if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-          p2pLog('segment:received', { peerId, key: request.key, bytes: data.byteLength });
-          return data;
-        } catch (error) {
-          lastError = error;
-          p2pLog('segment:peer-failed', { peerId, key: request.key, reason: error instanceof Error ? error.message : 'Unknown peer error' });
-        }
-      }
-      throw lastError instanceof Error ? lastError : new Error('HLS segment is unavailable from web peers');
+      // Cache-first mesh, then serial demandFill against hello.demandFill peers.
+      return transport.requestFromPeers(request.key, {
+        signal,
+        cursor,
+        discoveryDeadline: performance.now() + 6_000,
+        onPending,
+      });
     },
   }), []);
 
@@ -329,6 +321,10 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const [waiterLink, setWaiterLink] = useState<string | null>(null);
   const [sourceType, setSourceType] = useState<SourceType | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState<string | null>(null);
+  const [roomPreparedPlayback, setPreparedPlayback] = useState<PreparedPlaybackDescriptor | null>(null);
+  const preparedPlayback = authUser?.id ? roomPreparedPlayback : null;
+  const preparedServePeersRef = useRef<Set<string>>(new Set());
+  preparedServePeersRef.current = new Set(roomMembers.filter(member => member.userId).map(member => member.socketId));
   const [sourcePublisherSocketId, setSourcePublisherSocketId] = useState<string | null>(null);
   const [playbackDurationMs, setPlaybackDurationMs] = useState(0);
   const [playbackAnchorStartedAtMs, setPlaybackAnchorStartedAtMs] = useState<number | null>(null);
@@ -481,6 +477,27 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [sourceMediaUrl]);
 
   useEffect(() => {
+    preparedPlaybackRef.current = preparedPlayback;
+  }, [preparedPlayback]);
+
+  // Playback-only URL (prepared absolute when valid); canonical sourceMediaUrl stays queue/share identity.
+  const urlPlaybackMediaUrl = useMemo(
+    () => effectiveUrlMediaUrl(sourceMediaUrl, preparedPlayback),
+    [sourceMediaUrl, preparedPlayback],
+  );
+  const urlPlaybackCacheEpoch = useMemo(
+    () => playbackMediaCacheEpoch(roomId, urlPlaybackMediaUrl, preparedPlayback?.renditionRevision ?? null)
+      ?? (urlPlaybackMediaUrl == null
+        ? null
+        : `\u0000${urlPlaybackMediaUrl}\u0000${preparedPlayback?.renditionRevision ?? 0}`),
+    [roomId, urlPlaybackMediaUrl, preparedPlayback?.renditionRevision],
+  );
+
+  useEffect(() => {
+    urlPlaybackMediaUrlRef.current = urlPlaybackMediaUrl;
+  }, [urlPlaybackMediaUrl]);
+
+  useEffect(() => {
     sourcePublisherSocketIdRef.current = sourcePublisherSocketId;
   }, [sourcePublisherSocketId]);
 
@@ -602,7 +619,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   } = useUrlLoader({
     showPlayer,
     sourceType,
-    sourceMediaUrl,
+    sourceMediaUrl: urlPlaybackCacheEpoch ?? urlPlaybackMediaUrl,
     isPlaybackPaused,
     isPlaybackPausedRef,
     urlVideoRef,
@@ -610,16 +627,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setUrlAutoplayOnMount,
   });
   const p2pHlsMode = useMemo(() => {
-    if (!roomId || sourceType !== 'url' || !sourceMediaUrl || !sourcePublisherSocketId) return undefined;
-    let pathname = sourceMediaUrl.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+    if (!roomId || sourceType !== 'url' || !urlPlaybackMediaUrl || !sourcePublisherSocketId) return undefined;
+    let pathname = urlPlaybackMediaUrl.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
     try {
-      pathname = new URL(sourceMediaUrl, window.location.href).pathname.toLowerCase();
+      pathname = new URL(urlPlaybackMediaUrl, window.location.href).pathname.toLowerCase();
     } catch {
       // Use the query-free fallback pathname above.
     }
     if (!pathname.endsWith('.m3u8') && !pathname.endsWith('.m3u')) return undefined;
     return socketRef.current?.id === sourcePublisherSocketId ? 'seed' as const : 'peer' as const;
-  }, [roomId, sourceMediaUrl, sourcePublisherSocketId, sourceType]);
+  }, [roomId, urlPlaybackMediaUrl, sourcePublisherSocketId, sourceType]);
   useEffect(() => {
     p2pLog('mode', { roomId: roomId ?? null, mode: p2pHlsMode ?? 'disabled', hasPublisher: Boolean(sourcePublisherSocketId) });
   }, [p2pHlsMode, roomId, sourcePublisherSocketId]);
@@ -642,14 +659,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   } = useUrlPlayback({
     roomId,
     sourceType,
-    sourceMediaUrl,
+    sourceMediaUrl: urlPlaybackMediaUrl,
+    mediaCacheEpoch: urlPlaybackCacheEpoch,
     playbackPositionMs,
     isPlaybackPaused,
     isSafariClient,
     playerMounted,
     roomIdRef,
     sourceTypeRef,
-    sourceMediaUrlRef,
+    sourceMediaUrlRef: urlPlaybackMediaUrlRef,
     urlVideoRef,
     isPlaybackPausedRef,
     playbackPositionMsRef,
@@ -670,16 +688,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const playerTransportLabel = useMemo<'direct' | 'hls' | 'dash' | 'p2p' | 'webrtc' | undefined>(() => {
     if (!showPlayer || !sourceType || sourceType === 'none') return undefined;
     if (sourceType === 'webrtc_file' || sourceType === 'webrtc_camera') return 'webrtc';
-    const rawPath = sourceMediaUrl?.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+    const rawPath = urlPlaybackMediaUrl?.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
     let pathname = rawPath;
-    try { pathname = new URL(sourceMediaUrl ?? '', window.location.href).pathname.toLowerCase(); } catch { /* use raw path */ }
+    try { pathname = new URL(urlPlaybackMediaUrl ?? '', window.location.href).pathname.toLowerCase(); } catch { /* use raw path */ }
     if (pathname.endsWith('.mpd')) return 'dash';
     if (pathname.endsWith('.m3u8') || pathname.endsWith('.m3u')) {
       if (activeHlsTransport === 'peer') return 'p2p';
       return 'hls';
     }
     return 'direct';
-  }, [activeHlsTransport, showPlayer, sourceMediaUrl, sourceType]);
+  }, [activeHlsTransport, showPlayer, urlPlaybackMediaUrl, sourceType]);
   const clearMobileChromeHideTimer = useCallback(() => {
     if (mobileChromeHideTimerRef.current !== null) {
       window.clearTimeout(mobileChromeHideTimerRef.current);
@@ -1094,6 +1112,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setCurrentQueueItemId(null);
     setSourceType(null);
     setSourceMediaUrl(null);
+    setPreparedPlayback(null);
     setUrlAutoplayOnMount(false);
     setSourcePublisherSocketId(null);
     setPlaybackDurationMs(0);
@@ -1361,6 +1380,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     tryAutoplayHiddenVideo,
     setErrorText,
     setSourceMediaUrl,
+    setPreparedPlayback,
     setSourceType,
     setPlaybackDurationMs,
     setPlaybackPositionMs,
@@ -1388,6 +1408,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setUrlLoaderVisibility(true, 'Preparing video...');
     flushSync(() => {
       setSourceMediaUrl(nextUrl);
+      setPreparedPlayback(null);
       setSourceType('url');
       setIsPlaybackPaused(false);
       setUrlAutoplayOnMount(true);
@@ -1784,6 +1805,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     localStreamRef,
     sourceTypeRef,
     sourceMediaUrlRef,
+    preparedPlaybackRef,
     sourcePublisherSocketIdRef,
     roomIdRef,
     isPlaybackPausedRef,
@@ -1824,6 +1846,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setCurrentQueueItemId,
     setSourceType,
     setSourceMediaUrl,
+    setPreparedPlayback,
     setSourcePublisherSocketId,
     setPlaybackDurationMs,
     setUrlAutoplayOnMount,
@@ -1847,19 +1870,24 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
 
   useEffect(() => {
     hlsSegmentStoreRef.current.clear();
-  }, [roomId, sourceMediaUrl]);
+    hlsSegmentStoreRef.current.configurePreparedOriginRanges(
+      preparedPlayback?.effectivePlaybackUrl ?? null,
+    );
+  }, [urlPlaybackCacheEpoch, preparedPlayback?.effectivePlaybackUrl]);
 
   useEffect(() => {
     const transport = participantMedia.segmentTransport;
-    transport.setProvider(p2pHlsMode
-      ? (key) => {
-        const segment = hlsSegmentStoreRef.current.get(key);
-        console.info('[P2PHLS]', segment ? 'segment:served' : 'segment:missing', { key, bytes: segment?.data.byteLength ?? 0 });
-        return segment?.data ?? null;
+    transport.setProvider(roomId && sourceType === 'url'
+      ? (key, options, peerSocketId) => {
+        const isPreparedResource = key.startsWith(`${window.location.origin}/api/prepared-renditions/`);
+        if (isPreparedResource && (!preparedPlayback || !preparedServePeersRef.current.has(peerSocketId))) {
+          return null;
+        }
+        return hlsSegmentStoreRef.current.provide(key, options);
       }
       : null);
     return () => { transport.setProvider(null); };
-  }, [participantMedia.segmentTransport, p2pHlsMode, roomId, sourceMediaUrl]);
+  }, [participantMedia.segmentTransport, preparedPlayback, roomId, urlPlaybackCacheEpoch, sourceType]);
 
   useEffect(() => {
     if ((!participantsVisible && !mobileParticipantsMode) || !roomId) { setParticipantVisibleVideoPeerIds([]); setParticipantFullVideoPeerId(null); }

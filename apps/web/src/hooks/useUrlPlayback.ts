@@ -25,6 +25,8 @@ interface UseUrlPlaybackOptions {
   roomId: string | null;
   sourceType: SourceType | null;
   sourceMediaUrl: string | null;
+  /** When set, remount/transport epoch follows this (same-URL revision bumps). */
+  mediaCacheEpoch?: string | null;
   playbackPositionMs: number;
   isPlaybackPaused: boolean;
   isSafariClient: boolean;
@@ -54,6 +56,7 @@ export const useUrlPlayback = ({
   roomId,
   sourceType,
   sourceMediaUrl,
+  mediaCacheEpoch = null,
   playbackPositionMs,
   isPlaybackPaused,
   isSafariClient,
@@ -75,6 +78,7 @@ export const useUrlPlayback = ({
   hlsPeerTransport,
   hlsSegmentStore,
 }: UseUrlPlaybackOptions) => {
+  const transportEpoch = mediaCacheEpoch ?? sourceMediaUrl;
   const [qualityOptions, setQualityOptions] = useState<QualityOption[]>([]);
   const [selectedQualityLevel, setSelectedQualityLevel] = useState(-1);
   const [audioTrackOptions, setAudioTrackOptions] = useState<AudioTrackOption[]>([]);
@@ -740,6 +744,7 @@ export const useUrlPlayback = ({
     setErrorText,
     setUrlLoaderVisibility,
     sourceMediaUrl,
+    transportEpoch,
     sourceType,
     playerMounted,
     playbackPositionMsRef,
@@ -751,7 +756,7 @@ export const useUrlPlayback = ({
   useEffect(() => {
     if (!roomId || sourceType !== 'url' || !sourceMediaUrl) return;
     applyPlaybackToUrlVideo(playbackPositionMs, isPlaybackPaused);
-  }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, playerMounted, roomId, sourceMediaUrl, sourceType]);
+  }, [applyPlaybackToUrlVideo, isPlaybackPaused, playbackPositionMs, playerMounted, roomId, sourceMediaUrl, transportEpoch, sourceType]);
 
   return {
     qualityOptions,

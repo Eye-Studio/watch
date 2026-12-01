@@ -22,16 +22,23 @@ export interface RoomQueueItem {
   addedAt: number;
 }
 
+/** Room source projection. mediaUrl is canonical identity; optional prepared fields are playback-only. */
+export interface RoomSourceProjection {
+  sourceType: SourceType;
+  mediaUrl?: string;
+  durationMs?: number;
+  publisherSocketId?: string;
+  /** Root-relative same-origin protected package path (playback-only). */
+  playbackMediaUrl?: string;
+  /** Positive safe integer package revision (playback-only). */
+  renditionRevision?: number;
+}
+
 export interface JoinedRoomPayload {
   room: {
     roomId: string;
     persistent?: boolean;
-    source: {
-      sourceType: SourceType;
-      mediaUrl?: string;
-      durationMs?: number;
-      publisherSocketId?: string;
-    };
+    source: RoomSourceProjection;
     playback?: {
       positionMs: number;
       paused: boolean;
@@ -83,7 +90,7 @@ export interface RoomQueueChangedPayload {
   roomId: string;
   queue: RoomQueueItem[];
   currentQueueItemId: string | null;
-  source: JoinedRoomPayload['room']['source'];
+  source: RoomSourceProjection;
   playback: NonNullable<JoinedRoomPayload['room']['playback']>;
 }
 
@@ -101,12 +108,7 @@ export interface SignalPayload {
 export interface MediaStateChangedPayload {
   roomId: string;
   action?: 'play' | 'pause' | 'seek' | 'sync';
-  source: {
-    sourceType: SourceType;
-    mediaUrl?: string;
-    durationMs?: number;
-    publisherSocketId?: string;
-  };
+  source: RoomSourceProjection;
   playback: {
     positionMs: number;
     paused: boolean;
