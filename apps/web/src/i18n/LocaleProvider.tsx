@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import english from './en.json';
+import { translateValue, type AppliedTranslation } from './translationState';
 
 export type WatchLocale = 'ru' | 'en';
 const STORAGE_KEY = 'watch:locale:v1';
@@ -64,16 +65,14 @@ export const LocaleProvider: React.FC<React.PropsWithChildren> = ({ children }) 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 };
 
-const originalText = new WeakMap<Text, string>();
-const originalAttributes = new WeakMap<Element, Map<string, string>>();
+const originalText = new WeakMap<Text, AppliedTranslation>();
+const originalAttributes = new WeakMap<Element, Map<string, AppliedTranslation>>();
 const translatedAttributes = ['aria-label', 'title', 'placeholder', 'alt'];
 
 export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ children }) => {
   const { locale, t } = useWatchLocale();
   useEffect(() => {
     let translating = false;
-    const shouldReplaceSource = (source: string, current: string) => current !== source && current !== toEnglish(source);
-    const shouldPreserveCurrent = (source: string, next: string, current: string) => locale === 'en' && next === source && current.trim().length > 0 && current !== next;
     const translateRoot = (root: Node) => {
       if (translating) return;
       translating = true;
@@ -84,36 +83,19 @@ export const TranslationBoundary: React.FC<React.PropsWithChildren> = ({ childre
         if (node.nodeType === Node.TEXT_NODE) {
           const textNode = node as Text;
           const current = textNode.data;
-          const previousSource = originalText.get(textNode);
-          if (!previousSource) {
-            originalText.set(textNode, current);
-          } else if (locale === 'ru' && shouldReplaceSource(previousSource, current)) {
-            originalText.set(textNode, current);
-          }
-          const source = originalText.get(textNode) ?? current;
-          const trimmed = source.trim();
-          if (!trimmed) continue;
-          const translated = locale === 'en' ? t(trimmed) : trimmed;
-          const next = `${source.slice(0, source.indexOf(trimmed))}${translated}${source.slice(source.indexOf(trimmed) + trimmed.length)}`;
-          if (shouldPreserveCurrent(source, next, current)) continue;
-          if (textNode.data !== next) textNode.data = next;
+          if (textNode.parentElement?.closest('script, style, textarea, [contenteditable="true"], [translate="no"]')) continue;
+          const record = translateValue(current, originalText.get(textNode), t);
+          if (textNode.data !== record.applied) textNode.data = record.applied;
+          originalText.set(textNode, record);
         } else if (node.nodeType === Node.ELEMENT_NODE) {
           const element = node as Element;
-          const originals = originalAttributes.get(element) ?? new Map<string, string>();
+          const originals = originalAttributes.get(element) ?? new Map<string, AppliedTranslation>();
           translatedAttributes.forEach((name) => {
             const current = element.getAttribute(name);
-            const knownSource = originals.get(name);
-            if (current != null && !knownSource) {
-              originals.set(name, current);
-            } else if (current != null && knownSource && locale === 'ru' && shouldReplaceSource(knownSource, current)) {
-              originals.set(name, current);
-            }
-            const source = originals.get(name);
-            if (source) {
-              const next = locale === 'en' ? t(source) : source;
-              if (shouldPreserveCurrent(source, next, element.getAttribute(name) ?? '')) return;
-              if (element.getAttribute(name) !== next) element.setAttribute(name, next);
-            }
+            if (current == null) return;
+            const record = translateValue(current, originals.get(name), t);
+            if (current !== record.applied) element.setAttribute(name, record.applied);
+            originals.set(name, record);
           });
           originalAttributes.set(element, originals);
         }

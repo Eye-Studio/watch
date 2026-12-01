@@ -97,6 +97,42 @@ describe('LocaleProvider', () => {
     expect(document.body.textContent).toContain('Friends');
   });
 
+  test('EN transport aria-label follows React Pause→Play updates across locale switches', async () => {
+    localStorage.setItem('watch:locale:v1', 'en');
+
+    const Transport = () => {
+      const [paused, setPaused] = useState(false);
+      return React.createElement(React.Fragment, null,
+        React.createElement('button', {
+          type: 'button',
+          'aria-label': paused ? 'Воспроизвести' : 'Пауза',
+          onClick: () => setPaused((value) => !value),
+        }, 'transport'),
+        React.createElement(LanguageSwitcher),
+      );
+    };
+
+    await render(
+      React.createElement(LocaleProvider, null,
+        React.createElement(TranslationBoundary, null,
+          React.createElement(Transport),
+        ),
+      ),
+    );
+
+    const transport = () => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'transport') ?? null;
+    expect(transport()?.getAttribute('aria-label')).toBe('Pause');
+
+    await click(transport());
+    expect(transport()?.getAttribute('aria-label')).toBe('Play');
+
+    await click(Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'RU') ?? null);
+    expect(transport()?.getAttribute('aria-label')).toBe('Воспроизвести');
+
+    await click(Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'EN') ?? null);
+    expect(transport()?.getAttribute('aria-label')).toBe('Play');
+  });
+
   test('hides the language switcher while room mode is active', async () => {
     localStorage.setItem('watch:locale:v1', 'ru');
 
