@@ -56,6 +56,15 @@ import {
 } from './media/preparedOrdinalOwnership';
 import { isPreparedOriginPackageSegment } from './media/preparedOriginRange';
 import {
+  createPreparedParityHealthSnapshot,
+  notePreparedParityMutualReady,
+  notePreparedParityRemoteReadyCleared,
+  resetPreparedParityHealth,
+  shouldBlockPreparedClassicSeedFallthrough,
+  shouldUsePreparedPostMutualLocalDirect,
+  type PreparedParityHealthSnapshot,
+} from './media/preparedParityHealth';
+import {
   buildUrlDurationAdvisorySync,
   resolvePlaybackAnchor,
   shouldHoldUrlSeek,
@@ -188,6 +197,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const preparedSplitLocalReadyRef = useRef(false);
   const preparedSplitEnabledRef = useRef(false);
   const preparedLeaseRef = useRef({ key: '', abort: new AbortController() });
+  /** Latch: mutual prepared ready seen for current map/revision/room scope. */
+  const preparedParityHealthRef = useRef<PreparedParityHealthSnapshot>(createPreparedParityHealthSnapshot());
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -280,10 +291,44 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       });
       return plan ? { owner: plan.owner, local, transport } : null;
     };
+    /** After prior mutual ready, keep cache→local Direct without sticky classic seed. */
+    const preparedPostMutualLocalPlan = (requestUrl?: string) => {
+      if (!requestUrl || !isPreparedOriginPackageSegment(requestUrl)) return null;
+      const health = preparedParityHealthRef.current;
+      const local = socketRef.current?.id;
+      const transport = participantSegmentTransportRef.current;
+      if (!local || !transport || !preparedSplitEnabledRef.current) return null;
+      const epoch = preparedSplitEpochRef.current;
+      const remoteStillReadyOnEpoch = Boolean(
+        epoch && transport.availablePreparedSplitPeers(epoch).length > 0,
+      );
+      // While the peer still advertises our fixed-seed/parity epoch, do not claim
+      // local Direct ownership (dual CDN). Remote ready-clear only (suspension off).
+      if (!shouldUsePreparedPostMutualLocalDirect({
+        hadMutualReady: health.hadMutualReady,
+        suspended: health.suspended,
+        remoteStillReadyOnEpoch,
+      })) {
+        return null;
+      }
+      return { owner: local, local, transport, localDirectOnly: true as const };
+    };
     const cooperativeOwner = (ordinal?: number, requestUrl?: string) => {
       if (ordinal != null) {
         const prepared = preparedCooperativeOwner(ordinal, requestUrl);
         if (prepared) return prepared;
+        const postMutual = preparedPostMutualLocalPlan(requestUrl);
+        if (postMutual) return postMutual;
+        if (
+          shouldBlockPreparedClassicSeedFallthrough({
+            hadMutualReady: preparedParityHealthRef.current.hadMutualReady,
+            suspended: preparedParityHealthRef.current.suspended,
+            parityActive: false,
+            preparedPackageSegment: Boolean(requestUrl && isPreparedOriginPackageSegment(requestUrl)),
+          })
+        ) {
+          return null;
+        }
       }
       return classicCooperativeOwner();
     };
@@ -324,9 +369,17 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       },
       async requestCooperativeSegment(request, ordinal, signal, options) {
         const preparedPlan = preparedCooperativeOwner(ordinal, request.url);
-        const plan = preparedPlan ?? classicCooperativeOwner();
+        const postMutual = !preparedPlan ? preparedPostMutualLocalPlan(request.url) : null;
+        const plan = preparedPlan ?? postMutual ?? (
+          shouldBlockPreparedClassicSeedFallthrough({
+            hadMutualReady: preparedParityHealthRef.current.hadMutualReady,
+            suspended: preparedParityHealthRef.current.suspended,
+            parityActive: false,
+            preparedPackageSegment: isPreparedOriginPackageSegment(request.url),
+          }) ? null : classicCooperativeOwner()
+        );
         const preparedEpoch = preparedPlan ? preparedSplitEpochRef.current ?? undefined : undefined;
-        const requestSignal = preparedEpoch
+        const requestSignal = preparedEpoch || postMutual
           ? AbortSignal.any([signal, preparedLeaseRef.current.abort.signal])
           : signal;
         if (!plan) {
@@ -349,6 +402,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         };
         const peers = plan.transport.availablePeers();
         if (options?.skipCache && !options?.cacheOnly) {
+          if (postMutual) throw new Error('Prepared parity suspended');
           if (plan.owner === plan.local) throw new Error('Cooperative cache miss');
           return requestOwner();
         }
@@ -361,8 +415,9 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         }).catch(() => null);
         if (!isCurrent()) throw new DOMException('Stale movie fragment', 'AbortError');
         if (cached?.byteLength) return cached;
-        if (options?.cacheOnly || plan.owner === plan.local) {
-          throw new Error('Cooperative cache miss');
+        // Post-mutual remote clear: cache miss → local Direct (loader fallback).
+        if (options?.cacheOnly || plan.owner === plan.local || postMutual) {
+          throw new Error(postMutual ? 'Prepared parity suspended' : 'Cooperative cache miss');
         }
         return requestOwner();
       },
@@ -1314,6 +1369,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     preparedSplitEpochRef.current = null;
     preparedSplitLocalReadyRef.current = false;
     preparedSplitEnabledRef.current = false;
+    preparedParityHealthRef.current = resetPreparedParityHealth();
     preparedLeaseRef.current.abort.abort();
     preparedLeaseRef.current = { key: '', abort: new AbortController() };
     cleanupHlsPlayer();
@@ -2142,12 +2198,15 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (preparedLeaseRef.current.key !== leaseKey) {
       preparedLeaseRef.current.abort.abort();
       preparedLeaseRef.current = { key: leaseKey, abort: new AbortController() };
+      // Map/revision/room/roster lifecycle resets the mutual-ready latch.
+      preparedParityHealthRef.current = resetPreparedParityHealth();
     }
     const epochChanged = preparedSplitEpochRef.current !== epoch;
     preparedSplitEpochRef.current = epoch;
     preparedSplitEnabledRef.current = enabled;
     if (!enabled || epochChanged) {
       preparedSplitLocalReadyRef.current = false;
+      preparedParityHealthRef.current = resetPreparedParityHealth();
     }
     const advertiseReady = enabled && preparedSplitLocalReadyRef.current;
     transport.setPreparedSplitHello({
@@ -2195,8 +2254,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         preferredOwnerId: activeMovieSeedRef.current,
       }) != null;
       if (mutualReady) {
+        preparedParityHealthRef.current = notePreparedParityMutualReady(preparedParityHealthRef.current);
         previousRemoteReady = true;
       } else if (previousRemoteReady && !remoteReady) {
+        // Preserve latch; invalidate leases so sticky classic seed cannot re-pin.
+        preparedParityHealthRef.current = notePreparedParityRemoteReadyCleared(
+          preparedParityHealthRef.current,
+        );
         refreshLeases();
         previousRemoteReady = false;
       } else if (remoteReady) {
@@ -2229,6 +2293,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           const local = socketRef.current?.id;
           const readyEpoch = preparedSplitEpochRef.current;
           const segmentTransport = participantSegmentTransportRef.current;
+          const health = preparedParityHealthRef.current;
           const splitActive = Boolean(
             preparedSplitEnabledRef.current
             && preparedSplitLocalReadyRef.current
@@ -2279,6 +2344,16 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                 signal: AbortSignal.any([options.signal, preparedLeaseRef.current.abort.signal]),
               };
             }
+          } else if (
+            shouldBlockPreparedClassicSeedFallthrough({
+              hadMutualReady: health.hadMutualReady,
+              suspended: health.suspended,
+              parityActive: false,
+              preparedPackageSegment: true,
+            })
+          ) {
+            // Post-mutual remote clear: refuse new remote-origin admissions.
+            provideOptions = { ...options, allowOrigin: false };
           }
         }
 
