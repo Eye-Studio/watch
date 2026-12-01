@@ -26,6 +26,43 @@ import {
   type HlsPeerTransport,
 } from '../media/p2pHls';
 
+
+/** Active media URL is the prepared package playback URL. */
+export function isPreparedUrlPlaybackSource(
+  sourceMediaUrl: string | null | undefined,
+  preparedPlaybackUrl: string | null | undefined,
+): boolean {
+  return Boolean(preparedPlaybackUrl && sourceMediaUrl && sourceMediaUrl === preparedPlaybackUrl);
+}
+
+/**
+ * Latch peer mode for one decoder/cache/request-ownership session.
+ * Prepared: capture current mode (default peer when transport exists) so derived
+ * seed/peer/badge churn does not rebuild the loader.
+ * Non-prepared: pass through live hlsPeerMode (effect still depends on it).
+ */
+export function resolvePeerModeForUrlPlaybackSession(args: {
+  prepared: boolean;
+  hlsPeerMode: HlsPeerMode | undefined;
+  hasPeerTransport: boolean;
+}): HlsPeerMode | undefined {
+  if (!args.prepared) return args.hlsPeerMode;
+  if (args.hlsPeerMode) return args.hlsPeerMode;
+  return args.hasPeerTransport ? 'peer' : undefined;
+}
+
+/**
+ * Source-init effect dependency for peer mode. Prepared sessions use a stable
+ * token; non-prepared keeps live mode remount semantics.
+ */
+export function urlPlaybackPeerModeEffectKey(args: {
+  prepared: boolean;
+  hlsPeerMode: HlsPeerMode | undefined;
+}): HlsPeerMode | 'prepared' | 'off' {
+  if (args.prepared) return 'prepared';
+  return args.hlsPeerMode ?? 'off';
+}
+
 interface NativeAudioTrackLike {
   id?: string;
   label?: string;
@@ -344,6 +381,12 @@ export const useUrlPlayback = ({
     }
   }, [tryAutoplayUrlVideo, urlVideoRef]);
 
+  const preparedSourceActive = isPreparedUrlPlaybackSource(sourceMediaUrl, preparedPlaybackUrl);
+  const peerModeEffectKey = urlPlaybackPeerModeEffectKey({
+    prepared: preparedSourceActive,
+    hlsPeerMode,
+  });
+
   useEffect(() => {
     const video = urlVideoRef.current;
     if (!video || sourceType !== 'url' || !sourceMediaUrl) {
@@ -363,6 +406,14 @@ export const useUrlPlayback = ({
     let nativeFallbackTimer: number | null = null;
     let nativeActivityAtMs = Date.now();
     const nativeInitAtMs = Date.now();
+    // Prepared URL/HLS: latch peer mode for this decoder/cache session so derived
+    // seed/peer updates do not remount ownership. Non-prepared keeps live mode.
+    const preparedSource = isPreparedUrlPlaybackSource(sourceMediaUrl, preparedPlaybackUrl);
+    const peerModeForSession = resolvePeerModeForUrlPlaybackSession({
+      prepared: preparedSource,
+      hlsPeerMode,
+      hasPeerTransport: Boolean(hlsPeerTransport),
+    });
     const useCorsMedia = !corsDisabledSourcesRef.current.has(sourceMediaUrl);
     if (useCorsMedia) video.crossOrigin = 'anonymous';
     else video.removeAttribute('crossorigin');
@@ -421,7 +472,8 @@ export const useUrlPlayback = ({
       }
 
       if (HlsCtor.isSupported()) {
-        const preparedPlayback = Boolean(hlsPeerMode && preparedPlaybackUrl && sourceMediaUrl === preparedPlaybackUrl);
+        const activePeerMode = peerModeForSession;
+        const preparedPlayback = Boolean(activePeerMode && preparedSource);
         const canLoadOrigin = (url: string) => {
           if (url === sourceMediaUrl || hlsSegmentStore?.isOriginResource(url)) return true;
           try {
@@ -443,20 +495,20 @@ export const useUrlPlayback = ({
           ? createPublishingHlsPlaylistLoader(
             HlsCtor.DefaultConfig.loader as Parameters<typeof createPublishingHlsPlaylistLoader>[0],
             hlsSegmentStore,
-            hlsPeerMode === 'peer' ? hlsPeerTransport ?? undefined : undefined,
-            hlsPeerMode === 'peer' ? canLoadOrigin : undefined,
+            activePeerMode === 'peer' ? hlsPeerTransport ?? undefined : undefined,
+            activePeerMode === 'peer' ? canLoadOrigin : undefined,
           )
           : undefined;
-        const peerFragmentLoader = hlsPeerMode && hlsPeerTransport
+        const peerFragmentLoader = activePeerMode && hlsPeerTransport
           ? createPeerHlsFragmentLoader({
-            mode: hlsPeerMode,
+            mode: activePeerMode,
             transport: hlsPeerTransport,
             store: hlsSegmentStore ?? new HlsSegmentStore({ retentionSeconds: 30 }),
             originLoader: HlsCtor.DefaultConfig.loader as unknown as Parameters<
               typeof createPeerHlsFragmentLoader
             >[0]['originLoader'],
             onTransportChange: setActiveHlsTransport,
-            canLoadOrigin: hlsPeerMode === 'peer' ? canLoadOrigin : undefined,
+            canLoadOrigin: activePeerMode === 'peer' ? canLoadOrigin : undefined,
             preparedPlaybackReserve: url => {
               if (!isPreparedNextFragmentPrefetchEnabled()
                 || !preparedPlayback || cancelled || hlsRef.current !== hls || video.paused || video.seeking
@@ -474,14 +526,14 @@ export const useUrlPlayback = ({
             },
           })
           : undefined;
-        const forwardBufferSeconds = preparedPlayback && isPreparedNextFragmentPrefetchEnabled() ? 60 : hlsPeerMode ? 45 : 30;
+        const forwardBufferSeconds = preparedPlayback && isPreparedNextFragmentPrefetchEnabled() ? 60 : activePeerMode ? 45 : 30;
         const hls = new HlsCtor({
-          capLevelToPlayerSize: !hlsPeerMode,
+          capLevelToPlayerSize: !activePeerMode,
           enableWorker: true,
           maxBufferLength: forwardBufferSeconds,
-          maxMaxBufferLength: hlsPeerMode ? 90 : 60,
+          maxMaxBufferLength: activePeerMode ? 90 : 60,
           startPosition: Math.max(0, playbackPositionMsRef.current / 1_000),
-          ...(hlsPeerMode ? { startLevel: 0 } : {}),
+          ...(activePeerMode ? { startLevel: 0 } : {}),
           ...(peerFragmentLoader ? { fLoader: peerFragmentLoader } : {}),
           ...(playlistLoader ? { pLoader: playlistLoader } : {}),
         });
@@ -499,7 +551,7 @@ export const useUrlPlayback = ({
           if (cancelled || hlsRef.current !== hls || !hlsSegmentStore) return;
           for (const frag of fragments) {
             for (const item of [frag.initSegment, frag]) {
-              if (!item?.url || (hlsPeerMode === 'peer' && !canLoadOrigin(item.url))) continue;
+              if (!item?.url || (activePeerMode === 'peer' && !canLoadOrigin(item.url))) continue;
               const request = createHlsSegmentRequest({
                 url: item.url,
                 rangeStart: item.byteRangeStartOffset,
@@ -551,7 +603,7 @@ export const useUrlPlayback = ({
           return null;
         };
         const warmFragments = (details: import('hls.js').LevelDetails | undefined) => {
-          if (cancelled || hlsRef.current !== hls || !details || details.live || !hlsSegmentStore || !hlsPeerMode || prefetch) return;
+          if (cancelled || hlsRef.current !== hls || !details || details.live || !hlsSegmentStore || !activePeerMode || prefetch) return;
           const position = urlHasOpenedRef.current ? video.currentTime : playbackPositionMsRef.current / 1_000;
           const bufferedThrough = sampleContiguousBufferedThrough();
           const sharedFixed = hlsSegmentStore.isFixedSeedSharedPrefetch();
@@ -569,7 +621,7 @@ export const useUrlPlayback = ({
                 });
                 return isFixedSeedSharedPrefetchFragmentHandled({
                   ownership,
-                  canLoadOrigin: hlsPeerMode !== 'peer' || canLoadOrigin(fragment.url),
+                  canLoadOrigin: activePeerMode !== 'peer' || canLoadOrigin(fragment.url),
                   alreadyQueued: hlsSegmentStore.hasFragmentOrOriginJob(request.key),
                 });
               },
@@ -584,7 +636,7 @@ export const useUrlPlayback = ({
             : details.fragments.flatMap(fragment => {
               if (typeof fragment.sn !== 'number' || fragment.start <= position + 1 || fragment.start >= position + 45
                 || hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) !== 'local'
-                || (hlsPeerMode === 'peer' && !canLoadOrigin(fragment.url))) return [];
+                || (activePeerMode === 'peer' && !canLoadOrigin(fragment.url))) return [];
               const request = createHlsSegmentRequest({
                 url: fragment.url,
                 rangeStart: fragment.byteRangeStartOffset,
@@ -645,7 +697,7 @@ export const useUrlPlayback = ({
             || !loadingFrag
             || !hlsSegmentStore
             || !hlsPeerTransport
-            || !hlsPeerMode
+            || !activePeerMode
             || nextFragPrefetch
             || video.seeking
             || !urlHasOpenedRef.current
@@ -671,7 +723,7 @@ export const useUrlPlayback = ({
             next,
             cooperativeOrigin: ownership,
           })) return;
-          if (!next || (hlsPeerMode === 'peer' && !canLoadOrigin(next.url))) return;
+          if (!next || (activePeerMode === 'peer' && !canLoadOrigin(next.url))) return;
           const request = createHlsSegmentRequest({
             url: next.url,
             rangeStart: next.rangeStart,
@@ -732,7 +784,7 @@ export const useUrlPlayback = ({
             return;
           }
           const details = hls.levels[hls.loadLevel]?.details ?? hls.latestLevelDetails ?? undefined;
-          if (!details || details.live || !hlsPeerMode) return;
+          if (!details || details.live || !activePeerMode) return;
           const tip = selectFixedSeedContiguousTipAdmissionFragment(details.fragments, {
             playheadSeconds,
             bufferedThroughSeconds: bufferedThrough,
@@ -745,7 +797,7 @@ export const useUrlPlayback = ({
               });
               return isFixedSeedSharedPrefetchFragmentHandled({
                 ownership,
-                canLoadOrigin: hlsPeerMode !== 'peer' || canLoadOrigin(fragment.url),
+                canLoadOrigin: activePeerMode !== 'peer' || canLoadOrigin(fragment.url),
                 alreadyQueued: Boolean(hlsSegmentStore.get(request.key)),
               });
             },
@@ -760,7 +812,7 @@ export const useUrlPlayback = ({
           });
           if (hlsSegmentStore.get(request.key)) return;
           if (ownership === 'local') {
-            if (hlsPeerMode === 'peer' && !canLoadOrigin(tip.url)) return;
+            if (activePeerMode === 'peer' && !canLoadOrigin(tip.url)) return;
             const job = new AbortController();
             tipAdmissionInFlight = job;
             void Promise.resolve(hlsSegmentStore.provide(request.key, {
@@ -805,8 +857,8 @@ export const useUrlPlayback = ({
           const preparedVerify = hlsPeerTransport?.wantsPreparedRecipeVerification?.() === true;
           if (!hlsSegmentStore || verifyingPlaylists || performance.now() < nextVerificationAt) return;
           if (!preparedVerify) {
-            if (hlsPeerMode !== 'peer' || hlsPeerTransport?.cooperativeOrigin?.(0) !== 'local') return;
-          } else if (!hlsPeerMode) {
+            if (activePeerMode !== 'peer' || hlsPeerTransport?.cooperativeOrigin?.(0) !== 'local') return;
+          } else if (!activePeerMode) {
             return;
           }
           const item = hls.levels[level];
@@ -1076,10 +1128,10 @@ export const useUrlPlayback = ({
         clearPlaybackVariantOptions();
       };
     }
-    if (hlsPeerMode && hlsPeerTransport) {
+    if (peerModeForSession && hlsPeerTransport) {
       video.removeAttribute('src');
       video.load();
-      void loadWithHlsFallback(`p2p-${hlsPeerMode}`);
+      void loadWithHlsFallback(`p2p-${peerModeForSession}`);
       return () => {
         cancelled = true;
         cleanupHlsPlayer();
@@ -1146,7 +1198,8 @@ export const useUrlPlayback = ({
     cleanupHlsPlayer,
     applyPlaybackToUrlVideo,
     isPlaybackPausedRef,
-    hlsPeerMode,
+    // Prepared sessions latch peer mode; key stays stable. Non-prepared remounts on live mode.
+    peerModeEffectKey,
     hlsPeerTransport,
     hlsSegmentStore,
     preparedPlaybackUrl,
