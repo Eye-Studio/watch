@@ -55,6 +55,12 @@ import {
   resolvePreparedOrdinalOrigin,
 } from './media/preparedOrdinalOwnership';
 import { isPreparedOriginPackageSegment } from './media/preparedOriginRange';
+import {
+  buildUrlDurationAdvisorySync,
+  resolvePlaybackAnchor,
+  shouldHoldUrlSeek,
+  type PendingUrlSeek,
+} from './media/urlPlaybackSync';
 import { type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
@@ -555,6 +561,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const playbackLabelRef = useRef<HTMLParagraphElement | null>(null);
   const playbackSliderRef = useRef<HTMLInputElement | null>(null);
   const isSliderDraggingRef = useRef(false);
+  const pendingUrlSeekRef = useRef<PendingUrlSeek | null>(null);
   const playbackPositionMsRef = useRef(0);
   const playbackDurationMsRef = useRef(0);
   const playbackAnchorStartedAtMsRef = useRef<number | null>(null);
@@ -1117,6 +1124,11 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   }, [showVideoAdjustOsd]);
 
   const renderPlaybackUi = useCallback((positionMs: number) => {
+    const pending = pendingUrlSeekRef.current;
+    if (pending && !shouldHoldUrlSeek(pending, performance.now())) pendingUrlSeekRef.current = null;
+    if (pendingUrlSeekRef.current && !isSliderDraggingRef.current) {
+      positionMs = pendingUrlSeekRef.current.targetMs;
+    }
     const durationMs = playbackDurationMsRef.current > 0
       ? playbackDurationMsRef.current
       : Math.max(0, positionMs);
@@ -1295,6 +1307,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       urlLoaderShowTimerRef.current = null;
     }
     isSliderDraggingRef.current = false;
+    pendingUrlSeekRef.current = null;
     roomPeerStartupRef.current = null;
     sourceSeedRef.current = null;
     activeMovieSeedRef.current = undefined;
@@ -1362,9 +1375,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       paused?: boolean;
       anchorStartedAtMs?: number | null;
       anchorPositionMs?: number | null;
-    }) => {
+    }, exactUrlSeek = false) => {
       const paused = playback?.paused ?? true;
       const basePosition = Math.max(0, playback?.positionMs ?? 0);
+      pendingUrlSeekRef.current = exactUrlSeek
+        ? { targetMs: basePosition, expiresAt: performance.now() + 8_000, acknowledged: true }
+        : null;
       isPlaybackPausedRef.current = paused;
       playbackPositionMsRef.current = basePosition;
       setIsPlaybackPaused(paused);
@@ -1378,15 +1394,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         return;
       }
 
-      const anchorStartedAtMs =
-        typeof playback?.anchorStartedAtMs === 'number'
-          ? playback.anchorStartedAtMs
-          : Date.now();
-      const anchorPositionMs =
-        typeof playback?.anchorPositionMs === 'number'
-          ? Math.max(0, playback.anchorPositionMs)
-          : basePosition;
-      const livePositionMs = Math.max(0, anchorPositionMs + (Date.now() - anchorStartedAtMs));
+      const { startedAtMs: anchorStartedAtMs, positionMs: anchorPositionMs, livePositionMs } =
+        resolvePlaybackAnchor({ ...playback, positionMs: basePosition }, Date.now(), exactUrlSeek);
 
       playbackAnchorStartedAtMsRef.current = anchorStartedAtMs;
       playbackAnchorPositionMsRef.current = anchorPositionMs;
@@ -1426,6 +1435,22 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     }
     return Math.max(0, playbackPositionMsRef.current);
   }, []);
+
+  /** URL metadata/durationchange: advisory duration only, never DOM currentTime≈0. */
+  const emitUrlDurationAdvisory = useCallback(
+    (durationMs: number) => {
+      if (!roomId || sourceType !== 'url') return;
+      const payload = buildUrlDurationAdvisorySync({
+        roomId,
+        canonicalPaused: isPlaybackPausedRef.current,
+        canonicalPositionMs: getLivePlaybackPositionMs(),
+        durationMs,
+      });
+      if (!payload) return;
+      socketRef.current?.emit('sync:state', payload);
+    },
+    [getLivePlaybackPositionMs, roomId, sourceType],
+  );
 
   useEffect(() => {
     if (
@@ -1694,6 +1719,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       }
 
       if (sourceType === 'url' && action === 'seek') {
+        pendingUrlSeekRef.current = {
+          targetMs: nextPositionMs,
+          expiresAt: performance.now() + 8_000,
+          acknowledged: false,
+        };
+        renderPlaybackUi(nextPositionMs);
         setUrlLoaderVisibility(true, 'Buffering video...', 0);
       }
 
@@ -1710,6 +1741,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       canTransport,
       getLivePlaybackPositionMs,
       playbackDurationMs,
+      renderPlaybackUi,
       roomId,
       setUrlLoaderVisibility,
       sourcePublisherSocketId,
@@ -1992,12 +2024,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     if (!roomId || sourceType !== 'url' || !sourceMediaUrl || isPlaybackPaused) return;
 
     const emitInitialSync = () => {
-      emitSyncState(false, Math.max(0, playbackPositionMsRef.current), playbackDurationMsRef.current);
+      // Duration advisory only — never seed authority from a remounted DOM clock.
+      emitUrlDurationAdvisory(playbackDurationMsRef.current);
       pendingUrlStartupSyncRef.current = false;
     };
 
     window.setTimeout(emitInitialSync, 0);
-  }, [emitSyncState, isPlaybackPaused, roomId, sourceMediaUrl, sourceType]);
+  }, [emitUrlDurationAdvisory, isPlaybackPaused, roomId, sourceMediaUrl, sourceType]);
 
   useSocketLifecycle({
     enabled: true,
@@ -2727,7 +2760,8 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
-                  if (nextMs > 0) emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
+                  // Canonical room clock — never emit unready DOM currentTime≈0 via sync:state.
+                  if (nextMs > 0) emitUrlDurationAdvisory(nextMs);
                   updateBufferedPlayback(event.currentTarget);
                   if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current) {
                     void tryAutoplayUrlVideo(event.currentTarget);
@@ -2738,7 +2772,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                     ? Math.max(0, event.currentTarget.duration * 1000)
                     : 0;
                   updatePlaybackDuration(nextMs, true);
-                  if (nextMs > 0) emitSyncState(isPlaybackPausedRef.current, event.currentTarget.currentTime * 1000, nextMs);
+                  if (nextMs > 0) emitUrlDurationAdvisory(nextMs);
                 }}
                 onLoadedData={(event: React.SyntheticEvent<HTMLVideoElement>) => {
                   logUrlPlaybackDebug('video:event:loadeddata');
@@ -2797,8 +2831,12 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
                   logUrlPlaybackDebug('video:event:timeupdate');
                   const video = event.currentTarget;
                   const nextPositionMs = Math.max(0, Math.round(video.currentTime * 1000));
-                  playbackPositionMsRef.current = nextPositionMs;
-                  renderPlaybackUi(nextPositionMs);
+                  const pending = pendingUrlSeekRef.current;
+                  if (!shouldHoldUrlSeek(pending, performance.now(), { positionMs: nextPositionMs, seeking: video.seeking })) {
+                    pendingUrlSeekRef.current = null;
+                    playbackPositionMsRef.current = nextPositionMs;
+                    renderPlaybackUi(nextPositionMs);
+                  }
                   const nextDurationMs = Number.isFinite(video.duration)
                     ? Math.max(0, Math.round(video.duration * 1000))
                     : 0;

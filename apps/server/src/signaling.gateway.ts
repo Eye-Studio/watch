@@ -1271,11 +1271,15 @@ export class SignalingGateway {
     }
 
     const now = Date.now();
+    // Seek preserves the existing paused flag. Play/pause set it explicitly.
+    // Without this, a paused organizer seek (sampler seed-paused-at / warm load)
+    // broadcasts paused:false and the web client autoplays past the seek target.
+    const nextPaused = action === 'seek' ? room.playback.paused : action === 'pause';
     const updatedRoom = await this.cinemaRooms.updatePlayback(payload.roomId, {
       positionMs: nextPosition,
-      paused: action === 'pause',
-      anchorStartedAtMs: action === 'pause' ? null : now,
-      anchorPositionMs: action === 'pause' ? null : nextPosition,
+      paused: nextPaused,
+      anchorStartedAtMs: nextPaused ? null : now,
+      anchorPositionMs: nextPaused ? null : nextPosition,
     });
     if (!updatedRoom) {
       this.emitError(client, 'ROOM_NOT_FOUND', 'Room not found');
@@ -1345,6 +1349,15 @@ export class SignalingGateway {
       room.source.publisherSocketId &&
       room.source.publisherSocketId !== client.id
     ) {
+      return;
+    }
+
+    // URL sync:state is duration/advisory only. Explicit media:* remain authoritative.
+    // Remount/warm-load DOM clocks must never rewrite paused/anchors (seed-paused-at).
+    if (room.source.sourceType === 'url') {
+      if (typeof payload.durationMs === 'number' && payload.durationMs > 0) {
+        await this.cinemaRooms.updateSourceDuration(payload.roomId, payload.durationMs);
+      }
       return;
     }
 

@@ -315,14 +315,14 @@ export const useUrlPlayback = ({
     }
   }, []);
 
-  const applyPlaybackToUrlVideo = useCallback((positionMs: number, paused: boolean) => {
+  const applyPlaybackToUrlVideo = useCallback((positionMs: number, paused: boolean, exactSeek = false) => {
     const video = urlVideoRef.current;
     if (!video) return;
     const nextTimeSec = Math.max(0, positionMs / 1000);
     const currentTimeSec = Number.isFinite(video.currentTime) ? video.currentTime : 0;
     const seekDeltaSec = Math.abs(currentTimeSec - nextTimeSec);
 
-    if (paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || seekDeltaSec > 1.2) {
+    if (exactSeek || paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || seekDeltaSec > 1.2) {
       try {
         video.currentTime = nextTimeSec;
       } catch {

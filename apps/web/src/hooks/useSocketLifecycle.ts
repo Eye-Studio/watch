@@ -62,8 +62,8 @@ interface UseSocketLifecycleOptions {
     paused?: boolean;
     anchorStartedAtMs?: number | null;
     anchorPositionMs?: number | null;
-  }) => void;
-  applyPlaybackToUrlVideo: (positionMs: number, paused: boolean) => void;
+  }, exactUrlSeek?: boolean) => void;
+  applyPlaybackToUrlVideo: (positionMs: number, paused: boolean, exactSeek?: boolean) => void;
   updatePlaybackDuration: (durationMs?: number | null, preserveOnZero?: boolean) => void;
   setStatus: (value: string) => void;
   setErrorText: (value: string | null) => void;
@@ -516,11 +516,12 @@ export const useSocketLifecycle = ({
       } else {
         updatePlaybackDuration(payload.source.durationMs, true);
       }
-      applyPlaybackSnapshot(payload.playback);
+      const exactUrlSeek = payload.source.sourceType === 'url' && payload.action === 'seek';
+      applyPlaybackSnapshot(payload.playback, exactUrlSeek);
 
       // Same canonical + prepared snapshot: seek/play in place. Revision/path change remounts via load effect.
       if (payload.source.sourceType === 'url' && payload.source.mediaUrl && sameUrlSource) {
-        applyPlaybackToUrlVideo(payload.playback.positionMs, payload.playback.paused);
+        applyPlaybackToUrlVideo(payload.playback.positionMs, payload.playback.paused, exactUrlSeek);
       }
 
       if (payload.source.sourceType === 'webrtc_file' && localVideoRef.current) {
