@@ -1,0 +1,497 @@
+import assert from 'node:assert/strict';
+import { describe, expect, it } from 'vitest';
+import {
+  buildPreparedOwnerRoster,
+  createPreparedSplitReadyEpoch,
+  isPreparedFixedSeedEpoch,
+  isPreparedFixedSeedV2Epoch,
+  isPreparedMediaOrdinal,
+  isPreparedReadyEpoch,
+  isPreparedSplitFragmentEligible,
+  PREPARED_FIXED_SEED_EPOCH_PREFIX,
+  PREPARED_FIXED_SEED_V1_EPOCH_PREFIX,
+  isPreparedParitySuspensionMissReason,
+  preparedSplitBlocksLocalDirect,
+  resolvePreparedOrdinalOrigin,
+  selectPreparedOrdinalOwner,
+} from '../src/media/preparedOrdinalOwnership';
+
+const ROOM = 'roomABCD';
+const PATH = '/api/prepared-renditions/roomABCD/pkg_opaque/3/index.m3u8';
+
+describe('prepared split ready epoch', () => {
+  it('builds a stable opaque epoch without embedding a raw media URL shape', () => {
+    const a = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    });
+    const b = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    });
+    expect(a).toEqual(b);
+    expect(a).toMatch(/^[a-f0-9]{64}$/);
+    expect(isPreparedReadyEpoch(a)).toBe(true);
+    expect(isPreparedFixedSeedEpoch(a)).toBe(false);
+    expect(a).not.toContain('http');
+    expect(a).not.toContain(PATH);
+  });
+
+  it('opt-in fixed-seed prefixes the same body so mixed peers cannot mutual-match', () => {
+    const alternating = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    })!;
+    const fixed = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      fixedSeed: true,
+    })!;
+    expect(fixed).toBe(`${PREPARED_FIXED_SEED_EPOCH_PREFIX}${alternating}`);
+    expect(isPreparedReadyEpoch(fixed)).toBe(true);
+    expect(isPreparedFixedSeedEpoch(fixed)).toBe(true);
+    expect(isPreparedFixedSeedV2Epoch(fixed)).toBe(true);
+    expect(fixed).not.toEqual(alternating);
+    // Legacy v1 remains a valid ready epoch shape but never equals v2.
+    const legacyV1 = `${PREPARED_FIXED_SEED_V1_EPOCH_PREFIX}${alternating}`;
+    expect(isPreparedReadyEpoch(legacyV1)).toBe(true);
+    expect(isPreparedFixedSeedEpoch(legacyV1)).toBe(true);
+    expect(isPreparedFixedSeedV2Epoch(legacyV1)).toBe(false);
+    expect(legacyV1).not.toEqual(fixed);
+  });
+
+  it('rejects undefined / incomplete prepared scope', () => {
+    expect(createPreparedSplitReadyEpoch({
+      roomId: '',
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    })).toBeNull();
+    expect(createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: '',
+      renditionRevision: 3,
+    })).toBeNull();
+    expect(createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 0,
+    })).toBeNull();
+    expect(createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: 'https://cdn.example/seg.m4s',
+      renditionRevision: 3,
+    })).toBeNull();
+  });
+});
+
+describe('prepared owner roster', () => {
+  it('requires exactly two distinct sorted socket identities', () => {
+    expect(buildPreparedOwnerRoster(['b', 'a'])).toEqual(['a', 'b']);
+    expect(buildPreparedOwnerRoster(['a', 'a', 'b'])).toEqual(['a', 'b']);
+    expect(buildPreparedOwnerRoster(['a'])).toBeNull();
+    expect(buildPreparedOwnerRoster(['a', 'b', 'c'])).toBeNull();
+    expect(buildPreparedOwnerRoster([])).toBeNull();
+    expect(buildPreparedOwnerRoster(['', 'a'])).toEqual(null);
+  });
+});
+
+describe('prepared ordinal parity ownership', () => {
+  const roster = buildPreparedOwnerRoster(['seed-z', 'viewer-a'])!;
+
+  it('assigns even/odd media ordinals symmetrically from stable slots by default', () => {
+    expect(roster).toEqual(['seed-z', 'viewer-a']);
+    // Lexicographic slots: seed-z → even, viewer-a → odd.
+    expect(selectPreparedOrdinalOwner(roster, 0)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 1)).toBe('viewer-a');
+    expect(selectPreparedOrdinalOwner(roster, 2)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 3)).toBe('viewer-a');
+  });
+
+  it('fixed-seed v2 without preferredOwner still binds both ordinals to lexical slot0', () => {
+    const fixedEpoch = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      fixedSeed: true,
+    })!;
+    expect(selectPreparedOrdinalOwner(roster, 0, fixedEpoch)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 1, fixedEpoch)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 2, fixedEpoch)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 3, fixedEpoch)).toBe('seed-z');
+
+    const signedIn = [...roster];
+    for (const ordinal of [0, 1] as const) {
+      const onViewer = resolvePreparedOrdinalOrigin({
+        localId: 'viewer-a',
+        signedInSocketIds: signedIn,
+        ordinal,
+        readyEpoch: fixedEpoch,
+        readyPeerIds: ['seed-z'],
+        mediaEligible: true,
+      });
+      const onSeed = resolvePreparedOrdinalOrigin({
+        localId: 'seed-z',
+        signedInSocketIds: signedIn,
+        ordinal,
+        readyEpoch: fixedEpoch,
+        readyPeerIds: ['viewer-a'],
+        mediaEligible: true,
+      });
+      expect(onViewer).toMatchObject({ owner: 'seed-z', role: 'remote', roster });
+      expect(onSeed).toMatchObject({ owner: 'seed-z', role: 'local', roster });
+    }
+  });
+
+  it('fixed-seed v2 prefers classic seed over reverse-lexical slot0 on both sides', () => {
+    // Entrant socket sorts first; classic organizer seed sorts second.
+    const organizer = 'zzz-host';
+    const entrant = 'aaa-guest';
+    const reverseRoster = buildPreparedOwnerRoster([organizer, entrant])!;
+    expect(reverseRoster).toEqual([entrant, organizer]);
+    const fixedEpoch = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      fixedSeed: true,
+    })!;
+    expect(selectPreparedOrdinalOwner(reverseRoster, 0, fixedEpoch)).toBe(entrant);
+    expect(selectPreparedOrdinalOwner(reverseRoster, 0, fixedEpoch, organizer)).toBe(organizer);
+    expect(selectPreparedOrdinalOwner(reverseRoster, 1, fixedEpoch, organizer)).toBe(organizer);
+
+    const signedIn = [organizer, entrant];
+    for (const ordinal of [0, 1, 2, 3] as const) {
+      const onHost = resolvePreparedOrdinalOrigin({
+        localId: organizer,
+        signedInSocketIds: signedIn,
+        ordinal,
+        readyEpoch: fixedEpoch,
+        readyPeerIds: [entrant],
+        mediaEligible: true,
+        preferredOwnerId: organizer,
+      });
+      const onGuest = resolvePreparedOrdinalOrigin({
+        localId: entrant,
+        signedInSocketIds: signedIn,
+        ordinal,
+        readyEpoch: fixedEpoch,
+        readyPeerIds: [organizer],
+        mediaEligible: true,
+        preferredOwnerId: organizer,
+      });
+      expect(onHost).toMatchObject({ owner: organizer, role: 'local', roster: reverseRoster });
+      expect(onGuest).toMatchObject({ owner: organizer, role: 'remote', roster: reverseRoster });
+    }
+  });
+
+  it('fixed-seed v2 falls back to lexical slot0 after preferred owner departs', () => {
+    const organizer = 'zzz-host';
+    const entrant = 'aaa-guest';
+    const remaining = 'mmm-stay';
+    // After organizer leaves, roster is entrant + remaining; preferred is absent.
+    const afterDeparture = buildPreparedOwnerRoster([entrant, remaining])!;
+    expect(afterDeparture).toEqual([entrant, remaining]);
+    const fixedEpoch = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      fixedSeed: true,
+    })!;
+    expect(selectPreparedOrdinalOwner(afterDeparture, 0, fixedEpoch, organizer)).toBe(entrant);
+    expect(selectPreparedOrdinalOwner(afterDeparture, 1, fixedEpoch, organizer)).toBe(entrant);
+
+    const onEntrant = resolvePreparedOrdinalOrigin({
+      localId: entrant,
+      signedInSocketIds: [entrant, remaining],
+      ordinal: 0,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: [remaining],
+      mediaEligible: true,
+      preferredOwnerId: organizer,
+    });
+    const onRemaining = resolvePreparedOrdinalOrigin({
+      localId: remaining,
+      signedInSocketIds: [entrant, remaining],
+      ordinal: 1,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: [entrant],
+      mediaEligible: true,
+      preferredOwnerId: organizer,
+    });
+    expect(onEntrant).toMatchObject({ owner: entrant, role: 'local', roster: afterDeparture });
+    expect(onRemaining).toMatchObject({ owner: entrant, role: 'remote', roster: afterDeparture });
+  });
+
+  it('legacy fixed-seed-v1 ignores preferredOwnerId (Android lexical contract)', () => {
+    const organizer = 'zzz-host';
+    const entrant = 'aaa-guest';
+    const reverseRoster = buildPreparedOwnerRoster([organizer, entrant])!;
+    const body = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    })!;
+    const legacyV1 = `${PREPARED_FIXED_SEED_V1_EPOCH_PREFIX}${body}`;
+    expect(selectPreparedOrdinalOwner(reverseRoster, 0, legacyV1, organizer)).toBe(entrant);
+    expect(resolvePreparedOrdinalOrigin({
+      localId: organizer,
+      signedInSocketIds: [organizer, entrant],
+      ordinal: 0,
+      readyEpoch: legacyV1,
+      readyPeerIds: [entrant],
+      mediaEligible: true,
+      preferredOwnerId: organizer,
+    })).toMatchObject({ owner: entrant, role: 'remote' });
+  });
+
+  it('mirrors local/remote roles for the same roster on both sides', () => {
+    const epoch = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    })!;
+    const signedIn = [...roster];
+    const evenOnViewer = resolvePreparedOrdinalOrigin({
+      localId: 'viewer-a',
+      signedInSocketIds: signedIn,
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: ['seed-z'],
+      mediaEligible: true,
+    });
+    const evenOnSeed = resolvePreparedOrdinalOrigin({
+      localId: 'seed-z',
+      signedInSocketIds: signedIn,
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: ['viewer-a'],
+      mediaEligible: true,
+    });
+    expect(evenOnViewer).toMatchObject({ owner: 'seed-z', role: 'remote' });
+    expect(evenOnSeed).toMatchObject({ owner: 'seed-z', role: 'local' });
+
+    const oddOnViewer = resolvePreparedOrdinalOrigin({
+      localId: 'viewer-a',
+      signedInSocketIds: signedIn,
+      ordinal: 1,
+      readyEpoch: epoch,
+      readyPeerIds: ['seed-z'],
+      mediaEligible: true,
+    });
+    const oddOnSeed = resolvePreparedOrdinalOrigin({
+      localId: 'seed-z',
+      signedInSocketIds: signedIn,
+      ordinal: 1,
+      readyEpoch: epoch,
+      readyPeerIds: ['viewer-a'],
+      mediaEligible: true,
+    });
+    expect(oddOnViewer).toMatchObject({ owner: 'viewer-a', role: 'local' });
+    expect(oddOnSeed).toMatchObject({ owner: 'viewer-a', role: 'remote' });
+  });
+
+  it('rejects non-media ordinals used for init / bootstrap paths', () => {
+    expect(isPreparedMediaOrdinal(-1)).toBe(false);
+    expect(isPreparedMediaOrdinal(1.5)).toBe(false);
+    assert.throws(() => selectPreparedOrdinalOwner(roster, -1), /non-negative media ordinal/);
+    expect(isPreparedSplitFragmentEligible({
+      ordinal: 0,
+      isInitializationSegment: true,
+      samePackageMediaFragment: true,
+    })).toBe(false);
+    expect(isPreparedSplitFragmentEligible({
+      ordinal: 0,
+      live: true,
+      samePackageMediaFragment: true,
+    })).toBe(false);
+    expect(isPreparedSplitFragmentEligible({
+      ordinal: 0,
+      samePackageMediaFragment: false,
+    })).toBe(false);
+    expect(isPreparedSplitFragmentEligible({
+      ordinal: 4,
+      samePackageMediaFragment: true,
+    })).toBe(true);
+  });
+});
+
+describe('prepared split readiness gates', () => {
+  const roster = ['alpha', 'beta'] as const;
+  const epoch = createPreparedSplitReadyEpoch({
+    roomId: ROOM,
+    playbackMediaUrl: PATH,
+    renditionRevision: 3,
+  })!;
+  const otherEpoch = createPreparedSplitReadyEpoch({
+    roomId: ROOM,
+    playbackMediaUrl: PATH,
+    renditionRevision: 4,
+  })!;
+
+  it('activates only with exactly two roster identities and matching readiness', () => {
+    const plan = resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 2,
+      readyEpoch: epoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    });
+    expect(plan).toMatchObject({ owner: 'alpha', role: 'local', roster: ['alpha', 'beta'] });
+  });
+
+  it('falls back when readiness is mismatched, missing, or legacy-undefined', () => {
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: [],
+      mediaEligible: true,
+    })).toBeNull();
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: null,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toBeNull();
+    // Peer still advertising a different epoch → transport yields no ready peers.
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: otherEpoch,
+      readyPeerIds: [],
+      mediaEligible: true,
+    })).toBeNull();
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: false,
+    })).toBeNull();
+  });
+
+  it('exact epoch equality protects mixed fixed-seed vs alternating negotiation', () => {
+    const fixedEpoch = `${PREPARED_FIXED_SEED_EPOCH_PREFIX}${epoch}`;
+    const legacyV1 = `${PREPARED_FIXED_SEED_V1_EPOCH_PREFIX}${epoch}`;
+    // Local fixed-seed looking for peers on the fixed epoch: alternating peer is absent.
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: [],
+      mediaEligible: true,
+    })).toBeNull();
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 1,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: [],
+      mediaEligible: true,
+    })).toBeNull();
+    // Mutual fixed-seed still activates for both ordinals on slot0.
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toMatchObject({ owner: 'alpha', role: 'local' });
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 1,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toMatchObject({ owner: 'alpha', role: 'local' });
+    // v2 local vs Android lab v1 peer: exact inequality → no ready peers → null (no unilateral election).
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: fixedEpoch,
+      readyPeerIds: [], // availablePreparedSplitPeers requires ==
+      mediaEligible: true,
+      preferredOwnerId: 'beta',
+    })).toBeNull();
+    expect(legacyV1).not.toEqual(fixedEpoch);
+    // Default alternating path unchanged when both advertise the bare epoch.
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 1,
+      readyEpoch: epoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toMatchObject({ owner: 'beta', role: 'remote' });
+  });
+
+  it('falls back on roster size changes and foreign ready peers (reconnect / rollover)', () => {
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: ['alpha'],
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toBeNull();
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: ['alpha', 'beta', 'gamma'],
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toBeNull();
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: epoch,
+      readyPeerIds: ['beta', 'gamma'],
+      mediaEligible: true,
+    })).toBeNull();
+  });
+});
+
+describe('prepared split Direct bypass gate', () => {
+  it('never blocks legacy/mismatch null plans (ordinary Direct recovery)', () => {
+    expect(preparedSplitBlocksLocalDirect({ role: null, remoteRequestCouldBeAdmitted: true })).toBe(false);
+    expect(preparedSplitBlocksLocalDirect({ role: null, remoteRequestCouldBeAdmitted: false })).toBe(false);
+  });
+
+  it('blocks parallel Direct for local owners and for live remote plans after a finished miss', () => {
+    expect(preparedSplitBlocksLocalDirect({ role: 'local', remoteRequestCouldBeAdmitted: false })).toBe(true);
+    expect(preparedSplitBlocksLocalDirect({ role: 'local', remoteRequestCouldBeAdmitted: true })).toBe(true);
+    // Fixed-seed sole-CDN: remote miss must not open follower Direct while mutual ready.
+    expect(preparedSplitBlocksLocalDirect({ role: 'remote', remoteRequestCouldBeAdmitted: false })).toBe(true);
+    expect(preparedSplitBlocksLocalDirect({ role: 'remote', remoteRequestCouldBeAdmitted: true })).toBe(true);
+  });
+
+  it('authority uncertainty always blocks Direct bypass', () => {
+    expect(preparedSplitBlocksLocalDirect({
+      role: null,
+      remoteRequestCouldBeAdmitted: false,
+      authorityUncertain: true,
+    })).toBe(true);
+  });
+
+  it('recognizes only explicit parity-suspension miss text for Direct recovery', () => {
+    expect(isPreparedParitySuspensionMissReason('Prepared parity suspended')).toBe(true);
+    expect(isPreparedParitySuspensionMissReason('Prepared remote owner timed out')).toBe(false);
+    expect(isPreparedParitySuspensionMissReason('peer miss after lease retire')).toBe(false);
+    expect(isPreparedParitySuspensionMissReason('Cooperative cache miss')).toBe(false);
+  });
+});

@@ -38,13 +38,23 @@ import { useLocalMediaPublishing } from './hooks/useLocalMediaPublishing';
 import { useRoomActions } from './hooks/useRoomActions';
 import { useSocketLifecycle } from './hooks/useSocketLifecycle';
 import { useUrlPlayback } from './hooks/useUrlPlayback';
-import { HlsSegmentStore, type HlsPeerTransport } from './media/p2pHls';
+import {
+  admitPreparedParityOrigin,
+  HlsSegmentStore,
+  selectMovieOrigin,
+  type HlsPeerTransport,
+} from './media/p2pHls';
 import { p2pLog } from './media/p2pDebug';
 import {
   effectiveUrlMediaUrl,
   playbackMediaCacheEpoch,
   type PreparedPlaybackDescriptor,
 } from './media/preparedPlayback';
+import {
+  createPreparedSplitReadyEpoch,
+  resolvePreparedOrdinalOrigin,
+} from './media/preparedOrdinalOwnership';
+import { isPreparedOriginPackageSegment } from './media/preparedOriginRange';
 import { type PeerSegmentTransport } from './conference/p2pSegmentTransport';
 import { useUrlLoader } from './hooks/useUrlLoader';
 import { useWebRtcPeers } from './hooks/useWebRtcPeers';
@@ -118,6 +128,11 @@ const getDiscoveryPlaybackPosition = (room: DiscoveryRoom, now: number) => {
   return Math.min(Math.max(0, position), Math.max(0, room.durationMs ?? position));
 };
 
+
+/** Opt-in: prefix preparedReadyEpoch with fixed-seed-v2: and sticky-bind sole owner to classic seed. */
+const PREPARED_FIXED_SEED_ENABLED = import.meta.env.VITE_WATCH_PREPARED_FIXED_SEED === 'true';
+const PREPARED_SPLIT_ENABLED = PREPARED_FIXED_SEED_ENABLED;
+
 const VIEWER_PREFERENCES_KEY = 'watch:viewer-preferences:v1';
 
 const loadViewerPreferences = () => {
@@ -151,8 +166,22 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const urlPlaybackMediaUrlRef = useRef<string | null>(null);
   const sourcePublisherSocketIdRef = useRef<string | null>(null);
   const participantSegmentTransportRef = useRef<PeerSegmentTransport | null>(null);
-  const hlsSegmentStoreRef = useRef(new HlsSegmentStore({ retentionSeconds: 60 }));
+  const roomPeerStartupRef = useRef<{ roomId: string; seed: boolean } | null>(null);
+  const sourceSeedRef = useRef<{ epoch: string; direct: boolean } | null>(null);
+  const activeMovieSeedRef = useRef<string | undefined>(undefined);
+  const peerDiscoveryRef = useRef({ epoch: '', deadline: 0 });
+  const hlsSegmentStoreRef = useRef(new HlsSegmentStore({
+    retentionSeconds: 115,
+    fixedSeedSharedPrefetch: PREPARED_FIXED_SEED_ENABLED,
+  }));
   const hlsPeerCursorRef = useRef(0);
+  const hlsRecipeUrlRef = useRef<string | null>(null);
+  /** Opaque prepared ordinal-split ready epoch for the current source snapshot. */
+  const preparedSplitEpochRef = useRef<string | null>(null);
+  /** Local authenticated manifest validation + recipe register completed for epoch. */
+  const preparedSplitLocalReadyRef = useRef(false);
+  const preparedSplitEnabledRef = useRef(false);
+  const preparedLeaseRef = useRef({ key: '', abort: new AbortController() });
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const urlVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -173,27 +202,166 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const isMobileViewModeClient = useMemo(() => deviceType === 'phone' || deviceType === 'tablet' || isStandalonePwa(), [deviceType]);
   const canScanQr = deviceType === 'phone' || deviceType === 'tablet';
   const initialUserName = useMemo(() => `${deviceType}-${deviceId.slice(-4)}`, [deviceId, deviceType]);
-  const hlsPeerTransport = useMemo<HlsPeerTransport>(() => ({
-    requestSegment: async (request, signal, onPending) => {
-      const transport = participantSegmentTransportRef.current;
-      if (!transport) throw new Error('HLS peer transport is not ready');
-      const channelDeadline = performance.now() + 3_000;
-      while (transport.availablePeers().length === 0) {
-        if (signal.aborted) throw new DOMException('Segment request aborted', 'AbortError');
-        if (performance.now() >= channelDeadline) throw new Error('No web HLS peer is available');
+  const hlsPeerTransport = useMemo<HlsPeerTransport>(() => {
+    const requestFromRoom = async (
+      request: Parameters<HlsPeerTransport['requestSegment']>[0],
+      signal: AbortSignal,
+      onPending?: () => void,
+      recover = false,
+    ) => {
+      const role = roomPeerStartupRef.current;
+      const epoch = peerDiscoveryRef.current;
+      if (!role || (sourceSeedRef.current?.direct && !recover) || !epoch.epoch) {
+        throw new Error('No compatible HLS peer is available');
+      }
+      const sourceBootstrap = request.key.endsWith('|hls-playlist-v1') || request.key.endsWith('|mp4meta-v1');
+      const requestDeadline = performance.now() + 6_000;
+      if (!epoch.deadline) epoch.deadline = performance.now() + 1_500;
+      const handshakeDeadline = sourceBootstrap
+        ? Math.min(requestDeadline, performance.now() + 4_000)
+        : recover ? performance.now() + 1_500 : epoch.deadline;
+      const isCurrent = () => !signal.aborted && peerDiscoveryRef.current === epoch;
+      const hasCompatiblePeer = () => Boolean(participantSegmentTransportRef.current?.availablePeers().length);
+      while (!hasCompatiblePeer() && isCurrent() && performance.now() < handshakeDeadline) {
         await new Promise((resolve) => window.setTimeout(resolve, 100));
       }
+      if (!isCurrent() || !hasCompatiblePeer()) throw new Error('No compatible HLS peer is available');
       const cursor = hlsPeerCursorRef.current;
       hlsPeerCursorRef.current = (hlsPeerCursorRef.current + 1) % Number.MAX_SAFE_INTEGER;
-      // Cache-first mesh, then serial demandFill against hello.demandFill peers.
-      return transport.requestFromPeers(request.key, {
-        signal,
-        cursor,
-        discoveryDeadline: performance.now() + 6_000,
-        onPending,
+      for (const retryDelay of sourceBootstrap ? [0, 200, 450, 900] : [0]) {
+        if (retryDelay > 0) await new Promise((resolve) => window.setTimeout(resolve, retryDelay));
+        if (!isCurrent() || performance.now() >= requestDeadline) break;
+        const transport = participantSegmentTransportRef.current;
+        if (!transport) break;
+        try {
+          return await transport.requestFromPeers(request.key, {
+            signal,
+            cursor,
+            discoveryDeadline: requestDeadline,
+            onPending,
+            cacheOnly: sourceBootstrap,
+          });
+        } catch (error) {
+          if (!sourceBootstrap || !isCurrent()) throw error;
+        }
+      }
+      throw new Error('No compatible HLS peer is available');
+    };
+    const classicCooperativeOwner = () => {
+      const local = socketRef.current?.id;
+      const transport = participantSegmentTransportRef.current;
+      if (!local || !transport || !roomPeerStartupRef.current || !peerDiscoveryRef.current.epoch) return null;
+      const owner = selectMovieOrigin(local, transport.availableCooperativePeers(), activeMovieSeedRef.current);
+      return owner ? { owner, local, transport } : null;
+    };
+    const preparedCooperativeOwner = (ordinal: number, requestUrl?: string) => {
+      if (!preparedSplitEnabledRef.current || !preparedSplitLocalReadyRef.current) return null;
+      const local = socketRef.current?.id;
+      const transport = participantSegmentTransportRef.current;
+      const readyEpoch = preparedSplitEpochRef.current;
+      if (!local || !transport || !readyEpoch || !roomPeerStartupRef.current || !peerDiscoveryRef.current.epoch) {
+        return null;
+      }
+      if (!requestUrl || !isPreparedOriginPackageSegment(requestUrl)) return null;
+      const plan = resolvePreparedOrdinalOrigin({
+        localId: local,
+        signedInSocketIds: [...preparedServePeersRef.current],
+        ordinal,
+        readyEpoch,
+        readyPeerIds: transport.availablePreparedSplitPeers(readyEpoch),
+        mediaEligible: true,
+        preferredOwnerId: activeMovieSeedRef.current,
       });
-    },
-  }), []);
+      return plan ? { owner: plan.owner, local, transport } : null;
+    };
+    const cooperativeOwner = (ordinal?: number, requestUrl?: string) => {
+      if (ordinal != null) {
+        const prepared = preparedCooperativeOwner(ordinal, requestUrl);
+        if (prepared) return prepared;
+      }
+      return classicCooperativeOwner();
+    };
+    return {
+      requestSegment: requestFromRoom,
+      async requestCachedSegment(request, signal) {
+        const transport = participantSegmentTransportRef.current;
+        if (!transport) throw new Error('No movie peer transport');
+        return transport.requestFromPeers(request.key, {
+          signal, cursor: hlsPeerCursorRef.current++, discoveryDeadline: performance.now() + 350, cacheOnly: true,
+        });
+      },
+      recoverSegment: (request, signal) => requestFromRoom(request, signal, undefined, true),
+      cooperativeOrigin: (ordinal, requestUrl) => {
+        const plan = cooperativeOwner(ordinal, requestUrl);
+        return plan ? plan.local === plan.owner ? 'local' : 'remote' : null;
+      },
+      wantsPreparedRecipeVerification: () => (
+        preparedSplitEnabledRef.current && !preparedSplitLocalReadyRef.current && preparedSplitEpochRef.current != null
+      ),
+      notifyPreparedRecipesReady: () => {
+        if (!preparedSplitEnabledRef.current || !preparedSplitEpochRef.current) return;
+        if (preparedSplitLocalReadyRef.current) return;
+        preparedSplitLocalReadyRef.current = true;
+        participantSegmentTransportRef.current?.setPreparedSplitHello({
+          enabled: true,
+          readyEpoch: preparedSplitEpochRef.current,
+        });
+        p2pLog('prepared-split:local-ready', { epoch: preparedSplitEpochRef.current.slice(0, 12) });
+      },
+      hasDirectSolePreparedOwner: () => {
+        const transport = participantSegmentTransportRef.current;
+        const epoch = preparedSplitEpochRef.current;
+        if (!transport || !epoch || !preparedSplitLocalReadyRef.current) return false;
+        const peers = transport.availablePeers();
+        const ready = transport.availablePreparedSplitPeers(epoch);
+        return peers.length === 1 && ready.length === 1 && peers[0] === ready[0];
+      },
+      async requestCooperativeSegment(request, ordinal, signal, options) {
+        const preparedPlan = preparedCooperativeOwner(ordinal, request.url);
+        const plan = preparedPlan ?? classicCooperativeOwner();
+        const preparedEpoch = preparedPlan ? preparedSplitEpochRef.current ?? undefined : undefined;
+        const requestSignal = preparedEpoch
+          ? AbortSignal.any([signal, preparedLeaseRef.current.abort.signal])
+          : signal;
+        if (!plan) {
+          if (options?.cacheOnly) throw new Error('No cached cooperative segment');
+          return requestFromRoom(request, signal);
+        }
+        const epoch = peerDiscoveryRef.current;
+        const cursor = hlsPeerCursorRef.current++;
+        const isCurrent = () => !requestSignal.aborted && peerDiscoveryRef.current === epoch;
+        const requestOwner = async () => {
+          const segment = await plan.transport.requestCooperativeOrigin(
+            plan.owner,
+            request.key,
+            requestSignal,
+            preparedEpoch,
+            preparedEpoch != null ? ordinal : undefined,
+          );
+          if (!isCurrent()) throw new DOMException('Stale movie fragment', 'AbortError');
+          return segment;
+        };
+        const peers = plan.transport.availablePeers();
+        if (options?.skipCache && !options?.cacheOnly) {
+          if (plan.owner === plan.local) throw new Error('Cooperative cache miss');
+          return requestOwner();
+        }
+        if (!options?.cacheOnly && plan.owner !== plan.local && peers.length === 1 && peers[0] === plan.owner) {
+          return requestOwner();
+        }
+        const cacheReplyMs = request.key.includes('|mp4-v1:') && !options?.cacheOnly ? 800 : 350;
+        const cached = await plan.transport.requestFromPeers(request.key, {
+          signal: requestSignal, cursor, discoveryDeadline: performance.now() + cacheReplyMs, cacheOnly: true,
+        }).catch(() => null);
+        if (!isCurrent()) throw new DOMException('Stale movie fragment', 'AbortError');
+        if (cached?.byteLength) return cached;
+        if (options?.cacheOnly || plan.owner === plan.local) {
+          throw new Error('Cooperative cache miss');
+        }
+        return requestOwner();
+      },
+    };
+  }, []);
 
   const getInviteTokenFromUrl = useCallback(() => {
     const params = new URLSearchParams(window.location.search);
@@ -325,6 +493,26 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   const preparedPlayback = authUser?.id ? roomPreparedPlayback : null;
   const preparedServePeersRef = useRef<Set<string>>(new Set());
   preparedServePeersRef.current = new Set(roomMembers.filter(member => member.userId).map(member => member.socketId));
+  const peerDiscoveryEpoch = roomId && roomMemberSocketIds.length
+    ? JSON.stringify([roomId, ...[...roomMemberSocketIds].sort()])
+    : '';
+  if (peerDiscoveryRef.current.epoch !== peerDiscoveryEpoch) {
+    peerDiscoveryRef.current = { epoch: peerDiscoveryEpoch, deadline: 0 };
+  }
+  activeMovieSeedRef.current = roomMembers[0]?.socketId;
+  const sourceSeedEpoch = JSON.stringify([
+    roomId,
+    sourceMediaUrl,
+    currentQueueItemId,
+    preparedPlayback?.renditionRevision ?? 0,
+  ]);
+  if (sourceSeedRef.current?.epoch !== sourceSeedEpoch) {
+    const first = roomMembers[0];
+    sourceSeedRef.current = {
+      epoch: sourceSeedEpoch,
+      direct: first ? first.socketId === socketRef.current?.id : roomPeerStartupRef.current?.seed === true,
+    };
+  }
   const [sourcePublisherSocketId, setSourcePublisherSocketId] = useState<string | null>(null);
   const [playbackDurationMs, setPlaybackDurationMs] = useState(0);
   const [playbackAnchorStartedAtMs, setPlaybackAnchorStartedAtMs] = useState<number | null>(null);
@@ -627,7 +815,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     setUrlAutoplayOnMount,
   });
   const p2pHlsMode = useMemo(() => {
-    if (!roomId || sourceType !== 'url' || !urlPlaybackMediaUrl || !sourcePublisherSocketId) return undefined;
+    if (!roomId || sourceType !== 'url' || !urlPlaybackMediaUrl) return undefined;
     let pathname = urlPlaybackMediaUrl.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
     try {
       pathname = new URL(urlPlaybackMediaUrl, window.location.href).pathname.toLowerCase();
@@ -635,8 +823,13 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       // Use the query-free fallback pathname above.
     }
     if (!pathname.endsWith('.m3u8') && !pathname.endsWith('.m3u')) return undefined;
+    // Classic first-member seed matches fixed-seed-v2 preferredOwnerId; fall back to publisher.
+    if (sourceSeedRef.current) {
+      return sourceSeedRef.current.direct ? 'seed' as const : 'peer' as const;
+    }
+    if (!sourcePublisherSocketId) return undefined;
     return socketRef.current?.id === sourcePublisherSocketId ? 'seed' as const : 'peer' as const;
-  }, [roomId, urlPlaybackMediaUrl, sourcePublisherSocketId, sourceType]);
+  }, [roomId, urlPlaybackMediaUrl, sourcePublisherSocketId, sourceType, roomMembers]);
   useEffect(() => {
     p2pLog('mode', { roomId: roomId ?? null, mode: p2pHlsMode ?? 'disabled', hasPublisher: Boolean(sourcePublisherSocketId) });
   }, [p2pHlsMode, roomId, sourcePublisherSocketId]);
@@ -660,6 +853,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     roomId,
     sourceType,
     sourceMediaUrl: urlPlaybackMediaUrl,
+    preparedPlaybackUrl: preparedPlayback?.effectivePlaybackUrl ?? null,
     mediaCacheEpoch: urlPlaybackCacheEpoch,
     playbackPositionMs,
     isPlaybackPaused,
@@ -1101,6 +1295,14 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
       urlLoaderShowTimerRef.current = null;
     }
     isSliderDraggingRef.current = false;
+    roomPeerStartupRef.current = null;
+    sourceSeedRef.current = null;
+    activeMovieSeedRef.current = undefined;
+    preparedSplitEpochRef.current = null;
+    preparedSplitLocalReadyRef.current = false;
+    preparedSplitEnabledRef.current = false;
+    preparedLeaseRef.current.abort.abort();
+    preparedLeaseRef.current = { key: '', abort: new AbortController() };
     cleanupHlsPlayer();
     clearPlaybackVariantOptions();
     setRoomId(null);
@@ -1808,6 +2010,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
     preparedPlaybackRef,
     sourcePublisherSocketIdRef,
     roomIdRef,
+    roomPeerStartupRef,
     isPlaybackPausedRef,
     pendingUrlAutoplayRef,
     localVideoRef,
@@ -1869,21 +2072,184 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
   participantSegmentTransportRef.current = participantMedia.segmentTransport;
 
   useEffect(() => {
-    hlsSegmentStoreRef.current.clear();
+    const recipeKey = urlPlaybackCacheEpoch;
+    hlsSegmentStoreRef.current.clear({
+      keepRecipes: recipeKey != null && hlsRecipeUrlRef.current === recipeKey,
+    });
+    hlsRecipeUrlRef.current = recipeKey;
     hlsSegmentStoreRef.current.configurePreparedOriginRanges(
       preparedPlayback?.effectivePlaybackUrl ?? null,
+      PREPARED_SPLIT_ENABLED,
     );
   }, [urlPlaybackCacheEpoch, preparedPlayback?.effectivePlaybackUrl]);
+
+  // Prepared ordinal-split: opt in only for signed-in prepared HLS VOD; clear on
+  // source/roster/peer rollover so legacy single-seed cooperative remains default.
+  useEffect(() => {
+    const transport = participantMedia.segmentTransport;
+    const signedInCount = preparedServePeersRef.current.size;
+    const localId = socketRef.current?.id;
+    const epoch = PREPARED_SPLIT_ENABLED && roomId && preparedPlayback && authUser?.id && p2pHlsMode
+      ? createPreparedSplitReadyEpoch({
+        roomId,
+        playbackMediaUrl: preparedPlayback.playbackMediaUrl,
+        renditionRevision: preparedPlayback.renditionRevision,
+        fixedSeed: PREPARED_FIXED_SEED_ENABLED,
+      })
+      : null;
+    const enabled = Boolean(
+      epoch
+      && localId
+      && preparedServePeersRef.current.has(localId)
+      && signedInCount === 2
+      && roomMembers.length === 2
+      && p2pHlsMode,
+    );
+    const leaseKey = enabled ? JSON.stringify([epoch, [...preparedServePeersRef.current].sort()]) : '';
+    if (preparedLeaseRef.current.key !== leaseKey) {
+      preparedLeaseRef.current.abort.abort();
+      preparedLeaseRef.current = { key: leaseKey, abort: new AbortController() };
+    }
+    const epochChanged = preparedSplitEpochRef.current !== epoch;
+    preparedSplitEpochRef.current = epoch;
+    preparedSplitEnabledRef.current = enabled;
+    if (!enabled || epochChanged) {
+      preparedSplitLocalReadyRef.current = false;
+    }
+    const advertiseReady = enabled && preparedSplitLocalReadyRef.current;
+    transport.setPreparedSplitHello({
+      enabled,
+      readyEpoch: advertiseReady && epoch ? epoch : null,
+    });
+  }, [
+    authUser?.id,
+    p2pHlsMode,
+    participantMedia.segmentTransport,
+    preparedPlayback,
+    roomId,
+    roomMembers,
+    urlPlaybackCacheEpoch,
+  ]);
+
+  // Keep prepared leases alive while mutual ready; retire on remote ready clear.
+  useEffect(() => {
+    const transport = participantMedia.segmentTransport;
+    if (!PREPARED_SPLIT_ENABLED || !preparedPlayback) return;
+    const refreshLeases = () => {
+      const key = preparedLeaseRef.current.key;
+      preparedLeaseRef.current.abort.abort();
+      preparedLeaseRef.current = { key, abort: new AbortController() };
+    };
+    let previousRemoteReady = false;
+    let previousScope = '';
+    const syncReady = () => {
+      if (previousScope !== preparedLeaseRef.current.key) {
+        previousScope = preparedLeaseRef.current.key;
+        previousRemoteReady = false;
+      }
+      if (!preparedSplitEnabledRef.current || !preparedSplitLocalReadyRef.current) return;
+      const local = socketRef.current?.id;
+      const epoch = preparedSplitEpochRef.current;
+      if (!local || !epoch) return;
+      const remoteReady = transport.availablePreparedSplitPeers(epoch).length > 0;
+      const mutualReady = remoteReady && resolvePreparedOrdinalOrigin({
+        localId: local,
+        signedInSocketIds: [...preparedServePeersRef.current],
+        ordinal: 0,
+        readyEpoch: epoch,
+        readyPeerIds: transport.availablePreparedSplitPeers(epoch),
+        mediaEligible: true,
+        preferredOwnerId: activeMovieSeedRef.current,
+      }) != null;
+      if (mutualReady) {
+        previousRemoteReady = true;
+      } else if (previousRemoteReady && !remoteReady) {
+        refreshLeases();
+        previousRemoteReady = false;
+      } else if (remoteReady) {
+        previousRemoteReady = true;
+      }
+    };
+    const cancel = transport.observePreparedReadiness(syncReady);
+    syncReady();
+    return () => { cancel(); };
+  }, [
+    participantMedia.segmentTransport,
+    preparedPlayback,
+    roomId,
+    urlPlaybackCacheEpoch,
+  ]);
 
   useEffect(() => {
     const transport = participantMedia.segmentTransport;
     transport.setProvider(roomId && sourceType === 'url'
       ? (key, options, peerSocketId) => {
         const isPreparedResource = key.startsWith(`${window.location.origin}/api/prepared-renditions/`);
-        if (isPreparedResource && (!preparedPlayback || !preparedServePeersRef.current.has(peerSocketId))) {
+        if (isPreparedResource && (!preparedPlayback
+          || !preparedServePeersRef.current.has(peerSocketId)
+          || !key.startsWith(new URL('./', preparedPlayback.effectivePlaybackUrl).href))) {
           return null;
         }
-        return hlsSegmentStoreRef.current.provide(key, options);
+
+        let provideOptions = options;
+        if (options.allowOrigin && isPreparedResource && isPreparedOriginPackageSegment(key.split('|', 1)[0] ?? '')) {
+          const local = socketRef.current?.id;
+          const readyEpoch = preparedSplitEpochRef.current;
+          const segmentTransport = participantSegmentTransportRef.current;
+          const splitActive = Boolean(
+            preparedSplitEnabledRef.current
+            && preparedSplitLocalReadyRef.current
+            && local
+            && readyEpoch
+            && segmentTransport
+            && roomPeerStartupRef.current
+            && peerDiscoveryRef.current.epoch
+            && resolvePreparedOrdinalOrigin({
+              localId: local,
+              signedInSocketIds: [...preparedServePeersRef.current],
+              ordinal: 0,
+              readyEpoch,
+              readyPeerIds: segmentTransport.availablePreparedSplitPeers(readyEpoch),
+              mediaEligible: true,
+              preferredOwnerId: activeMovieSeedRef.current,
+            }),
+          );
+          if (splitActive && local && readyEpoch && segmentTransport) {
+            const store = hlsSegmentStoreRef.current;
+            const admission = admitPreparedParityOrigin({
+              key,
+              requestedAllowOrigin: true,
+              parityActive: true,
+              recipe: store.lookupVerifiedPreparedRecipe(key),
+              isLocalOwner: (ordinal, recipeUrl) => {
+                if (!isPreparedOriginPackageSegment(recipeUrl)) return false;
+                const plan = resolvePreparedOrdinalOrigin({
+                  localId: local,
+                  signedInSocketIds: [...preparedServePeersRef.current],
+                  ordinal,
+                  readyEpoch,
+                  readyPeerIds: segmentTransport.availablePreparedSplitPeers(readyEpoch),
+                  mediaEligible: true,
+                  preferredOwnerId: activeMovieSeedRef.current,
+                });
+                return Boolean(plan && plan.owner === local);
+              },
+            });
+            if (!admission.allowOrigin) {
+              if (admission.reason) {
+                p2pLog('prepared-split:provider-deny', { reason: admission.reason });
+              }
+              provideOptions = { ...options, allowOrigin: false };
+            } else {
+              provideOptions = {
+                ...options,
+                signal: AbortSignal.any([options.signal, preparedLeaseRef.current.abort.signal]),
+              };
+            }
+          }
+        }
+
+        return hlsSegmentStoreRef.current.provide(key, provideOptions);
       }
       : null);
     return () => { transport.setProvider(null); };

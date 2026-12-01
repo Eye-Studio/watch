@@ -10,8 +10,10 @@ import type {
 import { p2pLog } from './p2pDebug';
 import type { SegmentProviderOptions } from '../conference/p2pSegmentTransport';
 import { segmentQueryHash } from './segmentQueryHash';
+import { readPreparedOriginOrdinals } from './preparedAuthoritativeOrdinals';
 import {
   configurePreparedOriginRangePlaylist,
+  getConfiguredPreparedOriginRangePlaylist,
   fetchPreparedOriginByRanges,
   isPreparedOriginRangeAbortError,
   isPreparedOriginRangeAuthError,
@@ -22,6 +24,10 @@ import {
   isQualifiedPreparedOriginRangeUrl,
   notePreparedOriginRangeUnsupported,
 } from './preparedOriginRange';
+import {
+  isPreparedParitySuspensionMissReason,
+  preparedSplitBlocksLocalDirect,
+} from './preparedOrdinalOwnership';
 
 export type HlsPeerMode = 'seed' | 'peer';
 
@@ -38,7 +44,60 @@ export interface CachedHlsSegment extends HlsSegmentRequest {
   mediaDurationSeconds: number;
   cachedAtMs: number;
   isInitializationSegment?: boolean;
+  /**
+   * Authoritative HLS media ordinal from locally accepted Hls.js `Fragment.sn`
+   * at recipe register time. Never derived from filenames or peer wire keys.
+   */
+  mediaOrdinal?: number;
   acquiredVia?: 'origin' | 'peer';
+}
+
+/** Trusted recipe fields used for prepared parity provider admission. */
+export type HlsRegisteredRecipe = Omit<CachedHlsSegment, 'data' | 'cachedAtMs'>;
+
+/** Normalize Hls.js fragment sequence metadata into a non-negative media ordinal. */
+export function trustedHlsMediaOrdinal(sn: unknown): number | undefined {
+  return typeof sn === 'number' && Number.isSafeInteger(sn) && sn >= 0 ? sn : undefined;
+}
+
+export type PreparedParityOriginDenyReason =
+  | 'missing-recipe'
+  | 'unknown-ordinal'
+  | 'remote-owner'
+  | 'redirected-recipe';
+
+/**
+ * Peer `allowOrigin` gate for prepared media while mutually ready Direct parity
+ * is active. Cache replies stay allowed; origin only when local owns the recipe's
+ * trusted `Fragment.sn`. Playlist/init and non-prepared keys keep baseline.
+ */
+export function admitPreparedParityOrigin(args: {
+  key: string;
+  requestedAllowOrigin: boolean;
+  /** Mutually ready two-peer Direct parity for the current prepared epoch. */
+  parityActive: boolean;
+  recipe: HlsRegisteredRecipe | null;
+  /** Local ownership for the exact trusted ordinal + recipe URL (never filename). */
+  isLocalOwner: (ordinal: number, recipeUrl: string) => boolean;
+}): { allowOrigin: boolean; reason?: PreparedParityOriginDenyReason } {
+  if (!args.requestedAllowOrigin) return { allowOrigin: false };
+  if (!args.parityActive) return { allowOrigin: true };
+  if (args.key.endsWith('|hls-playlist-v1')) return { allowOrigin: true };
+
+  const recipe = args.recipe;
+  if (!recipe) return { allowOrigin: false, reason: 'missing-recipe' };
+  if (recipe.isInitializationSegment) return { allowOrigin: true };
+  if (!isPreparedOriginPackageSegment(recipe.url)) return { allowOrigin: true };
+  if (createHlsSegmentKey(recipe) !== args.key) {
+    return { allowOrigin: false, reason: 'redirected-recipe' };
+  }
+
+  const ordinal = trustedHlsMediaOrdinal(recipe.mediaOrdinal);
+  if (ordinal == null) return { allowOrigin: false, reason: 'unknown-ordinal' };
+  if (!args.isLocalOwner(ordinal, recipe.url)) {
+    return { allowOrigin: false, reason: 'remote-owner' };
+  }
+  return { allowOrigin: true };
 }
 
 export interface MovieChunkSample {
@@ -54,13 +113,38 @@ export function selectMovieOrigin(local: string, peers: readonly string[], seed:
   return seed === local || peers.includes(seed) ? seed : null;
 }
 
+export type HlsCooperativeSegmentOptions = {
+  /** Cache sweep only — never admit remote allowOrigin. */
+  cacheOnly?: boolean;
+  /**
+   * Skip the initial cache-only RTC probe and go straight to the designated
+   * remote owner's allowOrigin fill (prepared due-tail skip-probe / post-miss).
+   */
+  skipCache?: boolean;
+};
+
 export interface HlsPeerTransport {
-  cooperativeOrigin?(ordinal: number): 'local' | 'remote' | null;
-  requestCooperativeSegment?(request: HlsSegmentRequest, ordinal: number, signal: AbortSignal, options?: { cacheOnly?: boolean }): Promise<ArrayBuffer>;
+  cooperativeOrigin?(ordinal: number, requestUrl?: string): 'local' | 'remote' | null;
+  requestCooperativeSegment?(
+    request: HlsSegmentRequest,
+    ordinal: number,
+    signal: AbortSignal,
+    options?: HlsCooperativeSegmentOptions,
+  ): Promise<ArrayBuffer>;
   requestCachedSegment?(request: HlsSegmentRequest, signal: AbortSignal): Promise<ArrayBuffer>;
   requestSegment(request: HlsSegmentRequest, signal: AbortSignal, onPending?: () => void): Promise<ArrayBuffer>;
   recoverSegment?(request: HlsSegmentRequest, signal: AbortSignal): Promise<ArrayBuffer>;
   publishSegment?(segment: CachedHlsSegment): void | Promise<void>;
+  /** Prepared ordinal-split: both peers verify/register same-package recipes. */
+  wantsPreparedRecipeVerification?(): boolean;
+  /** After authenticated manifest validation + register for the prepared epoch. */
+  notifyPreparedRecipesReady?(): void;
+  /**
+   * Stable prepared sole owner is the only direct peer. Callers that would
+   * immediately escalate to that owner's allowOrigin fill can skip a redundant
+   * short cache-only RTC probe (owner serve already peeks cache first).
+   */
+  hasDirectSolePreparedOwner?(): boolean;
 }
 
 /** Recheck the same resource after HTTP failure without stranding the player. */
@@ -94,6 +178,75 @@ export interface HlsSegmentStoreOptions {
   retentionSeconds?: number;
   /** Safety valve for malformed playlists whose timestamps never advance. */
   maxBytes?: number;
+  /** Test clock for prepared-owner waitlist expiry (`performance.now` units). */
+  nowMs?: () => number;
+  /**
+   * Sticky fixed-seed sole-CDN path: keep dual active origin capacity, never
+   * abort an in-flight useful body for an earlier ordinal, and let waitlist
+   * priority decide which queued exact keys start next. Shared forward prefetch
+   * targets only the earliest missing key plus one successor.
+   */
+  fixedSeedSharedPrefetch?: boolean;
+}
+
+/** Prepared-owner exact-key HTTP concurrency (active fills). */
+export const PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS = 2;
+/**
+ * While a remote peer has an admitted-fill deadline, keep a single HTTP flight.
+ * Under capped half-duplex sole-CDN ownership, a second local warm/due-tail CDN
+ * shares the shaped NIC with the guest tip download + DataChannel TX and is what
+ * stretched 66041 ordinal 345 (~2.9s) while host CDN ran 351–355.
+ * Fixed-seed shared prefetch (`fixedSeedSharedPrefetch`) keeps dual capacity
+ * instead — fairness thrash from capacity=1 active-preempt cut service rate.
+ */
+export const PREPARED_OWNER_PEER_FILL_ACTIVE_ORIGIN_KEYS = 1;
+/** Prepared-owner exact-key waitlist when active capacity is full. */
+export const PREPARED_OWNER_MAX_WAITING_ORIGIN_KEYS = 2;
+
+type HlsDemandJob = {
+  key: string;
+  controller: AbortController;
+  promise: Promise<ArrayBuffer | null>;
+  subscribers: number;
+  /** Exact waiter deadline for waitlist ordering; absent means not waitlist-eligible alone. */
+  deadlineAt: number | null;
+  preferLocal: boolean;
+  /** Trusted recipe media ordinal when known; drives earliest-missing promotion. */
+  mediaOrdinal: number | null;
+  started: boolean;
+  /** Begin the 25s HTTP flight (no-op once started or cancelled before start). */
+  startHttp: () => void;
+  /** Reject a waitlisted job that never started HTTP. */
+  cancelBeforeStart: (error: Error) => void;
+};
+
+type PreparedOwnerDemandRank = {
+  mediaOrdinal: number | null;
+  deadlineAt: number | null;
+  preferLocal: boolean;
+};
+
+/**
+ * Prepared-owner waitlist / promotion order: earliest trusted media ordinal first
+ * (contiguous MSE hole), then earliest waiter deadline, then local decoder urgency.
+ * Missing ordinals sort after finite ones so unknown work cannot starve a known hole;
+ * when both lack ordinals, deadline+local still decide (legacy recipes).
+ */
+export function comparePreparedOwnerDemandPriority(
+  a: PreparedOwnerDemandRank,
+  b: PreparedOwnerDemandRank,
+): number {
+  const aHas = a.mediaOrdinal != null && Number.isFinite(a.mediaOrdinal);
+  const bHas = b.mediaOrdinal != null && Number.isFinite(b.mediaOrdinal);
+  if (aHas && bHas && a.mediaOrdinal !== b.mediaOrdinal) {
+    return (a.mediaOrdinal as number) - (b.mediaOrdinal as number);
+  }
+  if (aHas !== bHas) return aHas ? -1 : 1;
+  const da = a.deadlineAt ?? Number.POSITIVE_INFINITY;
+  const db = b.deadlineAt ?? Number.POSITIVE_INFINITY;
+  if (da !== db) return da - db;
+  if (a.preferLocal !== b.preferLocal) return a.preferLocal ? -1 : 1;
+  return 0;
 }
 
 const copyArrayBuffer = (value: ArrayBuffer) => value.slice(0);
@@ -228,11 +381,16 @@ function shareablePlaylist(text: string, baseUrl: string): { resources: string[]
 export class HlsSegmentStore {
   private readonly retentionSeconds: number;
   private readonly maxBytes: number;
+  private readonly nowMs: () => number;
+  /** Sticky fixed-seed: dual origin + waitlist priority; no active-body preempt. */
+  private fixedSeedSharedPrefetch = false;
   private readonly entries = new Map<string, CachedHlsSegment>();
   private totalBytes = 0;
   private readonly playlists = new Map<string, { data: ArrayBuffer; expiresAt: number; variants: string[] }>();
   private readonly originResources = new Set<string>();
   private readonly originPlaylists = new Set<string>();
+  private preparedOriginOrdinals: ReadonlyMap<string, number> = new Map();
+  private retainPreparedOrdinals = false;
 
   trustOriginPlaylist(finalUrl: string, text: string): void {
     for (const url of playlistResources(text, finalUrl) ?? []) {
@@ -248,8 +406,13 @@ export class HlsSegmentStore {
   markOriginPlaylist(requestUrl: string, finalUrl: string, text: string): void {
     this.trustOriginPlaylist(finalUrl, text);
     this.originPlaylists.add(requestUrl);
+    if (this.retainPreparedOrdinals && requestUrl === getConfiguredPreparedOriginRangePlaylist()) {
+      this.preparedOriginOrdinals = (finalUrl === requestUrl ? readPreparedOriginOrdinals(text, finalUrl) : null) ?? new Map();
+    }
     if (this.originPlaylists.size > 64) this.originPlaylists.delete(this.originPlaylists.values().next().value!);
   }
+
+  hasVerifiedOriginPlaylist(url: string): boolean { return this.originPlaylists.has(url); }
 
   async verifyOriginPlaylist(url: string, signal: AbortSignal): Promise<void> {
     if (this.originPlaylists.has(url) || signal.aborted) return;
@@ -309,7 +472,12 @@ export class HlsSegmentStore {
   }
 
   private readonly known = new Map<string, Omit<CachedHlsSegment, 'data' | 'cachedAtMs'>>();
-  private readonly demandJobs = new Map<string, { controller: AbortController; promise: Promise<ArrayBuffer | null>; subscribers: number }>();
+  /** Exact keys with origin HTTP in flight. */
+  private readonly activeDemandJobs = new Map<string, HlsDemandJob>();
+  /** Exact keys admitted but not yet started (deadline-ordered promotion). */
+  private readonly waitingDemandJobs = new Map<string, HlsDemandJob>();
+  /** Shared peer/cache acquisitions (prefetch + fLoader); never starts HTTP. */
+  private readonly peerJobs = new Map<string, { controller: AbortController; promise: Promise<ArrayBuffer>; subscribers: number }>();
   private generation = 0;
   private originObserver: ((segment: CachedHlsSegment) => void) | null = null;
 
@@ -319,22 +487,116 @@ export class HlsSegmentStore {
   }
 
   hasFragmentOrOriginJob(key: string): boolean {
-    return this.entries.has(key) || this.demandJobs.has(key);
+    return this.entries.has(key)
+      || this.activeDemandJobs.has(key)
+      || this.waitingDemandJobs.has(key)
+      || this.peerJobs.has(key);
+  }
+
+  /** Distinct exact keys with admitted origin HTTP active or waitlisted. */
+  admittedOriginExactKeyCount(): number {
+    return this.activeDemandJobs.size + this.waitingDemandJobs.size;
+  }
+
+  /** Exact keys waitlisted for prepared-owner origin (tests / diagnostics). */
+  waitingOriginExactKeyCount(): number {
+    return this.waitingDemandJobs.size;
+  }
+
+  hasPeerJob(key: string): boolean {
+    return this.peerJobs.has(key);
+  }
+
+  /**
+   * Single-flight peer acquisition per key. Join an in-flight job when present;
+   * otherwise run `fetchPeer` under a shared AbortController. Never starts origin HTTP.
+   */
+  acquirePeer(
+    key: string,
+    signal: AbortSignal,
+    fetchPeer: (signal: AbortSignal) => Promise<ArrayBuffer>,
+  ): Promise<ArrayBuffer> {
+    const cached = this.get(key);
+    if (cached) return Promise.resolve(cached.data);
+    if (signal.aborted) return Promise.reject(new DOMException('Peer acquisition aborted', 'AbortError'));
+    let job = this.peerJobs.get(key);
+    if (!job) {
+      const controller = new AbortController();
+      const promise = new Promise<ArrayBuffer>((resolve) => {
+        resolve(fetchPeer(controller.signal));
+      }).finally(() => {
+        if (this.peerJobs.get(key)?.controller === controller) this.peerJobs.delete(key);
+      });
+      job = { controller, promise, subscribers: 0 };
+      this.peerJobs.set(key, job);
+    }
+    const current = job;
+    current.subscribers++;
+    return new Promise<ArrayBuffer>((resolve, reject) => {
+      let finished = false;
+      const finish = (error: unknown, value?: ArrayBuffer) => {
+        if (finished) return;
+        finished = true;
+        signal.removeEventListener('abort', onAbort);
+        current.subscribers--;
+        if (current.subscribers === 0) {
+          if (this.peerJobs.get(key) === current) this.peerJobs.delete(key);
+          current.controller.abort();
+        }
+        if (error) reject(error);
+        else resolve(value as ArrayBuffer);
+      };
+      const onAbort = () => finish(new DOMException('Peer acquisition aborted', 'AbortError'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      current.promise.then(
+        value => { if (signal.aborted) onAbort(); else finish(null, value.slice(0)); },
+        error => finish(error),
+      );
+    });
   }
 
   /**
    * Bind the authenticated prepared index.m3u8 URL for optional Range origin fills.
    * Pass null to clear; changing the URL resets the prior binding.
    */
-  configurePreparedOriginRanges(playlistUrl: string | null): void {
+  configurePreparedOriginRanges(playlistUrl: string | null, retainPreparedOrdinals = false): void {
+    const previous = getConfiguredPreparedOriginRangePlaylist();
+    this.retainPreparedOrdinals = retainPreparedOrdinals;
     configurePreparedOriginRangePlaylist(playlistUrl);
+    if (!retainPreparedOrdinals || previous !== getConfiguredPreparedOriginRangePlaylist()) this.preparedOriginOrdinals = new Map();
   }
 
   /** Only descriptors discovered in this source's own playlist may trigger HTTP. */
   register(segment: Omit<CachedHlsSegment, 'data' | 'cachedAtMs'>) {
     if (segment.key !== createHlsSegmentKey(segment) || !/^https?:\/\//i.test(segment.url)) return;
-    this.known.delete(segment.key); this.known.set(segment.key, { ...segment });
+    const mediaOrdinal = trustedHlsMediaOrdinal(segment.mediaOrdinal);
+    const next: HlsRegisteredRecipe = { ...segment };
+    if (mediaOrdinal != null) next.mediaOrdinal = mediaOrdinal;
+    else delete next.mediaOrdinal;
+    this.known.delete(segment.key); this.known.set(segment.key, next);
     while (this.known.size > 8192) this.known.delete(this.known.keys().next().value!);
+  }
+
+  hasPreparedOriginOrdinals(): boolean {
+    return this.preparedOriginOrdinals.size > 0;
+  }
+
+  /** A loaded recipe cannot supply origin ownership if playback and authenticated VOD order disagree. */
+  lookupVerifiedPreparedRecipe(key: string): HlsRegisteredRecipe | null {
+    const recipe = this.lookupRegisteredRecipe(key);
+    if (!recipe || recipe.isInitializationSegment) return recipe;
+    if (!isPreparedOriginPackageSegment(recipe.url)) return null;
+    const authoritative = this.preparedOriginOrdinals.get(recipe.url);
+    if (authoritative == null || recipe.mediaOrdinal !== authoritative) {
+      delete recipe.mediaOrdinal;
+    }
+    return recipe;
+  }
+
+  /** Source-generation-bound recipe lookup (never parses peer keys or filenames). */
+  lookupRegisteredRecipe(key: string): HlsRegisteredRecipe | null {
+    const recipe = this.known.get(key);
+    return recipe ? { ...recipe } : null;
   }
 
   provide(key: string, options: SegmentProviderOptions, fetchOrigin: typeof fetch = globalThis.fetch): ArrayBuffer | null | Promise<ArrayBuffer | null> {
@@ -342,14 +604,169 @@ export class HlsSegmentStore {
     if (playlist) return playlist;
     const cached = this.get(key);
     if (cached) return cached.data;
+    // Cache-only must never wait on or join an in-flight origin demand.
+    if (!options.allowOrigin || options.signal.aborted) return null;
     const descriptor = this.known.get(key);
-    if (!options.allowOrigin || !descriptor || options.signal.aborted) return null;
-    let job = this.demandJobs.get(key);
-    if (!job) {
-      if (this.demandJobs.size >= 2) return null;
-      const controller = new AbortController(), generation = this.generation;
-      const timer = setTimeout(() => controller.abort(), 25_000);
-      const promise = (async () => {
+    if (!descriptor) return null;
+
+    this.pruneExpiredWaitingDemand(this.nowMs());
+
+    let job = this.activeDemandJobs.get(key) ?? this.waitingDemandJobs.get(key);
+    if (job) {
+      this.noteDemandWaiter(job, options.ownerDemandDeadlineAt, options.ownerDemandLocal === true);
+    } else {
+      const admittingRemoteDeadline = options.ownerDemandDeadlineAt != null
+        && options.ownerDemandLocal !== true;
+      const activeCapacity = this.originActiveCapacity({
+        includeRemoteDeadlineCandidate: admittingRemoteDeadline,
+      });
+      let startAsActive = this.activeDemandJobs.size < activeCapacity;
+      if (!startAsActive) {
+        // Waitlist / preempt only with an exact deadline; never invent one.
+        if (options.ownerDemandDeadlineAt == null) return null;
+        const candidate: PreparedOwnerDemandRank = {
+          mediaOrdinal: trustedHlsMediaOrdinal(descriptor.mediaOrdinal) ?? null,
+          deadlineAt: options.ownerDemandDeadlineAt,
+          preferLocal: options.ownerDemandLocal === true,
+        };
+        // Under cap, ahead active fills freeze the DC while the contiguous hole
+        // starves — abort in-flight work only for a strictly earlier *known*
+        // ordinal (justified MSE-hole tradeoff). Deadline/local alone must not
+        // preempt partially loaded useful fills; those waitlist instead.
+        // Peer-fill capacity=1 may need multiple later flights cleared.
+        // Fixed-seed shared prefetch never preempts an active useful body: keep
+        // dual flights and apply ordinal priority only to waiting jobs (88540).
+        const candidateOrdinal = candidate.mediaOrdinal;
+        const candidateHasOrdinal = candidateOrdinal != null && Number.isFinite(candidateOrdinal);
+        if (!this.fixedSeedSharedPrefetch) {
+          while (candidateHasOrdinal && this.activeDemandJobs.size >= activeCapacity) {
+            let worstActive: HlsDemandJob | null = null;
+            for (const active of this.activeDemandJobs.values()) {
+              const activeOrdinal = active.mediaOrdinal;
+              if (activeOrdinal == null || !Number.isFinite(activeOrdinal)) continue;
+              if (activeOrdinal <= (candidateOrdinal as number)) continue;
+              if (!worstActive || comparePreparedOwnerDemandPriority(worstActive, active) < 0) {
+                worstActive = active;
+              }
+            }
+            if (!worstActive) break;
+            const preemptDetails: Record<string, unknown> = { slot: 'active' };
+            if (worstActive.mediaOrdinal != null) preemptDetails.droppedOrdinal = worstActive.mediaOrdinal;
+            preemptDetails.admittedOrdinal = candidateOrdinal;
+            if (activeCapacity === PREPARED_OWNER_PEER_FILL_ACTIVE_ORIGIN_KEYS) {
+              preemptDetails.peerFillCapacity = activeCapacity;
+            }
+            p2pLog('prepared-owner:active-preempt', preemptDetails);
+            this.activeDemandJobs.delete(worstActive.key);
+            worstActive.controller.abort();
+            if (!worstActive.started) {
+              worstActive.cancelBeforeStart(new DOMException('Demand request cancelled', 'AbortError'));
+            }
+          }
+        }
+        startAsActive = this.activeDemandJobs.size < activeCapacity;
+        if (!startAsActive) {
+          if (this.waitingDemandJobs.size >= PREPARED_OWNER_MAX_WAITING_ORIGIN_KEYS) {
+            let worst: HlsDemandJob | null = null;
+            for (const waiting of this.waitingDemandJobs.values()) {
+              if (!worst || comparePreparedOwnerDemandPriority(worst, waiting) < 0) worst = waiting;
+            }
+            // Full waitlist: only displace a strictly worse (later) waiter.
+            if (!worst || comparePreparedOwnerDemandPriority(candidate, worst) >= 0) {
+              const rejectDetails: Record<string, unknown> = {};
+              if (candidate.mediaOrdinal != null) rejectDetails.ordinal = candidate.mediaOrdinal;
+              if (worst?.mediaOrdinal != null) rejectDetails.blockedByOrdinal = worst.mediaOrdinal;
+              p2pLog('prepared-owner:waitlist-reject', rejectDetails);
+              return null;
+            }
+            this.waitingDemandJobs.delete(worst.key);
+            const preemptDetails: Record<string, unknown> = { slot: 'wait' };
+            if (worst.mediaOrdinal != null) preemptDetails.droppedOrdinal = worst.mediaOrdinal;
+            if (candidate.mediaOrdinal != null) preemptDetails.admittedOrdinal = candidate.mediaOrdinal;
+            p2pLog('prepared-owner:waitlist-preempt', preemptDetails);
+            worst.cancelBeforeStart(new DOMException('Demand request cancelled', 'AbortError'));
+          }
+        }
+      }
+      job = this.createDemandJob(key, descriptor, fetchOrigin);
+      this.noteDemandWaiter(job, options.ownerDemandDeadlineAt, options.ownerDemandLocal === true);
+      if (startAsActive) {
+        this.activeDemandJobs.set(key, job);
+        job.startHttp();
+      } else {
+        this.waitingDemandJobs.set(key, job);
+      }
+    }
+
+    // Exact-key admitted HTTP active+queued count (distinct origin keys).
+    options.onPending(this.admittedOriginExactKeyCount());
+    job.subscribers++;
+    const current = job;
+    return new Promise((resolve, reject) => {
+      let finished = false;
+      const abort = () => {
+        if (finished) return;
+        cleanup();
+        reject(new DOMException('Demand request cancelled', 'AbortError'));
+      };
+      const cleanup = () => {
+        if (finished) return;
+        finished = true;
+        options.signal.removeEventListener('abort', abort);
+        if (--current.subscribers === 0) this.releaseDemandJob(current);
+      };
+      options.signal.addEventListener('abort', abort, { once: true });
+      current.promise.then(
+        value => {
+          if (finished) return;
+          if (options.signal.aborted) { abort(); return; }
+          cleanup();
+          resolve(value?.slice(0) ?? null);
+        },
+        error => { if (finished) return; cleanup(); reject(error); },
+      );
+    });
+  }
+
+  private createDemandJob(
+    key: string,
+    descriptor: Omit<CachedHlsSegment, 'data' | 'cachedAtMs'>,
+    fetchOrigin: typeof fetch,
+  ): HlsDemandJob {
+    const controller = new AbortController();
+    const generation = this.generation;
+    let started = false;
+    let settle!: (result: Promise<ArrayBuffer | null>) => void;
+    const promise = new Promise<ArrayBuffer | null>((resolve, reject) => {
+      settle = (result) => { result.then(resolve, reject); };
+    });
+    // Prevent unhandled rejection when cancelled before any subscriber attaches.
+    promise.catch(() => undefined);
+
+    const job: HlsDemandJob = {
+      key,
+      controller,
+      subscribers: 0,
+      deadlineAt: null,
+      preferLocal: false,
+      mediaOrdinal: trustedHlsMediaOrdinal(descriptor.mediaOrdinal) ?? null,
+      started: false,
+      promise,
+      startHttp: () => undefined,
+      cancelBeforeStart: () => undefined,
+    };
+
+    const finishJobMaps = () => {
+      if (this.activeDemandJobs.get(key) === job) this.activeDemandJobs.delete(key);
+      if (this.waitingDemandJobs.get(key) === job) this.waitingDemandJobs.delete(key);
+      this.drainWaitingDemand();
+    };
+
+    /** Runs until the first real await; ordinary origin fetch is invoked synchronously. */
+    const runHttp = async (): Promise<ArrayBuffer | null> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        timer = setTimeout(() => controller.abort(), 25_000);
         const start = descriptor.rangeStart ?? 0, end = descriptor.rangeEnd;
         const ranged = end != null && end > start;
         const fetchOrdinary = async () => {
@@ -393,28 +810,131 @@ export class HlsSegmentStore {
         this.put(segment);
         this.originObserver?.(segment);
         return data;
-      })().finally(() => { clearTimeout(timer); if (this.demandJobs.get(key)?.controller === controller) this.demandJobs.delete(key); });
-      job = { controller, promise, subscribers: 0 }; this.demandJobs.set(key, job);
-    }
-    options.onPending();
-    job.subscribers++;
-    return new Promise((resolve, reject) => {
-      let finished = false;
-      const abort = () => { if (finished) return; cleanup(); reject(new DOMException('Demand request cancelled', 'AbortError')); };
-      const cleanup = () => {
-        if (finished) return; finished = true;
-        options.signal.removeEventListener('abort', abort);
-        if (--job!.subscribers === 0) job!.controller.abort();
-      };
-      options.signal.addEventListener('abort', abort, { once: true });
-      job!.promise.then(value => { if (finished) return; if (options.signal.aborted) { abort(); return; } cleanup(); resolve(value?.slice(0) ?? null); }, error => { if (finished) return; cleanup(); reject(error); });
-    });
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        finishJobMaps();
+      }
+    };
+
+    job.startHttp = () => {
+      if (started) return;
+      started = true;
+      job.started = true;
+      // Invoke runHttp here (not behind an already-resolved await gate) so the
+      // first ordinary fetchOrigin call happens before provide()/clear() return.
+      settle(runHttp());
+    };
+    job.cancelBeforeStart = (error) => {
+      if (started) {
+        controller.abort();
+        return;
+      }
+      started = true;
+      job.started = true;
+      settle(Promise.reject(error));
+      finishJobMaps();
+    };
+
+    return job;
   }
 
+  private noteDemandWaiter(job: HlsDemandJob, deadlineAt: number | undefined, local: boolean) {
+    if (local) job.preferLocal = true;
+    if (typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)) {
+      if (job.deadlineAt == null || deadlineAt < job.deadlineAt) job.deadlineAt = deadlineAt;
+    }
+  }
+
+  private releaseDemandJob(job: HlsDemandJob) {
+    if (this.activeDemandJobs.get(job.key) === job) {
+      this.activeDemandJobs.delete(job.key);
+      job.controller.abort();
+      if (!job.started) {
+        job.cancelBeforeStart(new DOMException('Demand request cancelled', 'AbortError'));
+      }
+      this.drainWaitingDemand();
+      return;
+    }
+    if (this.waitingDemandJobs.get(job.key) === job) {
+      this.waitingDemandJobs.delete(job.key);
+      job.cancelBeforeStart(new DOMException('Demand request cancelled', 'AbortError'));
+    }
+  }
+
+  private pruneExpiredWaitingDemand(now: number): HlsDemandJob[] {
+    if (this.waitingDemandJobs.size === 0) return [];
+    const expired: HlsDemandJob[] = [];
+    for (const [key, job] of [...this.waitingDemandJobs]) {
+      if (job.deadlineAt != null && now >= job.deadlineAt) {
+        this.waitingDemandJobs.delete(key);
+        expired.push(job);
+      }
+    }
+    for (const job of expired) {
+      job.cancelBeforeStart(new DOMException('Demand request cancelled', 'AbortError'));
+    }
+    return expired;
+  }
+
+  /** True when any active/waitlisted job is a remote peer admitted-fill (deadline, not local). */
+  private hasRemoteOwnerDeadlineDemand(): boolean {
+    for (const job of this.activeDemandJobs.values()) {
+      if (!job.preferLocal && job.deadlineAt != null) return true;
+    }
+    for (const job of this.waitingDemandJobs.values()) {
+      if (!job.preferLocal && job.deadlineAt != null) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Active HTTP concurrency. Peer admitted-fill pressure collapses to one flight so
+   * sole-CDN owner RX does not dual-feed against guest DC TX under half-duplex caps.
+   * Sticky fixed-seed shared prefetch keeps the bounded dual-origin floor instead.
+   */
+  private originActiveCapacity(args?: { includeRemoteDeadlineCandidate?: boolean }): number {
+    if (this.fixedSeedSharedPrefetch) {
+      return PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS;
+    }
+    if (args?.includeRemoteDeadlineCandidate || this.hasRemoteOwnerDeadlineDemand()) {
+      return PREPARED_OWNER_PEER_FILL_ACTIVE_ORIGIN_KEYS;
+    }
+    return PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS;
+  }
+
+  /** Arm/disarm sticky fixed-seed dual-origin shared prefetch (no active-body preempt). */
+  setFixedSeedSharedPrefetch(enabled: boolean): void {
+    this.fixedSeedSharedPrefetch = enabled === true;
+  }
+
+  /** True while sticky fixed-seed shared exact-key forward prefetch is armed. */
+  isFixedSeedSharedPrefetch(): boolean {
+    return this.fixedSeedSharedPrefetch;
+  }
+
+  private drainWaitingDemand() {
+    const now = this.nowMs();
+    this.pruneExpiredWaitingDemand(now);
+    while (
+      this.activeDemandJobs.size < this.originActiveCapacity()
+      && this.waitingDemandJobs.size > 0
+    ) {
+      let next: HlsDemandJob | null = null;
+      for (const job of this.waitingDemandJobs.values()) {
+        if (!next || comparePreparedOwnerDemandPriority(job, next) < 0) next = job;
+      }
+      if (!next) break;
+      this.waitingDemandJobs.delete(next.key);
+      this.activeDemandJobs.set(next.key, next);
+      next.startHttp();
+    }
+  }
 
   constructor(options: HlsSegmentStoreOptions = {}) {
     this.retentionSeconds = Math.max(30, options.retentionSeconds ?? 30);
     this.maxBytes = Math.max(8 * 1024 * 1024, options.maxBytes ?? 128 * 1024 * 1024);
+    this.nowMs = options.nowMs ?? (() => performance.now());
+    this.fixedSeedSharedPrefetch = options.fixedSeedSharedPrefetch === true;
   }
 
   put(segment: CachedHlsSegment): void {
@@ -433,13 +953,23 @@ export class HlsSegmentStore {
 
   clear(options: { keepRecipes?: boolean } = {}): void {
     this.generation++;
-    for (const job of this.demandJobs.values()) job.controller.abort();
-    this.demandJobs.clear();
+    const doomed = [...this.activeDemandJobs.values(), ...this.waitingDemandJobs.values()];
+    this.activeDemandJobs.clear();
+    this.waitingDemandJobs.clear();
+    for (const job of doomed) {
+      job.controller.abort();
+      if (!job.started) {
+        job.cancelBeforeStart(new DOMException('Demand request cancelled', 'AbortError'));
+      }
+    }
+    for (const job of this.peerJobs.values()) job.controller.abort();
+    this.peerJobs.clear();
     if (!options.keepRecipes) {
       this.known.clear();
       this.playlists.clear();
       this.originResources.clear();
       this.originPlaylists.clear();
+      this.preparedOriginOrdinals = new Map();
     }
     this.entries.clear();
     this.totalBytes = 0;
@@ -596,6 +1126,358 @@ export const createPublishingHlsPlaylistLoader = (
   }
 };
 
+type PreparedPlaybackReserve = { playheadSeconds: number; bufferedThroughSeconds: number };
+
+/** True when `start`/`duration` is the contiguous next fragment at the buffer tail near the 30s floor. */
+export function isNextPreparedFragmentNearReserveFloor(
+  reserve: PreparedPlaybackReserve, start: number, duration: number,
+): boolean {
+  const { playheadSeconds, bufferedThroughSeconds } = reserve;
+  const ahead = bufferedThroughSeconds - playheadSeconds;
+  return ahead >= 0 && ahead <= 44 && Number.isFinite(start) && Number.isFinite(duration)
+    && duration > 0 && Math.abs(start - bufferedThroughSeconds) <= 0.45
+    && start + duration > bufferedThroughSeconds;
+}
+
+/** Contiguous ahead strictly below this floor arms urgent due-tail / successor owner-fill policy. */
+export const PREPARED_URGENT_ORIGIN_FLOOR_AHEAD_SECONDS = 38;
+
+/**
+ * Fixed-seed sole-CDN tip floor (19857/19592): while contiguous ahead is strictly
+ * below this, the exact first missing ordinal at the MSE tip must receive owner
+ * admission within {@link FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS}.
+ */
+export const FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS = 45;
+/** Bound from tip-hole observation to a coalesced owner admission attempt. */
+export const FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS = 5_000;
+
+/** Prepared rollout gate for FRAG_LOADING successor cache-only P2P prefetch. */
+export function isPreparedNextFragmentPrefetchEnabled(): boolean {
+  return import.meta.env.VITE_WATCH_PREPARED_PARITY_SUSPENSION === 'true'
+    || import.meta.env.VITE_WATCH_PREPARED_FIXED_SEED === 'true';
+}
+
+
+/** Contiguous buffered-ahead strictly below the urgent congestion floor (not ≤). */
+export function isPreparedReserveBelowUrgentOriginFloor(
+  reserve: PreparedPlaybackReserve,
+  floorSeconds = PREPARED_URGENT_ORIGIN_FLOOR_AHEAD_SECONDS,
+): boolean {
+  const ahead = reserve.bufferedThroughSeconds - reserve.playheadSeconds;
+  return Number.isFinite(ahead) && ahead >= 0 && ahead < floorSeconds;
+}
+
+/** Contiguous ahead seconds when the playhead sits inside a buffered range; otherwise null. */
+export function fixedSeedContiguousAheadSeconds(reserve: PreparedPlaybackReserve): number | null {
+  const ahead = reserve.bufferedThroughSeconds - reserve.playheadSeconds;
+  if (!Number.isFinite(ahead) || ahead < 0) return null;
+  return ahead;
+}
+
+/**
+ * True while fixed-seed sole-CDN playback must keep admitting the contiguous tip
+ * ordinal (ahead strictly below {@link FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS}).
+ */
+export function isFixedSeedContiguousTipAdmissionUrgent(
+  reserve: PreparedPlaybackReserve,
+  floorSeconds = FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS,
+): boolean {
+  const ahead = fixedSeedContiguousAheadSeconds(reserve);
+  return ahead != null && ahead < floorSeconds;
+}
+
+/**
+ * Exact first missing media fragment at the contiguous MSE tip while ahead &lt; 45s.
+ * Tip-only (no successor): dual warm may still run separately, but the urgent path
+ * must not skip the hole for a later ordinal (19857 armed 373+375 before 374;
+ * nginx then idled ~71s before 376). Returns null when not urgent or tip is handled.
+ */
+export function selectFixedSeedContiguousTipAdmissionFragment(
+  fragments: ReadonlyArray<PrefetchFragmentLike>,
+  args: {
+    playheadSeconds: number;
+    /** Contiguous buffered-through when known; defaults to playhead. */
+    bufferedThroughSeconds?: number;
+    isPresent: (fragment: PreparedPrefetchFragment) => boolean;
+  },
+): PreparedPrefetchFragment | null {
+  const playheadSeconds = args.playheadSeconds;
+  if (!Number.isFinite(playheadSeconds)) return null;
+  const tip = args.bufferedThroughSeconds != null && Number.isFinite(args.bufferedThroughSeconds)
+    ? Math.max(playheadSeconds, args.bufferedThroughSeconds)
+    : playheadSeconds;
+  if (!isFixedSeedContiguousTipAdmissionUrgent({
+    playheadSeconds,
+    bufferedThroughSeconds: tip,
+  })) {
+    return null;
+  }
+  // When urgent, tip is inside playhead+45 by definition — shared earliest-missing
+  // selection cannot return empty solely from tip&gt;horizon (warm-stall class).
+  const selected = selectFixedSeedSharedForwardPrefetchFragments(fragments, {
+    playheadSeconds,
+    bufferedThroughSeconds: tip,
+    forwardWindowSeconds: FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS,
+    isPresent: args.isPresent,
+  });
+  return selected[0] ?? null;
+}
+
+
+/**
+ * Prepared due-tail with a designated remote owner must escalate to a single
+ * allowOrigin owner-fill after cache-only miss/timeout (or when skip-probe is
+ * armed) instead of speculative local Direct that can stale-cancel a live body.
+ */
+export function shouldEscalatePreparedDueTailToRemoteOwnerFill(args: {
+  urgent: boolean;
+  cooperativeOrigin: 'local' | 'remote' | null | undefined;
+}): boolean {
+  return args.urgent === true && args.cooperativeOrigin === 'remote';
+}
+
+export type PreparedPrefetchFragment = {
+  sn: number;
+  url: string;
+  start: number;
+  duration: number;
+  rangeStart?: number;
+  rangeEnd?: number;
+};
+
+type PrefetchFragmentLike = {
+  sn?: unknown;
+  url?: string;
+  start: number;
+  duration: number;
+  byteRangeStartOffset?: number;
+  byteRangeEndOffset?: number;
+  /** Continuity counter; when present on both sides must match (same map/discontinuity run). */
+  cc?: number;
+};
+
+function toPreparedPrefetchFragment(fragment: PrefetchFragmentLike, sn: number): PreparedPrefetchFragment {
+  return {
+    sn,
+    url: fragment.url!,
+    start: fragment.start,
+    duration: fragment.duration,
+    ...(fragment.byteRangeStartOffset != null ? { rangeStart: fragment.byteRangeStartOffset } : {}),
+    ...(fragment.byteRangeEndOffset != null ? { rangeEnd: fragment.byteRangeEndOffset } : {}),
+  };
+}
+
+/**
+ * Same-level immediate contiguous media successor after the currently loading numeric SN.
+ * Requires SN+1 at the next playlist index with aligned start (no gap) and matching cc/map run.
+ */
+export function selectExactNextMediaFragment(
+  fragments: ReadonlyArray<PrefetchFragmentLike>,
+  loadingSn: number,
+  playheadSeconds: number,
+  forwardWindowSeconds = 45,
+): PreparedPrefetchFragment | null {
+  if (!Number.isSafeInteger(loadingSn) || loadingSn < 0 || !Number.isFinite(playheadSeconds)) return null;
+  if (!(forwardWindowSeconds > 0)) return null;
+  let loadingIndex = -1;
+  for (let i = 0; i < fragments.length; i++) {
+    if (trustedHlsMediaOrdinal(fragments[i]?.sn) === loadingSn) {
+      loadingIndex = i;
+      break;
+    }
+  }
+  if (loadingIndex < 0) return null;
+  const loading = fragments[loadingIndex]!;
+  if (!Number.isFinite(loading.start) || !Number.isFinite(loading.duration) || loading.duration <= 0) return null;
+  const successor = fragments[loadingIndex + 1];
+  if (!successor) return null;
+  const sn = trustedHlsMediaOrdinal(successor.sn);
+  if (sn == null || sn !== loadingSn + 1 || !successor.url) return null;
+  if (!Number.isFinite(successor.start) || !Number.isFinite(successor.duration) || successor.duration <= 0) return null;
+  if (Math.abs(successor.start - (loading.start + loading.duration)) > 0.45) return null;
+  if (typeof loading.cc === 'number' && typeof successor.cc === 'number' && loading.cc !== successor.cc) return null;
+  if (successor.start > playheadSeconds + forwardWindowSeconds) return null;
+  return toPreparedPrefetchFragment(successor, sn);
+}
+
+/**
+ * Sticky fixed-seed shared exact-key forward prefetch: earliest missing media
+ * fragment at/after the contiguous buffer tip (presentation timestamps vs real
+ * MSE buffer), plus at most one contiguous successor. Local owners warm via
+ * `provide()`; remote owners arm allowOrigin through the cooperative peer path
+ * so playback joins the same `acquirePeer` key. Never returns more than two
+ * fragments; skips already-present keys.
+ */
+export function selectFixedSeedSharedForwardPrefetchFragments(
+  fragments: ReadonlyArray<PrefetchFragmentLike>,
+  args: {
+    playheadSeconds: number;
+    /** Contiguous buffered-through when known; defaults to playhead. */
+    bufferedThroughSeconds?: number;
+    forwardWindowSeconds?: number;
+    isPresent: (fragment: PreparedPrefetchFragment) => boolean;
+  },
+): PreparedPrefetchFragment[] {
+  const playheadSeconds = args.playheadSeconds;
+  if (!Number.isFinite(playheadSeconds)) return [];
+  const forwardWindowSeconds = args.forwardWindowSeconds ?? 45;
+  if (!(forwardWindowSeconds > 0)) return [];
+  const tip = args.bufferedThroughSeconds != null && Number.isFinite(args.bufferedThroughSeconds)
+    ? Math.max(playheadSeconds, args.bufferedThroughSeconds)
+    : playheadSeconds;
+  const horizon = playheadSeconds + forwardWindowSeconds;
+  let earliest: PreparedPrefetchFragment | null = null;
+  for (let i = 0; i < fragments.length; i++) {
+    const fragment = fragments[i]!;
+    const sn = trustedHlsMediaOrdinal(fragment.sn);
+    if (sn == null || !fragment.url) continue;
+    if (!Number.isFinite(fragment.start) || !Number.isFinite(fragment.duration) || fragment.duration <= 0) {
+      continue;
+    }
+    if (fragment.start + fragment.duration <= tip + 0.45) continue;
+    if (fragment.start > horizon) break;
+    const prepared = toPreparedPrefetchFragment(fragment, sn);
+    if (args.isPresent(prepared)) continue;
+    earliest = prepared;
+    break;
+  }
+  if (!earliest) return [];
+  const selected: PreparedPrefetchFragment[] = [earliest];
+  const successor = selectExactNextMediaFragment(
+    fragments,
+    earliest.sn,
+    playheadSeconds,
+    forwardWindowSeconds,
+  );
+  if (successor && !args.isPresent(successor)) {
+    selected.push(successor);
+  }
+  return selected;
+}
+
+/**
+ * Fixed-seed shared forward warm: treat a fragment as already handled when it
+ * is cached/in-flight, has no cooperative ownership, or is a local-owned key
+ * the viewer cannot open at origin. Remote-owned keys stay eligible so paused
+ * and playing tips can arm allowOrigin without waiting on hls.js FRAG_LOADING.
+ *
+ * Urgent tip admission must pass ready-cache presence only for `alreadyQueued`
+ * — a stale waitlisted/peer job must not mask an unresolved tip hole (88295).
+ * Dual warm may still pass hasFragmentOrOriginJob to avoid duplicate arms.
+ */
+export function isFixedSeedSharedPrefetchFragmentHandled(args: {
+  ownership: 'local' | 'remote' | null | undefined;
+  /** Local Direct recipe loadability; ignored for remote ownership. */
+  canLoadOrigin: boolean;
+  alreadyQueued: boolean;
+}): boolean {
+  if (args.alreadyQueued) return true;
+  if (args.ownership == null) return true;
+  if (args.ownership === 'local' && !args.canLoadOrigin) return true;
+  return false;
+}
+
+/**
+ * Fixed-seed shared remote-owner forward prefetch: one cooperative acquisition
+ * (peer cache, then designated allowOrigin fill). Never opens viewer Direct.
+ * Callers must wrap with `HlsSegmentStore.acquirePeer` so decoder demand joins.
+ */
+export async function fetchFixedSeedSharedRemoteOwnerPrefetch(
+  transport: HlsPeerTransport,
+  request: HlsSegmentRequest,
+  ordinal: number,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  if (signal.aborted) throw new DOMException('Peer acquisition aborted', 'AbortError');
+  if (!transport.requestCooperativeSegment) {
+    throw new Error('No cooperative remote-owner path');
+  }
+  if (transport.cooperativeOrigin?.(ordinal, request.url) !== 'remote') {
+    throw new Error('Expected remote cooperative ownership');
+  }
+  return transport.requestCooperativeSegment(request, ordinal, signal);
+}
+
+/** Gate FRAG_LOADING successor speculation: main media only, verified Direct remote ownership. */
+export function isPreparedLoadingSuccessorPrefetchEligible(args: {
+  enabled: boolean;
+  loadingType?: string | null;
+  loadingSn: unknown;
+  hasPart?: boolean;
+  next: PreparedPrefetchFragment | null;
+  cooperativeOrigin?: 'local' | 'remote' | null;
+}): boolean {
+  if (!args.enabled || args.hasPart) return false;
+  if (args.loadingType != null && args.loadingType !== 'main') return false;
+  if (trustedHlsMediaOrdinal(args.loadingSn) == null) return false;
+  if (!args.next) return false;
+  // Verified Direct readiness: only when parity assigns remote ownership for SN+1.
+  if (args.cooperativeOrigin === 'local') return false;
+  return true;
+}
+
+/**
+ * After an exact-successor cache-only miss, escalate to one remote allowOrigin owner fill
+ * only while contiguous reserve sits below the urgent floor. Keeps SN+1-only speculation:
+ * never origin-prefetch a second-ahead ordinal, and never escalate for local/null ownership.
+ */
+export function shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill(args: {
+  reserve: PreparedPlaybackReserve | null | undefined;
+  cooperativeOrigin: 'local' | 'remote' | null | undefined;
+}): boolean {
+  return args.cooperativeOrigin === 'remote'
+    && Boolean(args.reserve)
+    && isPreparedReserveBelowUrgentOriginFloor(args.reserve!);
+}
+
+/**
+ * FRAG_LOADING exact-successor peer acquisition: cache-only first, then at most one
+ * bounded remote-owner fill when `shouldEscalateAfterCacheMiss` stays true.
+ * Intended to run inside `HlsSegmentStore.acquirePeer` so playback joins the same key.
+ */
+export async function fetchPreparedSuccessorPrefetchPeer(
+  transport: HlsPeerTransport,
+  request: HlsSegmentRequest,
+  ordinal: number,
+  signal: AbortSignal,
+  options: {
+    /** Re-check ownership/reserve/epoch at miss time; false keeps cache-only miss. */
+    shouldEscalateAfterCacheMiss: () => boolean;
+  },
+): Promise<ArrayBuffer> {
+  if (signal.aborted) throw new DOMException('Peer acquisition aborted', 'AbortError');
+  const canOwner = Boolean(
+    transport.requestCooperativeSegment
+    && transport.cooperativeOrigin?.(ordinal, request.url) != null,
+  );
+  // Sole prepared owner already peeks cache on allowOrigin — skip short cache-only
+  // when the miss gate already wants an owner fill.
+  if (canOwner && transport.hasDirectSolePreparedOwner?.() && options.shouldEscalateAfterCacheMiss()) {
+    return transport.requestCooperativeSegment!(request, ordinal, signal, { skipCache: true });
+  }
+  if (canOwner) {
+    try {
+      return await transport.requestCooperativeSegment!(request, ordinal, signal, { cacheOnly: true });
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+  } else if (transport.requestCachedSegment) {
+    try {
+      return await transport.requestCachedSegment(request, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+  } else {
+    throw new Error('No cache-only peer path');
+  }
+  if (signal.aborted) throw new DOMException('Peer acquisition aborted', 'AbortError');
+  // Same acquirePeer flight: playback joining SN+1 must see the owner fill, not a dead cache miss.
+  if (!options.shouldEscalateAfterCacheMiss() || !transport.requestCooperativeSegment) {
+    throw new Error('Prepared successor prefetch cache miss');
+  }
+  return transport.requestCooperativeSegment(request, ordinal, signal, { skipCache: true });
+}
+
 type LoaderConstructor = new (config: HlsConfig) => Loader<FragmentLoaderContext>;
 
 export interface CreatePeerHlsLoaderOptions {
@@ -605,6 +1487,8 @@ export interface CreatePeerHlsLoaderOptions {
   originLoader: LoaderConstructor;
   onTransportChange?: (transport: 'origin' | 'peer') => void;
   canLoadOrigin?: (url: string) => boolean;
+  /** Current prepared playhead/buffer reserve for near-tail urgency; null when out of scope. */
+  preparedPlaybackReserve?: (url: string) => PreparedPlaybackReserve | null;
   onSegmentAcquired?: (segment: CachedHlsSegment, via: 'origin' | 'peer') => void;
 }
 
@@ -636,6 +1520,7 @@ export const createPeerHlsFragmentLoader = ({
   originLoader,
   onTransportChange,
   canLoadOrigin,
+  preparedPlaybackReserve,
   onSegmentAcquired,
 }: CreatePeerHlsLoaderOptions): LoaderConstructor => class PeerHlsFragmentLoader
 implements Loader<FragmentLoaderContext> {
@@ -645,6 +1530,8 @@ implements Loader<FragmentLoaderContext> {
   private abortController: AbortController | null = null;
   private callbacks: LoaderCallbacks<FragmentLoaderContext> | null = null;
   private timeoutId: number | null = null;
+  /** Monotonic expiry of the armed peer-path ceiling; feeds due-tail waitlist when present. */
+  private loaderDeadlineAt: number | null = null;
 
   constructor(config: HlsConfig) {
     this.origin = new originLoader(config);
@@ -667,6 +1554,7 @@ implements Loader<FragmentLoaderContext> {
       this.stats.loaded = data.byteLength;
       this.stats.total = data.byteLength;
       this.stats.chunkCount = 1;
+      const mediaOrdinal = trustedHlsMediaOrdinal(context.frag.sn);
       const segment: CachedHlsSegment = {
         ...request,
         data,
@@ -674,6 +1562,7 @@ implements Loader<FragmentLoaderContext> {
         mediaDurationSeconds: context.frag.duration,
         cachedAtMs: Date.now(),
         isInitializationSegment: context.frag.sn === 'initSegment',
+        ...(mediaOrdinal != null ? { mediaOrdinal } : {}),
         acquiredVia: via,
       };
       if (publish) {
@@ -682,6 +1571,8 @@ implements Loader<FragmentLoaderContext> {
         onSegmentAcquired?.(segment, via);
       }
       p2pLog('segment:acquired', { via, key: request.key, bytes: data.byteLength });
+      if (via === 'peer' && mediaOrdinal != null) {
+      }
       onTransportChange?.(via);
       callbacks.onSuccess({ url: context.url, data, code: 200 }, this.stats, context, null);
     };
@@ -704,6 +1595,7 @@ implements Loader<FragmentLoaderContext> {
       this.stats.chunkCount = 1;
       onTransportChange?.('origin');
       const originRequest = createHlsSegmentRequest(successContext);
+      const mediaOrdinal = trustedHlsMediaOrdinal(successContext.frag.sn);
       const segment: CachedHlsSegment = {
         ...originRequest,
         data,
@@ -711,6 +1603,7 @@ implements Loader<FragmentLoaderContext> {
         mediaDurationSeconds: successContext.frag.duration,
         cachedAtMs: Date.now(),
         isInitializationSegment: successContext.frag.sn === 'initSegment',
+        ...(mediaOrdinal != null ? { mediaOrdinal } : {}),
         acquiredVia: 'origin',
       };
       store.put(segment);
@@ -747,6 +1640,7 @@ implements Loader<FragmentLoaderContext> {
           const data = response.data;
           if (data instanceof ArrayBuffer) {
             const originRequest = createHlsSegmentRequest(successContext);
+            const mediaOrdinal = trustedHlsMediaOrdinal(successContext.frag.sn);
             const segment: CachedHlsSegment = {
               ...originRequest,
               data,
@@ -754,6 +1648,7 @@ implements Loader<FragmentLoaderContext> {
               mediaDurationSeconds: successContext.frag.duration,
               cachedAtMs: Date.now(),
               isInitializationSegment: successContext.frag.sn === 'initSegment',
+              ...(mediaOrdinal != null ? { mediaOrdinal } : {}),
               acquiredVia: 'origin',
             };
             store.put(segment);
@@ -815,8 +1710,15 @@ implements Loader<FragmentLoaderContext> {
       loadOrdinaryOrigin();
     };
 
+    /** Loader still bound to the current source (not destroy()/abort()/switch). */
+    const loaderStillCurrent = () => Boolean(
+      this.callbacks
+      && this.context === context
+      && this.origin
+      && !this.stats.aborted,
+    );
     const onDemandFailure = (controller: AbortController, error: unknown) => {
-      if (controller.signal.aborted || this.stats.aborted) return;
+      if (controller.signal.aborted || this.stats.aborted || !loaderStillCurrent()) return;
       if (isPreparedOriginRangeAuthError(error)) {
         reportOriginAuthFailure(error);
       } else if (error instanceof PreparedOriginDemandFailed) {
@@ -826,20 +1728,138 @@ implements Loader<FragmentLoaderContext> {
       }
     };
     const ordinal = typeof context.frag.sn === 'number' ? context.frag.sn : -1;
-    const cooperative = ordinal >= 0 && transport.requestCooperativeSegment && transport.cooperativeOrigin?.(ordinal) != null;
+    const ownership = ordinal >= 0 ? transport.cooperativeOrigin?.(ordinal, context.url) ?? null : null;
+    const cooperative = ordinal >= 0 && Boolean(transport.requestCooperativeSegment) && ownership != null;
+    const getUrgentPreparedReserve = () => {
+      if (ordinal < 0 || !protectedSegment() || (canLoadOrigin && !canLoadOrigin(context.url))) return null;
+      const reserve = preparedPlaybackReserve?.(context.url);
+      return reserve && isNextPreparedFragmentNearReserveFloor(reserve, context.frag.start, context.frag.duration)
+        ? reserve : null;
+    };
+    const urgentReserve = getUrgentPreparedReserve();
+    const escalateRemoteOwnerFill = shouldEscalatePreparedDueTailToRemoteOwnerFill({
+      urgent: Boolean(urgentReserve),
+      cooperativeOrigin: ownership,
+    });
+    /**
+     * Due-tail remote-owned: exact cache-only miss/timeout path first, then one
+     * authorized allowOrigin owner fill. Never opens parallel local Direct while
+     * that peer path can still settle. Skip-probe arms skip the fresh cache RTC.
+     */
+    const fetchDueTailPeer = async (jobSignal: AbortSignal, options?: { skipCache?: boolean }) => {
+      if (escalateRemoteOwnerFill && transport.requestCooperativeSegment) {
+        // Sole prepared owner: skip redundant short cache-only — owner allowOrigin
+        // already peeks cache / joins in-flight fills before CDN.
+        const skipCache = Boolean(options?.skipCache) || Boolean(transport.hasDirectSolePreparedOwner?.());
+        if (!skipCache && transport.requestCachedSegment) {
+          try {
+            return await transport.requestCachedSegment(request, jobSignal);
+          } catch (error) {
+            if (jobSignal.aborted) throw error;
+            // Cooperative cache miss / peer timeout → single owner fill below.
+          }
+        }
+        return transport.requestCooperativeSegment(request, ordinal, jobSignal, { skipCache: true });
+      }
+      if (urgentReserve) {
+        return transport.requestCachedSegment?.(request, jobSignal)
+          ?? Promise.reject(new Error('No prepared cache peer'));
+      }
+      if (cooperative) {
+        return transport.requestCooperativeSegment!(request, ordinal, jobSignal);
+      }
+      return transport.requestSegment(request, jobSignal);
+    };
+    /** Existing fragment-load budget (unchanged thresholds) — arm real abort expiry for due-tail. */
+    const originLoadBudgetMs = Math.min(config.loadPolicy?.maxLoadTimeMs ?? 25_000, 25_000);
+    const localDueTailProvideOptions = (signal: AbortSignal): SegmentProviderOptions => {
+      const options: SegmentProviderOptions = {
+        allowOrigin: true,
+        signal,
+        onPending: () => undefined,
+      };
+      if (!urgentReserve) return options;
+      options.ownerDemandLocal = true;
+      // Only when an established loader expiry exists (no invented waitlist-only deadline).
+      const existingExpiry = this.loaderDeadlineAt;
+      if (existingExpiry != null && existingExpiry > performance.now()) {
+        options.ownerDemandDeadlineAt = existingExpiry;
+      }
+      return options;
+    };
+    /**
+     * After a peer/owner miss: open local Direct/provide when prepared authority
+     * is null (legacy / lease retire) or the miss is an explicit parity
+     * suspension. A still-live remote plan must not open follower CDN on
+     * ordinary timeout/mismatch (dual CDN under fixed-seed mutual ready).
+     */
+    const livePreparedOwnership = (): 'local' | 'remote' | null => (
+      ordinal >= 0 ? transport.cooperativeOrigin?.(ordinal, context.url) ?? null : null
+    );
+    const fallBackAfterPeerMiss = (reason: string) => {
+      const live = livePreparedOwnership();
+      const suspensionFallback = isPreparedParitySuspensionMissReason(reason);
+      if (!suspensionFallback && preparedSplitBlocksLocalDirect({
+        role: live,
+        remoteRequestCouldBeAdmitted: false,
+      }) && live === 'remote') {
+        p2pLog('segment:origin-fallback', {
+          key: request.key,
+          reason,
+          blocked: 'prepared-remote-plan-live',
+        });
+        this.loaderDeadlineAt = null;
+        callbacks.onError(
+          { code: 0, text: 'Prepared remote owner unavailable while plan live' },
+          context,
+          null,
+          this.stats,
+        );
+        return;
+      }
+      p2pLog('segment:origin-fallback', {
+        key: request.key,
+        reason,
+        ...(suspensionFallback ? { suspensionFallback: true } : {}),
+      });
+      loadFromOrigin();
+    };
     const loadFromOrigin = () => {
-      if (!cooperative || this.stats.aborted || (canLoadOrigin && !canLoadOrigin(context.url))) {
+      if ((!cooperative && !urgentReserve) || this.stats.aborted || (canLoadOrigin && !canLoadOrigin(context.url))) {
         loadRawOrigin();
         return;
       }
       const controller = new AbortController();
       this.abortController = controller;
-      void Promise.resolve(store.provide(request.key, {
-        allowOrigin: true, signal: controller.signal, onPending: () => undefined,
-      })).then(data => {
-        if (controller.signal.aborted || this.stats.aborted) return;
+      // Due-tail: establish/reuse a real maxLoad abort expiry, then waitlist from it.
+      if (urgentReserve) {
+        const now = performance.now();
+        if (this.loaderDeadlineAt == null || this.loaderDeadlineAt <= now) {
+          this.loaderDeadlineAt = now + originLoadBudgetMs;
+        }
+        if (this.timeoutId === null) {
+          const remaining = Math.max(1, this.loaderDeadlineAt - now);
+          this.timeoutId = window.setTimeout(() => {
+            if (controller.signal.aborted || !loaderStillCurrent()) return;
+            controller.abort();
+            this.timeoutId = null;
+            this.loaderDeadlineAt = null;
+          }, remaining);
+        }
+      }
+      const provideResult = store.provide(request.key, localDueTailProvideOptions(controller.signal));
+      void Promise.resolve(provideResult).then(data => {
+        if (controller.signal.aborted || !loaderStillCurrent()) return;
+        if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
+        this.timeoutId = null;
+        this.loaderDeadlineAt = null;
         if (data) acceptPeerData(data, 'origin', false); else loadRawOrigin();
-      }, error => onDemandFailure(controller, error));
+      }, error => {
+        if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
+        this.timeoutId = null;
+        this.loaderDeadlineAt = null;
+        onDemandFailure(controller, error);
+      });
     };
     if (store.hasFragmentOrOriginJob(request.key)) {
       const controller = new AbortController();
@@ -850,15 +1870,51 @@ implements Loader<FragmentLoaderContext> {
         acceptPeerData(cached.data, cached.acquiredVia ?? 'origin', false);
         return;
       }
-      void Promise.resolve(store.provide(request.key, {
-        allowOrigin: true, signal: controller.signal, onPending: () => undefined,
-      })).then(data => {
-        if (controller.signal.aborted || this.stats.aborted) return;
+      if (store.hasPeerJob(request.key)) {
+        // Join the live peer flight — never open parallel Direct that would
+        // cancel an already-progressing body for this exact key.
+        void store.acquirePeer(request.key, controller.signal, jobSignal => fetchDueTailPeer(jobSignal)).then(data => {
+          if (controller.signal.aborted || !loaderStillCurrent()) return;
+          acceptPeerData(data);
+        }, error => {
+          if (controller.signal.aborted || !loaderStillCurrent()) return;
+          fallBackAfterPeerMiss(
+            error instanceof Error ? error.message : 'Shared peer flight failed',
+          );
+        });
+        return;
+      }
+      if (urgentReserve) {
+        const now = performance.now();
+        if (this.loaderDeadlineAt == null || this.loaderDeadlineAt <= now) {
+          this.loaderDeadlineAt = now + originLoadBudgetMs;
+        }
+        if (this.timeoutId === null) {
+          const remaining = Math.max(1, this.loaderDeadlineAt - now);
+          this.timeoutId = window.setTimeout(() => {
+            if (controller.signal.aborted || !loaderStillCurrent()) return;
+            controller.abort();
+            this.timeoutId = null;
+            this.loaderDeadlineAt = null;
+          }, remaining);
+        }
+      }
+      const provideResult = store.provide(request.key, localDueTailProvideOptions(controller.signal));
+      void Promise.resolve(provideResult).then(data => {
+        if (controller.signal.aborted || !loaderStillCurrent()) return;
+        if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
+        this.timeoutId = null;
+        this.loaderDeadlineAt = null;
         if (data) acceptPeerData(data, 'origin', false); else loadRawOrigin();
-      }, error => onDemandFailure(controller, error));
+      }, error => {
+        if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
+        this.timeoutId = null;
+        this.loaderDeadlineAt = null;
+        onDemandFailure(controller, error);
+      });
       return;
     }
-    if (mode === 'seed' && !cooperative) {
+    if (mode === 'seed' && !cooperative && !urgentReserve) {
       loadFromOrigin();
       return;
     }
@@ -867,28 +1923,55 @@ implements Loader<FragmentLoaderContext> {
     this.abortController = controller;
     // Discovery + one admitted origin fill + active payload each have their
     // own transport deadlines. This final ceiling only catches a broken adapter.
+    // Do not arm a speculative Direct hedge that would cancel a live peer body.
+    this.loaderDeadlineAt = performance.now() + 70_000;
     this.timeoutId = window.setTimeout(() => {
-      if (controller.signal.aborted) return;
-      controller.abort(); this.timeoutId = null; loadFromOrigin();
+      if (controller.signal.aborted || !loaderStillCurrent()) return;
+      // Remote-owner due-tail: keep a progressing body; only fall back after the
+      // peer path itself settles (miss/timeout/owner-fill failure).
+      if (escalateRemoteOwnerFill) return;
+      controller.abort(); this.timeoutId = null; this.loaderDeadlineAt = null;
+      if (!urgentReserve || getUrgentPreparedReserve()) {
+        fallBackAfterPeerMiss('Fragment loader ceiling');
+      } else {
+        callbacks.onTimeout(this.stats, context, null);
+      }
     }, 70_000);
-    const pending = cooperative
-      ? transport.requestCooperativeSegment!(request, ordinal, controller.signal)
-      : transport.requestSegment(request, controller.signal);
-    void pending.then((data) => {
-      if (controller.signal.aborted) return;
+    // Cache-only discovery never grants remote origin admission. A peer may
+    // still be acquiring this fragment independently for its own playback.
+    // Share one in-flight peer fetch per key with speculative prefetch.
+    // Remote-owned due-tail: cache miss/timeout escalates to one allowOrigin fill.
+    void store.acquirePeer(
+      request.key,
+      controller.signal,
+      jobSignal => fetchDueTailPeer(jobSignal),
+    ).then((data) => {
+      // Hard-ceiling abort already fell back; destroy/source-switch must not authorize.
+      if (controller.signal.aborted || !loaderStillCurrent()) return;
       if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
       this.timeoutId = null;
+      this.loaderDeadlineAt = null;
       // Mark the whole acquisition as transfer time, including time to first byte.
       acceptPeerData(data);
     }).catch((error: unknown) => {
-      if (controller.signal.aborted) return;
+      // Lease/suspension rejects without aborting this controller: same-source local fallback.
+      if (controller.signal.aborted || !loaderStillCurrent()) return;
+      // Keep loaderDeadlineAt through loadFromOrigin so due-tail waitlist can reuse it.
       if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
       this.timeoutId = null;
-      p2pLog('segment:origin-fallback', {
-        key: request.key,
-        reason: error instanceof Error ? error.message : 'Peer segment unavailable',
-      });
-      loadFromOrigin();
+      if (urgentReserve) {
+        if (!getUrgentPreparedReserve()) {
+          this.loaderDeadlineAt = null;
+          callbacks.onError({ code: 0, text: 'Prepared playback scope changed' }, context, null, this.stats);
+          return;
+        }
+        // Peer path already settled (miss / owner-fill failure). Abort only tears
+        // down this loader's subscriber — never hedge-cancel a still-live body.
+        controller.abort();
+      }
+      fallBackAfterPeerMiss(
+        error instanceof Error ? error.message : 'Peer segment unavailable',
+      );
     });
   }
 
@@ -906,6 +1989,7 @@ implements Loader<FragmentLoaderContext> {
     // silent: calling origin.abort() here re-enters onAbort -> destroy().
     if (this.timeoutId !== null) window.clearTimeout(this.timeoutId);
     this.timeoutId = null;
+    this.loaderDeadlineAt = null;
     this.abortController?.abort();
     this.abortController = null;
     const origin = this.origin;

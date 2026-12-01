@@ -34,6 +34,7 @@ interface UseSocketLifecycleOptions {
   preparedPlaybackRef: React.RefObject<PreparedPlaybackDescriptor | null> | { current: PreparedPlaybackDescriptor | null };
   sourcePublisherSocketIdRef: React.RefObject<string | null> | { current: string | null };
   roomIdRef: React.RefObject<string | null> | { current: string | null };
+  roomPeerStartupRef: { current: { roomId: string; seed: boolean } | null };
   isPlaybackPausedRef: React.RefObject<boolean> | { current: boolean };
   pendingUrlAutoplayRef: React.RefObject<boolean> | { current: boolean };
   localVideoRef: React.RefObject<HTMLVideoElement | null>;
@@ -96,6 +97,7 @@ export const useSocketLifecycle = ({
   preparedPlaybackRef,
   sourcePublisherSocketIdRef,
   roomIdRef,
+  roomPeerStartupRef,
   isPlaybackPausedRef,
   pendingUrlAutoplayRef,
   localVideoRef,
@@ -258,6 +260,7 @@ export const useSocketLifecycle = ({
 
     socket.on('room:created', (payload?: RoomCreatedPayload) => {
       if (!payload?.roomId || !payload.inviteLink) return;
+      roomPeerStartupRef.current = { roomId: payload.roomId, seed: true };
       setRoomId(payload.roomId);
       setRoomInviteLink(payload.inviteLink);
       setRoomPersistent(false);
@@ -292,6 +295,13 @@ export const useSocketLifecycle = ({
       if (!preserveLocalUrlStartupAutoplay) {
         setUrlAutoplayOnMount(false);
       }
+            if (roomPeerStartupRef.current?.roomId !== payload.room.roomId) {
+        roomPeerStartupRef.current = {
+          roomId: payload.room.roomId,
+          seed: payload.room.members[0]?.socketId === socket.id || payload.room.members.length === 0,
+        };
+      }
+      roomIdRef.current = payload.room.roomId;
       setRoomId(payload.room.roomId);
       setRoomInviteLink(payload.inviteLink ?? null);
       setRoomPersistent(Boolean(payload.room.persistent));

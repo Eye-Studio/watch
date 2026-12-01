@@ -3,9 +3,25 @@ import type Hls from 'hls.js';
 import type { MediaInfo, MediaPlayerClass, Representation } from 'dashjs';
 import type { AudioTrackOption, QualityOption, SourceType } from '../types/watch';
 import { formatQualityLabel } from '../utils/watch';
+import { getConfiguredPreparedOriginRangePlaylist } from '../media/preparedOriginRange';
 import {
+  createHlsSegmentRequest,
   createPeerHlsFragmentLoader,
+  createPublishingHlsPlaylistLoader,
+  FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS,
+  fetchFixedSeedSharedRemoteOwnerPrefetch,
+  fetchPreparedSuccessorPrefetchPeer,
   HlsSegmentStore,
+  isFixedSeedContiguousTipAdmissionUrgent,
+  isFixedSeedSharedPrefetchFragmentHandled,
+  isPreparedLoadingSuccessorPrefetchEligible,
+  isPreparedNextFragmentPrefetchEnabled,
+  selectExactNextMediaFragment,
+  selectFixedSeedContiguousTipAdmissionFragment,
+  selectFixedSeedSharedForwardPrefetchFragments,
+  shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
+  trustedHlsMediaOrdinal,
+  type CachedHlsSegment,
   type HlsPeerMode,
   type HlsPeerTransport,
 } from '../media/p2pHls';
@@ -25,6 +41,8 @@ interface UseUrlPlaybackOptions {
   roomId: string | null;
   sourceType: SourceType | null;
   sourceMediaUrl: string | null;
+  /** Absolute prepared playback URL when the room projects a prepared package. */
+  preparedPlaybackUrl?: string | null;
   /** When set, remount/transport epoch follows this (same-URL revision bumps). */
   mediaCacheEpoch?: string | null;
   playbackPositionMs: number;
@@ -56,11 +74,14 @@ export const useUrlPlayback = ({
   roomId,
   sourceType,
   sourceMediaUrl,
+  preparedPlaybackUrl = null,
   mediaCacheEpoch = null,
   playbackPositionMs,
   isPlaybackPaused,
   isSafariClient,
   playerMounted,
+  roomIdRef,
+  sourceMediaUrlRef,
   urlVideoRef,
   isPlaybackPausedRef,
   playbackPositionMsRef,
@@ -400,6 +421,32 @@ export const useUrlPlayback = ({
       }
 
       if (HlsCtor.isSupported()) {
+        const preparedPlayback = Boolean(hlsPeerMode && preparedPlaybackUrl && sourceMediaUrl === preparedPlaybackUrl);
+        const canLoadOrigin = (url: string) => {
+          if (url === sourceMediaUrl || hlsSegmentStore?.isOriginResource(url)) return true;
+          try {
+            const base = new URL(url);
+            for (const name of ['_HLS_msn', '_HLS_part', '_HLS_skip']) {
+              const suffix = new RegExp(`([?&])${name}=[^&]*(?=&|$)`);
+              base.search = base.search
+                .replace(suffix, '$1')
+                .replace(/&&+/g, '&')
+                .replace(/^[?]&/, '?')
+                .replace(/[?&]$/, '');
+            }
+            return base.href === sourceMediaUrl || hlsSegmentStore?.isOriginResource(base.href) === true;
+          } catch {
+            return false;
+          }
+        };
+        const playlistLoader = hlsSegmentStore
+          ? createPublishingHlsPlaylistLoader(
+            HlsCtor.DefaultConfig.loader as Parameters<typeof createPublishingHlsPlaylistLoader>[0],
+            hlsSegmentStore,
+            hlsPeerMode === 'peer' ? hlsPeerTransport ?? undefined : undefined,
+            hlsPeerMode === 'peer' ? canLoadOrigin : undefined,
+          )
+          : undefined;
         const peerFragmentLoader = hlsPeerMode && hlsPeerTransport
           ? createPeerHlsFragmentLoader({
             mode: hlsPeerMode,
@@ -409,18 +456,36 @@ export const useUrlPlayback = ({
               typeof createPeerHlsFragmentLoader
             >[0]['originLoader'],
             onTransportChange: setActiveHlsTransport,
+            canLoadOrigin: hlsPeerMode === 'peer' ? canLoadOrigin : undefined,
+            preparedPlaybackReserve: url => {
+              if (!isPreparedNextFragmentPrefetchEnabled()
+                || !preparedPlayback || cancelled || hlsRef.current !== hls || video.paused || video.seeking
+                || roomIdRef.current !== roomId || sourceMediaUrl !== sourceMediaUrlRef.current
+                || sourceMediaUrl !== getConfiguredPreparedOriginRangePlaylist()
+                || !urlHasOpenedRef.current || !canLoadOrigin(url)) return null;
+              const playheadSeconds = video.currentTime;
+              const buffered = video.buffered;
+              for (let i = 0; i < buffered.length; i++) {
+                if (buffered.start(i) <= playheadSeconds && buffered.end(i) >= playheadSeconds) {
+                  return { playheadSeconds, bufferedThroughSeconds: buffered.end(i) };
+                }
+              }
+              return null;
+            },
           })
           : undefined;
+        const forwardBufferSeconds = preparedPlayback && isPreparedNextFragmentPrefetchEnabled() ? 60 : hlsPeerMode ? 45 : 30;
         const hls = new HlsCtor({
           capLevelToPlayerSize: !hlsPeerMode,
           enableWorker: true,
-          maxBufferLength: 30,
-          maxMaxBufferLength: 60,
+          maxBufferLength: forwardBufferSeconds,
+          maxMaxBufferLength: hlsPeerMode ? 90 : 60,
           startPosition: Math.max(0, playbackPositionMsRef.current / 1_000),
           ...(hlsPeerMode ? { startLevel: 0 } : {}),
           ...(peerFragmentLoader ? { fLoader: peerFragmentLoader } : {}),
+          ...(playlistLoader ? { pLoader: playlistLoader } : {}),
         });
-        if (hlsPeerMode) hls.autoLevelCapping = 0;
+        // Peer transport changes delivery path, not ABR selection.
         hlsRef.current = hls;
         logUrlPlaybackDebug('hls:attach');
         hls.attachMedia(video);
@@ -430,15 +495,354 @@ export const useUrlPlayback = ({
           logUrlPlaybackDebug('hls:load-source');
           hls.loadSource(sourceMediaUrl);
         });
+        const registerFragments = (fragments: ReadonlyArray<import('hls.js').Fragment>) => {
+          if (cancelled || hlsRef.current !== hls || !hlsSegmentStore) return;
+          for (const frag of fragments) {
+            for (const item of [frag.initSegment, frag]) {
+              if (!item?.url || (hlsPeerMode === 'peer' && !canLoadOrigin(item.url))) continue;
+              const request = createHlsSegmentRequest({
+                url: item.url,
+                rangeStart: item.byteRangeStartOffset,
+                rangeEnd: item.byteRangeEndOffset,
+              });
+              const mediaOrdinal = trustedHlsMediaOrdinal(item.sn);
+              hlsSegmentStore.register({
+                ...request,
+                mediaStartSeconds: item.start,
+                mediaDurationSeconds: item.duration,
+                isInitializationSegment: item.sn === 'initSegment',
+                ...(mediaOrdinal != null ? { mediaOrdinal } : {}),
+              });
+            }
+          }
+        };
+        let prefetch: AbortController | null = null;
+        let nextFragPrefetch: AbortController | null = null;
+        const cancelPrefetch = () => {
+          prefetch?.abort();
+          prefetch = null;
+          nextFragPrefetch?.abort();
+          nextFragPrefetch = null;
+        };
+        const samplePreparedSuccessorReserve = (): { playheadSeconds: number; bufferedThroughSeconds: number } | null => {
+          if (cancelled || hlsRef.current !== hls || video.paused || video.seeking || !urlHasOpenedRef.current) {
+            return null;
+          }
+          const playheadSeconds = video.currentTime;
+          const buffered = video.buffered;
+          for (let i = 0; i < buffered.length; i++) {
+            if (buffered.start(i) <= playheadSeconds && buffered.end(i) >= playheadSeconds) {
+              return { playheadSeconds, bufferedThroughSeconds: buffered.end(i) };
+            }
+          }
+          return null;
+        };
+        const sampleContiguousBufferedThrough = (): number | null => {
+          if (cancelled || hlsRef.current !== hls || video.seeking || !urlHasOpenedRef.current) {
+            return null;
+          }
+          const playheadSeconds = video.currentTime;
+          const buffered = video.buffered;
+          for (let i = 0; i < buffered.length; i++) {
+            if (buffered.start(i) <= playheadSeconds && buffered.end(i) >= playheadSeconds) {
+              return buffered.end(i);
+            }
+          }
+          return null;
+        };
+        const warmFragments = (details: import('hls.js').LevelDetails | undefined) => {
+          if (cancelled || hlsRef.current !== hls || !details || details.live || !hlsSegmentStore || !hlsPeerMode || prefetch) return;
+          const position = urlHasOpenedRef.current ? video.currentTime : playbackPositionMsRef.current / 1_000;
+          const bufferedThrough = sampleContiguousBufferedThrough();
+          const sharedFixed = hlsSegmentStore.isFixedSeedSharedPrefetch();
+          const candidates = sharedFixed
+            ? selectFixedSeedSharedForwardPrefetchFragments(details.fragments, {
+              playheadSeconds: position,
+              bufferedThroughSeconds: bufferedThrough ?? undefined,
+              forwardWindowSeconds: forwardBufferSeconds,
+              isPresent: fragment => {
+                const ownership = hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) ?? null;
+                const request = createHlsSegmentRequest({
+                  url: fragment.url,
+                  rangeStart: fragment.rangeStart,
+                  rangeEnd: fragment.rangeEnd,
+                });
+                return isFixedSeedSharedPrefetchFragmentHandled({
+                  ownership,
+                  canLoadOrigin: hlsPeerMode !== 'peer' || canLoadOrigin(fragment.url),
+                  alreadyQueued: hlsSegmentStore.hasFragmentOrOriginJob(request.key),
+                });
+              },
+            }).map(fragment => {
+              const request = createHlsSegmentRequest({
+                url: fragment.url,
+                rangeStart: fragment.rangeStart,
+                rangeEnd: fragment.rangeEnd,
+              });
+              return { request, ordinal: fragment.sn };
+            })
+            : details.fragments.flatMap(fragment => {
+              if (typeof fragment.sn !== 'number' || fragment.start <= position + 1 || fragment.start >= position + 45
+                || hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) !== 'local'
+                || (hlsPeerMode === 'peer' && !canLoadOrigin(fragment.url))) return [];
+              const request = createHlsSegmentRequest({
+                url: fragment.url,
+                rangeStart: fragment.byteRangeStartOffset,
+                rangeEnd: fragment.byteRangeEndOffset,
+              });
+              return hlsSegmentStore.hasFragmentOrOriginJob(request.key) ? [] : [{ request, ordinal: fragment.sn }];
+            }).slice(0, 2);
+          if (candidates.length === 0) return;
+          const job = new AbortController();
+          prefetch = job;
+          const transport = hlsPeerTransport;
+          void (async () => {
+            await Promise.allSettled(candidates.map(async ({ request, ordinal }) => {
+              if (job.signal.aborted || cancelled || hlsRef.current !== hls) return;
+              const ownership = transport?.cooperativeOrigin?.(ordinal, request.url) ?? null;
+              if (ownership === 'local') {
+                await hlsSegmentStore.provide(request.key, { allowOrigin: true, signal: job.signal, onPending: () => {} });
+                return;
+              }
+              if (ownership !== 'remote' || !transport?.requestCooperativeSegment) return;
+              const data = await hlsSegmentStore.acquirePeer(
+                request.key,
+                job.signal,
+                jobSignal => fetchFixedSeedSharedRemoteOwnerPrefetch(transport, request, ordinal, jobSignal),
+              );
+              if (job.signal.aborted || cancelled || hlsRef.current !== hls || !data?.byteLength) return;
+              if (hlsSegmentStore.get(request.key)) return;
+              const detailsNow = hls.levels[hls.loadLevel]?.details ?? details;
+              const frag = detailsNow.fragments.find(item => trustedHlsMediaOrdinal(item.sn) === ordinal);
+              const segment: CachedHlsSegment = {
+                ...request,
+                data,
+                mediaStartSeconds: frag?.start ?? ordinal,
+                mediaDurationSeconds: frag?.duration && frag.duration > 0 ? frag.duration : 1,
+                cachedAtMs: Date.now(),
+                mediaOrdinal: ordinal,
+                acquiredVia: 'peer',
+              };
+              hlsSegmentStore.put(segment);
+              void transport.publishSegment?.(segment);
+            }));
+          })().catch(() => {}).finally(() => { if (prefetch === job) prefetch = null; });
+        };
+        const prefetchExactNextFragment = (
+          loadingFrag: {
+            sn: number | 'initSegment';
+            type?: string;
+            level: number;
+            start: number;
+            duration: number;
+          } | undefined,
+          part?: unknown,
+        ) => {
+          if (
+            !preparedPlayback
+            || cancelled
+            || hlsRef.current !== hls
+            || !loadingFrag
+            || !hlsSegmentStore
+            || !hlsPeerTransport
+            || !hlsPeerMode
+            || nextFragPrefetch
+            || video.seeking
+            || !urlHasOpenedRef.current
+          ) return;
+          const details = hls.levels[loadingFrag.level]?.details;
+          if (!details || details.live) return;
+          const loadingSn = trustedHlsMediaOrdinal(loadingFrag.sn);
+          if (loadingSn == null) return;
+          const next = selectExactNextMediaFragment(
+            details.fragments,
+            loadingSn,
+            video.currentTime,
+            forwardBufferSeconds,
+          );
+          const ownership = next
+            ? hlsPeerTransport.cooperativeOrigin?.(next.sn, next.url) ?? null
+            : null;
+          if (!isPreparedLoadingSuccessorPrefetchEligible({
+            enabled: isPreparedNextFragmentPrefetchEnabled(),
+            loadingType: loadingFrag.type,
+            loadingSn: loadingFrag.sn,
+            hasPart: part != null,
+            next,
+            cooperativeOrigin: ownership,
+          })) return;
+          if (!next || (hlsPeerMode === 'peer' && !canLoadOrigin(next.url))) return;
+          const request = createHlsSegmentRequest({
+            url: next.url,
+            rangeStart: next.rangeStart,
+            rangeEnd: next.rangeEnd,
+          });
+          if (hlsSegmentStore.hasFragmentOrOriginJob(request.key)) return;
+          const job = new AbortController();
+          nextFragPrefetch = job;
+          const transport = hlsPeerTransport;
+          void hlsSegmentStore.acquirePeer(request.key, job.signal, jobSignal => (
+            fetchPreparedSuccessorPrefetchPeer(transport, request, next.sn, jobSignal, {
+              shouldEscalateAfterCacheMiss: () => {
+                if (
+                  job.signal.aborted
+                  || cancelled
+                  || hlsRef.current !== hls
+                  || video.seeking
+                ) return false;
+                const liveOwnership = transport.cooperativeOrigin?.(next.sn, next.url) ?? null;
+                return shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+                  reserve: samplePreparedSuccessorReserve(),
+                  cooperativeOrigin: liveOwnership,
+                });
+              },
+            })
+          )).then(data => {
+            if (job.signal.aborted || cancelled || hlsRef.current !== hls || !data?.byteLength) return;
+            if (hlsSegmentStore.get(request.key)) return;
+            const segment: CachedHlsSegment = {
+              ...request,
+              data,
+              mediaStartSeconds: next.start,
+              mediaDurationSeconds: next.duration,
+              cachedAtMs: Date.now(),
+              mediaOrdinal: next.sn,
+              acquiredVia: 'peer',
+            };
+            hlsSegmentStore.put(segment);
+            void transport.publishSegment?.(segment);
+          }).catch(() => {}).finally(() => { if (nextFragPrefetch === job) nextFragPrefetch = null; });
+        };
+        video.addEventListener('seeking', cancelPrefetch);
+        const pausedWarmTimer = window.setInterval(() => {
+          if (video.paused && !video.seeking) {
+            warmFragments(hls.levels[hls.loadLevel]?.details ?? hls.latestLevelDetails ?? undefined);
+            if (hlsPeerTransport?.wantsPreparedRecipeVerification?.()) verifyCooperativeRecipes(hls.loadLevel);
+          }
+        }, 2500);
+        let tipAdmissionInFlight: AbortController | null = null;
+        const tipAdmissionTickMs = Math.min(1_000, FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
+        const tipAdmissionTimer = window.setInterval(() => {
+          if (cancelled || hlsRef.current !== hls || !hlsSegmentStore?.isFixedSeedSharedPrefetch()) return;
+          if (video.seeking || !urlHasOpenedRef.current || tipAdmissionInFlight) return;
+          const bufferedThrough = sampleContiguousBufferedThrough();
+          if (bufferedThrough == null) return;
+          const playheadSeconds = video.currentTime;
+          if (!isFixedSeedContiguousTipAdmissionUrgent({ playheadSeconds, bufferedThroughSeconds: bufferedThrough })) {
+            return;
+          }
+          const details = hls.levels[hls.loadLevel]?.details ?? hls.latestLevelDetails ?? undefined;
+          if (!details || details.live || !hlsPeerMode) return;
+          const tip = selectFixedSeedContiguousTipAdmissionFragment(details.fragments, {
+            playheadSeconds,
+            bufferedThroughSeconds: bufferedThrough,
+            isPresent: fragment => {
+              const ownership = hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) ?? null;
+              const request = createHlsSegmentRequest({
+                url: fragment.url,
+                rangeStart: fragment.rangeStart,
+                rangeEnd: fragment.rangeEnd,
+              });
+              return isFixedSeedSharedPrefetchFragmentHandled({
+                ownership,
+                canLoadOrigin: hlsPeerMode !== 'peer' || canLoadOrigin(fragment.url),
+                alreadyQueued: Boolean(hlsSegmentStore.get(request.key)),
+              });
+            },
+          });
+          if (!tip) return;
+          const ownership = hlsPeerTransport?.cooperativeOrigin?.(tip.sn, tip.url) ?? null;
+          if (ownership == null) return;
+          const request = createHlsSegmentRequest({
+            url: tip.url,
+            rangeStart: tip.rangeStart,
+            rangeEnd: tip.rangeEnd,
+          });
+          if (hlsSegmentStore.get(request.key)) return;
+          if (ownership === 'local') {
+            if (hlsPeerMode === 'peer' && !canLoadOrigin(tip.url)) return;
+            const job = new AbortController();
+            tipAdmissionInFlight = job;
+            void Promise.resolve(hlsSegmentStore.provide(request.key, {
+              allowOrigin: true,
+              signal: job.signal,
+              onPending: () => {},
+            })).catch(() => {}).finally(() => {
+              if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
+            });
+            return;
+          }
+          if (ownership !== 'remote' || !hlsPeerTransport?.requestCooperativeSegment) return;
+          const transport = hlsPeerTransport;
+          const job = new AbortController();
+          tipAdmissionInFlight = job;
+          void hlsSegmentStore.acquirePeer(
+            request.key,
+            job.signal,
+            jobSignal => fetchFixedSeedSharedRemoteOwnerPrefetch(transport, request, tip.sn, jobSignal),
+          ).then(data => {
+            if (job.signal.aborted || cancelled || hlsRef.current !== hls || !data?.byteLength) return;
+            if (hlsSegmentStore.get(request.key)) return;
+            const segment: CachedHlsSegment = {
+              ...request,
+              data,
+              mediaStartSeconds: tip.start,
+              mediaDurationSeconds: tip.duration > 0 ? tip.duration : 1,
+              cachedAtMs: Date.now(),
+              mediaOrdinal: tip.sn,
+              acquiredVia: 'peer',
+            };
+            hlsSegmentStore.put(segment);
+            void transport.publishSegment?.(segment);
+          }).catch(() => {}).finally(() => {
+            if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
+          });
+        }, tipAdmissionTickMs);
+        const verificationAbort = new AbortController();
+        let verifyingPlaylists = false;
+        let nextVerificationAt = 0;
+        const verifyCooperativeRecipes = (level: number) => {
+          const preparedVerify = hlsPeerTransport?.wantsPreparedRecipeVerification?.() === true;
+          if (!hlsSegmentStore || verifyingPlaylists || performance.now() < nextVerificationAt) return;
+          if (!preparedVerify) {
+            if (hlsPeerMode !== 'peer' || hlsPeerTransport?.cooperativeOrigin?.(0) !== 'local') return;
+          } else if (!hlsPeerMode) {
+            return;
+          }
+          const item = hls.levels[level];
+          const details = item?.details;
+          if (!details || details.live) return;
+          verifyingPlaylists = true;
+          nextVerificationAt = performance.now() + 5_000;
+          const signal = AbortSignal.any([verificationAbort.signal, AbortSignal.timeout(4_000)]);
+          void (async () => {
+            await hlsSegmentStore.verifyOriginPlaylist(sourceMediaUrl, signal);
+            const variant = item.uri;
+            if (variant && variant !== sourceMediaUrl) {
+              await hlsSegmentStore.verifyOriginPlaylist(variant, signal);
+            }
+            registerFragments(details.fragments);
+            if (preparedVerify) hlsPeerTransport?.notifyPreparedRecipesReady?.();
+          })().catch(() => {}).finally(() => { verifyingPlaylists = false; });
+        };
+        hls.on(HlsCtor.Events.DESTROYING, () => {
+          window.clearInterval(pausedWarmTimer);
+          window.clearInterval(tipAdmissionTimer);
+          tipAdmissionInFlight?.abort();
+          tipAdmissionInFlight = null;
+          verificationAbort.abort();
+          video.removeEventListener('seeking', cancelPrefetch);
+          cancelPrefetch();
+        });
         hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
           logUrlPlaybackDebug('hls:manifest-parsed');
-          const availableLevels = hlsPeerMode ? hls.levels.slice(0, 1) : hls.levels;
+          const availableLevels = hls.levels;
           const nextQualityOptions: QualityOption[] = availableLevels.map((level, index) => ({
             level: index,
             label: formatQualityLabel(level.height, level.bitrate, `Level ${index + 1}`),
           }));
           setQualityOptions(nextQualityOptions);
-          setSelectedQualityLevel(hlsPeerMode ? 0 : hls.currentLevel);
+          setSelectedQualityLevel(hls.currentLevel);
 
           const nextAudioOptions: AudioTrackOption[] = hls.audioTracks.map((track, index) => ({
             index,
@@ -450,19 +854,26 @@ export const useUrlPlayback = ({
             void tryAutoplayUrlVideo(video);
           }
         });
-        hls.on(HlsCtor.Events.FRAG_BUFFERED, () => {
-          logUrlPlaybackDebug('hls:frag-buffered');
-          if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current && video.paused) {
-            void tryAutoplayUrlVideo(video);
-          }
+        hls.on(HlsCtor.Events.LEVEL_LOADED, (_event, data) => {
+          registerFragments(data.details.fragments);
+          warmFragments(data.details);
+          verifyCooperativeRecipes(data.level);
         });
-        hls.on(HlsCtor.Events.FRAG_LOADING, () => {
+        hls.on(HlsCtor.Events.FRAG_LOADING, (_event, data) => {
           logUrlPlaybackDebug('hls:frag-loading');
+          prefetchExactNextFragment(data.frag, data.part);
           if (!urlHasOpenedRef.current) {
             setUrlLoaderVisibility(true, 'Preparing video...');
             return;
           }
           maybeShowUrlBufferingLoader('Buffering video...');
+        });
+        hls.on(HlsCtor.Events.FRAG_BUFFERED, () => {
+          logUrlPlaybackDebug('hls:frag-buffered');
+          warmFragments(hls.levels[hls.loadLevel]?.details ?? hls.latestLevelDetails ?? undefined);
+          if (pendingUrlAutoplayRef.current && !isPlaybackPausedRef.current && video.paused) {
+            void tryAutoplayUrlVideo(video);
+          }
         });
         hls.on(HlsCtor.Events.LEVEL_LOADING, () => {
           logUrlPlaybackDebug('hls:level-loading');
@@ -738,6 +1149,10 @@ export const useUrlPlayback = ({
     hlsPeerMode,
     hlsPeerTransport,
     hlsSegmentStore,
+    preparedPlaybackUrl,
+    roomId,
+    roomIdRef,
+    sourceMediaUrlRef,
     logUrlPlaybackDebug,
     maybeShowUrlBufferingLoader,
     pendingUrlAutoplayRef,

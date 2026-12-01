@@ -6,9 +6,27 @@ import {
   selectMovieOrigin,
   createHlsSegmentKey,
   createHlsPlaylistKey,
+  createHlsSegmentRequest,
   createPeerHlsFragmentLoader,
   createPublishingHlsPlaylistLoader,
+  comparePreparedOwnerDemandPriority,
+  fetchFixedSeedSharedRemoteOwnerPrefetch,
+  fetchPreparedSuccessorPrefetchPeer,
+  FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS,
+  FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS,
   HlsSegmentStore,
+  isFixedSeedContiguousTipAdmissionUrgent,
+  isFixedSeedSharedPrefetchFragmentHandled,
+  isNextPreparedFragmentNearReserveFloor,
+  isPreparedLoadingSuccessorPrefetchEligible,
+  isPreparedNextFragmentPrefetchEnabled,
+  isPreparedReserveBelowUrgentOriginFloor,
+  selectExactNextMediaFragment,
+  selectFixedSeedContiguousTipAdmissionFragment,
+  selectFixedSeedSharedForwardPrefetchFragments,
+  shouldEscalatePreparedDueTailToRemoteOwnerFill,
+  shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
+  PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS,
   type CachedHlsSegment,
 } from '../src/media/p2pHls.ts';
 
@@ -598,4 +616,1190 @@ test('the HLS room seed accepts a remote-owned fragment and reports the transfer
     }
   }
   assert.deepEqual(events, ['remote request', '12:peer']);
+});
+
+test('peer loader falls back to local origin after lease abort while still current', async () => {
+  let originLoads = 0;
+  let rejectPeer!: (error: Error) => void;
+  class WorkingOriginLoader {
+    load(context: unknown, _config: unknown, callbacks: { onSuccess: (...args: unknown[]) => void }) {
+      originLoads += 1;
+      callbacks.onSuccess(
+        { url: 'https://cdn.test/segment.m4s', data: Uint8Array.from([9]).buffer, code: 200 },
+        { loading: { start: 0, first: 1, end: 1 } },
+        context,
+        null,
+      );
+    }
+    abort() {}
+    destroy() {}
+  }
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store: new HlsSegmentStore(),
+    originLoader: WorkingOriginLoader as never,
+    transport: {
+      requestSegment: () => new Promise((_resolve, reject) => { rejectPeer = reject; }),
+    },
+  });
+  const loader = new LoaderClass({} as never);
+  const data = new Promise<ArrayBuffer>((resolve, reject) => {
+    loader.load({
+      url: 'https://cdn.test/segment.m4s',
+      frag: { start: 0, duration: 6, sn: 1 },
+      responseType: 'arraybuffer',
+    } as never, { timeout: 500, loadPolicy: { maxLoadTimeMs: 500 } } as never, {
+      onSuccess: (response: { data: ArrayBuffer }) => resolve(response.data),
+      onError: (error: { text: string }) => reject(new Error(error.text)),
+      onTimeout: () => reject(new Error('timeout')),
+      onAbort: () => reject(new Error('aborted')),
+    } as never);
+  });
+  rejectPeer(new DOMException('Prepared parity suspended', 'AbortError'));
+  assert.deepEqual(new Uint8Array(await data), Uint8Array.from([9]));
+  assert.equal(originLoads, 1);
+  loader.destroy();
+});
+
+test('destroyed peer loader must not authorize a stale peer callback after source switch', async () => {
+  let originLoads = 0;
+  let resolvePeer!: (data: ArrayBuffer) => void;
+  class CountingOrigin {
+    load() { originLoads += 1; }
+    abort() {}
+    destroy() {}
+  }
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store: new HlsSegmentStore(),
+    originLoader: CountingOrigin as never,
+    transport: {
+      requestSegment: () => new Promise((resolve) => { resolvePeer = resolve; }),
+    },
+  });
+  const loader = new LoaderClass({} as never);
+  let succeeded = false;
+  loader.load({
+    url: 'https://cdn.test/old-source.m4s',
+    frag: { start: 0, duration: 6, sn: 1 },
+    responseType: 'arraybuffer',
+  } as never, { timeout: 500, loadPolicy: { maxLoadTimeMs: 500 } } as never, {
+    onSuccess: () => { succeeded = true; },
+    onError: () => undefined,
+    onTimeout: () => undefined,
+    onAbort: () => undefined,
+  } as never);
+  loader.destroy();
+  resolvePeer(Uint8Array.from([1, 2, 3]).buffer);
+  await Promise.resolve();
+  assert.equal(succeeded, false);
+  assert.equal(originLoads, 0);
+});
+
+test('prepared reserve admission applies only to the next contiguous fragment near the 30s floor', () => {
+  assert.equal(isNextPreparedFragmentNearReserveFloor({ playheadSeconds: 10, bufferedThroughSeconds: 51 }, 51.1, 2), true);
+  assert.equal(isNextPreparedFragmentNearReserveFloor({ playheadSeconds: 10, bufferedThroughSeconds: 39 }, 39, 2), true);
+  assert.equal(isNextPreparedFragmentNearReserveFloor({ playheadSeconds: 10, bufferedThroughSeconds: 10 }, 10, 2), true);
+  assert.equal(isNextPreparedFragmentNearReserveFloor({ playheadSeconds: 10, bufferedThroughSeconds: 55 }, 55, 2), false);
+  assert.equal(isNextPreparedFragmentNearReserveFloor({ playheadSeconds: 10, bufferedThroughSeconds: 48 }, 52, 2), false);
+  assert.equal(isNextPreparedFragmentNearReserveFloor({ playheadSeconds: 10, bufferedThroughSeconds: 48 }, 47.8, .1), false);
+});
+
+test('urgent reserve floor is contiguous ahead strictly below 38s', () => {
+  const below = { playheadSeconds: 2, bufferedThroughSeconds: 39 }; // ahead 37
+  const atFloor = { playheadSeconds: 2, bufferedThroughSeconds: 40 }; // ahead 38
+  const above = { playheadSeconds: 2, bufferedThroughSeconds: 42 }; // ahead 40
+  assert.equal(isPreparedReserveBelowUrgentOriginFloor(below), true);
+  assert.equal(isPreparedReserveBelowUrgentOriginFloor(atFloor), false);
+  assert.equal(isPreparedReserveBelowUrgentOriginFloor(above), false);
+});
+
+test('exact next-fragment selector returns only the loading SN contiguous successor', () => {
+  const fragments = [
+    { sn: 'initSegment', url: 'https://cdn.test/init.mp4', start: 0, duration: 0, cc: 0 },
+    { sn: 10, url: 'https://cdn.test/10.m4s', start: 20, duration: 2, cc: 0, byteRangeStartOffset: 0, byteRangeEndOffset: 100 },
+    { sn: 11, url: 'https://cdn.test/11.m4s', start: 22, duration: 2, cc: 0, byteRangeStartOffset: 100, byteRangeEndOffset: 200 },
+    { sn: 12, url: 'https://cdn.test/12.m4s', start: 24, duration: 2, cc: 0 },
+    { sn: 13, url: 'https://cdn.test/13.m4s', start: 30, duration: 2, cc: 1 },
+  ];
+  const next = selectExactNextMediaFragment(fragments, 10, 20);
+  assert.equal(next?.sn, 11);
+  assert.equal(next?.start, 22);
+  assert.equal(next?.rangeStart, 100);
+  assert.equal(next?.rangeEnd, 200);
+  assert.equal(selectExactNextMediaFragment(fragments, 11, 20)?.sn, 12);
+  assert.equal(selectExactNextMediaFragment(fragments, 12, 20), null); // gap + cc change before 13
+  assert.equal(selectExactNextMediaFragment(fragments, 10, 20, 1), null); // beyond forward window
+  assert.equal(selectExactNextMediaFragment(fragments, 9, 20), null); // loading SN absent
+  assert.equal(selectExactNextMediaFragment(
+    [
+      { sn: 10, url: 'https://cdn.test/10.m4s', start: 20, duration: 2, cc: 0 },
+      { sn: 11, url: 'https://cdn.test/11.m4s', start: 22, duration: 2, cc: 1 },
+    ],
+    10,
+    20,
+  ), null); // map/cc discontinuity
+});
+
+test('FRAG_LOADING successor eligibility requires prepared rollout and verified Direct remote ownership', () => {
+  const next = { sn: 11, url: 'https://cdn.test/11.m4s', start: 22, duration: 2 };
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingType: 'main', loadingSn: 10, next, cooperativeOrigin: 'remote',
+  }), true);
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingType: 'main', loadingSn: 10, next, cooperativeOrigin: null,
+  }), true);
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: false, loadingType: 'main', loadingSn: 10, next, cooperativeOrigin: 'remote',
+  }), false);
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingType: 'audio', loadingSn: 10, next, cooperativeOrigin: 'remote',
+  }), false);
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingType: 'main', loadingSn: 'initSegment', next, cooperativeOrigin: 'remote',
+  }), false);
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingType: 'main', loadingSn: 10, next, hasPart: true, cooperativeOrigin: 'remote',
+  }), false);
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingType: 'main', loadingSn: 10, next, cooperativeOrigin: 'local',
+  }), false);
+  try {
+    vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', undefined);
+    assert.equal(isPreparedNextFragmentPrefetchEnabled(), false);
+    vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', 'true');
+    assert.equal(isPreparedNextFragmentPrefetchEnabled(), true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('exact successor owner-fill gate is remote-only below the urgent reserve floor', () => {
+  const below = { playheadSeconds: 2, bufferedThroughSeconds: 39 }; // ahead 37
+  const atFloor = { playheadSeconds: 2, bufferedThroughSeconds: 40 }; // ahead 38
+  assert.equal(shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+    reserve: below, cooperativeOrigin: 'remote',
+  }), true);
+  assert.equal(shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+    reserve: atFloor, cooperativeOrigin: 'remote',
+  }), false);
+  assert.equal(shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+    reserve: below, cooperativeOrigin: 'local',
+  }), false);
+  assert.equal(shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+    reserve: below, cooperativeOrigin: null,
+  }), false);
+  assert.equal(shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+    reserve: null, cooperativeOrigin: 'remote',
+  }), false);
+});
+
+test('two consecutive missing segments escalate only earliest remote successor; playback joins prefetch', async () => {
+  const frags = [
+    { sn: 10, url: 'https://cdn.test/u10.m4s', start: 0, duration: 4 },
+    { sn: 11, url: 'https://cdn.test/u11.m4s', start: 4, duration: 4 },
+    { sn: 12, url: 'https://cdn.test/u12.m4s', start: 8, duration: 4 },
+  ];
+  const next = selectExactNextMediaFragment(frags, 10, 0);
+  assert.equal(next?.sn, 11); // not 12
+  assert.equal(isPreparedLoadingSuccessorPrefetchEligible({
+    enabled: true, loadingSn: 10, next, cooperativeOrigin: 'remote',
+  }), true);
+  assert.equal(comparePreparedOwnerDemandPriority(
+    { mediaOrdinal: 11, deadlineAt: 100, preferLocal: false },
+    { mediaOrdinal: 12, deadlineAt: 1, preferLocal: true },
+  ) < 0, true);
+
+  const store = new HlsSegmentStore();
+  const request11 = createHlsSegmentRequest({ url: next!.url });
+  const request12 = createHlsSegmentRequest({ url: frags[2]!.url });
+  const ordered: string[] = [];
+  let ownerStarts = 0;
+  let releaseOwner!: (value: ArrayBuffer) => void;
+  const ownerPending = new Promise<ArrayBuffer>(resolve => { releaseOwner = resolve; });
+  const transport = {
+    cooperativeOrigin: (ordinal: number) => (ordinal === 11 || ordinal === 12 ? 'remote' as const : null),
+    requestSegment: async () => {
+      throw new Error('ordinary requestSegment must not run');
+    },
+    async requestCooperativeSegment(
+      req: ReturnType<typeof createHlsSegmentRequest>,
+      ordinal: number,
+      _signal: AbortSignal,
+      options?: { cacheOnly?: boolean; skipCache?: boolean },
+    ) {
+      if (ordinal === 12 || req.key === request12.key) {
+        throw new Error('second-ahead ordinal must not be origin-prefetched');
+      }
+      assert.equal(ordinal, 11);
+      if (options?.cacheOnly) {
+        ordered.push('cache');
+        throw new Error('Cache miss');
+      }
+      assert.equal(options?.skipCache, true);
+      ordered.push('owner');
+      ownerStarts += 1;
+      return ownerPending;
+    },
+  };
+
+  const belowFloor = { playheadSeconds: 0, bufferedThroughSeconds: 4 }; // ahead 4 < 38
+  const prefetch = store.acquirePeer(request11.key, new AbortController().signal, jobSignal => (
+    fetchPreparedSuccessorPrefetchPeer(transport, request11, 11, jobSignal, {
+      shouldEscalateAfterCacheMiss: () => shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+        reserve: belowFloor,
+        cooperativeOrigin: transport.cooperativeOrigin(11),
+      }),
+    })
+  ));
+
+  class ForbiddenOrigin {
+    load() { throw new Error('origin must not run while owner fill is live'); }
+    abort() {}
+    destroy() {}
+  }
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store,
+    originLoader: ForbiddenOrigin as never,
+    canLoadOrigin: () => true,
+    preparedPlaybackReserve: () => belowFloor,
+    transport: {
+      ...transport,
+      requestCachedSegment: async () => {
+        throw new Error('loader must join prefetch peer job');
+      },
+    },
+  });
+  const loader = new LoaderClass({} as never);
+  const playback = new Promise<ArrayBuffer>((resolve, reject) => {
+    loader.load({
+      url: request11.url,
+      frag: { start: 4, duration: 4, sn: 11 },
+      responseType: 'arraybuffer',
+    } as never, { timeout: 5_000, loadPolicy: { maxLoadTimeMs: 5_000 } } as never, {
+      onSuccess: (response: { data: ArrayBuffer }) => resolve(response.data),
+      onError: (error: { text: string }) => reject(new Error(error.text)),
+      onTimeout: () => reject(new Error('timeout')),
+      onAbort: () => reject(new Error('aborted')),
+    } as never);
+  });
+
+  await vi.waitFor(() => assert.deepEqual(ordered, ['cache', 'owner']));
+  assert.equal(ownerStarts, 1);
+  assert.equal(store.hasPeerJob(request11.key), true);
+  assert.equal(store.hasPeerJob(request12.key), false);
+
+  releaseOwner(Uint8Array.from([1, 2, 3]).buffer);
+  const [prefetchData, playbackData] = await Promise.all([prefetch, playback]);
+  assert.deepEqual([...new Uint8Array(prefetchData)], [1, 2, 3]);
+  assert.deepEqual([...new Uint8Array(playbackData)], [1, 2, 3]);
+  assert.equal(ownerStarts, 1);
+  assert.deepEqual(ordered, ['cache', 'owner']);
+  loader.destroy();
+});
+
+test('exact successor prefetch stays cache-only above the urgent floor', async () => {
+  const request = createHlsSegmentRequest({ url: 'https://cdn.test/u11.m4s' });
+  const ordered: string[] = [];
+  const transport = {
+    cooperativeOrigin: () => 'remote' as const,
+    requestSegment: async () => {
+      throw new Error('unused');
+    },
+    async requestCooperativeSegment(
+      _req: ReturnType<typeof createHlsSegmentRequest>,
+      _ordinal: number,
+      _signal: AbortSignal,
+      options?: { cacheOnly?: boolean; skipCache?: boolean },
+    ) {
+      if (options?.cacheOnly) {
+        ordered.push('cache');
+        throw new Error('Cache miss');
+      }
+      ordered.push('owner');
+      return Uint8Array.of(9).buffer;
+    },
+  };
+  await assert.rejects(
+    () => fetchPreparedSuccessorPrefetchPeer(transport, request, 11, new AbortController().signal, {
+      shouldEscalateAfterCacheMiss: () => shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+        reserve: { playheadSeconds: 0, bufferedThroughSeconds: 40 }, // ahead 40
+        cooperativeOrigin: 'remote',
+      }),
+    }),
+    /cache miss/i,
+  );
+  assert.deepEqual(ordered, ['cache']);
+});
+
+test('sole prepared owner successor prefetch skips redundant cache-only before owner fill', async () => {
+  const request = createHlsSegmentRequest({ url: 'https://cdn.test/u11.m4s' });
+  const ordered: string[] = [];
+  const transport = {
+    cooperativeOrigin: () => 'remote' as const,
+    hasDirectSolePreparedOwner: () => true,
+    requestSegment: async () => {
+      throw new Error('unused');
+    },
+    requestCachedSegment: async () => {
+      ordered.push('cached-segment');
+      throw new Error('must not probe cache-only');
+    },
+    async requestCooperativeSegment(
+      _req: ReturnType<typeof createHlsSegmentRequest>,
+      _ordinal: number,
+      _signal: AbortSignal,
+      options?: { cacheOnly?: boolean; skipCache?: boolean },
+    ) {
+      if (options?.cacheOnly) {
+        ordered.push('cache');
+        throw new Error('must not cache-only');
+      }
+      assert.equal(options?.skipCache, true);
+      ordered.push('owner');
+      return Uint8Array.of(3).buffer;
+    },
+  };
+  const data = await fetchPreparedSuccessorPrefetchPeer(
+    transport,
+    request,
+    11,
+    new AbortController().signal,
+    {
+      shouldEscalateAfterCacheMiss: () => shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill({
+        reserve: { playheadSeconds: 0, bufferedThroughSeconds: 4 },
+        cooperativeOrigin: 'remote',
+      }),
+    },
+  );
+  assert.deepEqual([...new Uint8Array(data)], [3]);
+  assert.deepEqual(ordered, ['owner']);
+});
+
+test('peer acquirePeer single-flights a key and stays cache-only', async () => {
+  const store = new HlsSegmentStore();
+  const key = createHlsSegmentKey({ url: 'https://cdn.test/next.m4s' });
+  let starts = 0;
+  let release!: (value: ArrayBuffer) => void;
+  const body = Uint8Array.from([3, 4, 5]).buffer;
+  const first = store.acquirePeer(key, new AbortController().signal, () => {
+    starts += 1;
+    return new Promise<ArrayBuffer>(resolve => { release = resolve; });
+  });
+  const second = store.acquirePeer(key, new AbortController().signal, () => {
+    starts += 1;
+    return Promise.reject(new Error('must join'));
+  });
+  assert.equal(starts, 1);
+  assert.equal(store.hasPeerJob(key), true);
+  assert.equal(store.hasFragmentOrOriginJob(key), true);
+  release(body);
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.byteLength, 3);
+  assert.equal(b.byteLength, 3);
+  assert.equal(store.hasPeerJob(key), false);
+});
+
+test('fragment loader joins an in-flight prefetch peer job without a second request', async () => {
+  const store = new HlsSegmentStore();
+  const url = 'https://cdn.test/prefetch-11.m4s';
+  const request = createHlsSegmentRequest({ url });
+  let peerStarts = 0;
+  let release!: (value: ArrayBuffer) => void;
+  const pending = new Promise<ArrayBuffer>(resolve => { release = resolve; });
+  void store.acquirePeer(request.key, new AbortController().signal, () => {
+    peerStarts += 1;
+    return pending;
+  });
+  class ForbiddenOrigin {
+    load() { throw new Error('origin must not run'); }
+    abort() {}
+    destroy() {}
+  }
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store,
+    originLoader: ForbiddenOrigin as never,
+    transport: {
+      requestSegment: async () => {
+        peerStarts += 1;
+        throw new Error('loader must join prefetch flight');
+      },
+    },
+  });
+  const loader = new LoaderClass({} as never);
+  const done = new Promise<ArrayBuffer>((resolve, reject) => {
+    loader.load({
+      url,
+      frag: { start: 22, duration: 2, sn: 11 },
+      responseType: 'arraybuffer',
+    } as never, { timeout: 500, loadPolicy: { maxLoadTimeMs: 500 } } as never, {
+      onSuccess: (response: { data: ArrayBuffer }) => resolve(response.data),
+      onError: (error: { text: string }) => reject(new Error(error.text)),
+      onTimeout: () => reject(new Error('timeout')),
+      onAbort: () => reject(new Error('aborted')),
+    } as never);
+  });
+  release(Uint8Array.from([9, 8, 7]).buffer);
+  const data = await done;
+  assert.deepEqual([...new Uint8Array(data)], [9, 8, 7]);
+  assert.equal(peerStarts, 1);
+  loader.destroy();
+});
+
+test.each([
+  // ownership null: exact cache-only miss → local Direct (emergency/unprepared).
+  ['immediate cache miss', true, 'miss', 'none', ['cache'], 'origin'],
+  // remote-owned cache hit: no owner fill, no Direct.
+  ['healthy cached peer', true, 'peer', 'remote', ['cache'], 'peer'],
+  // Not near due-tail (unauthorized reserve null): ordinary cooperative owner path only.
+  ['unauthorized origin', false, 'miss', 'remote', ['owner'], 'blocked'],
+  // remote-owned mid-probe scope loss: cache → owner attempt → stale (no Direct).
+  ['stale scope', true, 'stale', 'remote', ['cache', 'owner'], 'stale'],
+  // seek aborts the cache probe before owner fill.
+  ['seek aborts pending probe', true, 'seek', 'remote', ['cache'], 'aborted'],
+] as const)('prepared recovery handles %s without an origin race', async (
+  _case, authorized, action, ownership, expectedCalls, expected,
+) => {
+  const { configurePreparedOriginRangePlaylist } = await import('../src/media/preparedOriginRange');
+  const origin = 'https://qa.example';
+  const path = origin + '/api/prepared-renditions/abC123_-/scope/1/';
+  const url = path + 'seg_00020.m4s';
+  vi.stubGlobal('location', { origin });
+  configurePreparedOriginRangePlaylist(path + 'index.m3u8');
+  const store = new HlsSegmentStore();
+  const calls: string[] = [];
+  let current = true;
+  let peerSignal: AbortSignal | undefined;
+  let finishPeer: ((error: Error) => void) | undefined;
+  const provide = vi.spyOn(store, 'provide').mockImplementation((_key, options) => {
+    assert.equal(peerSignal?.aborted, true);
+    assert.equal(options.allowOrigin, true);
+    return Uint8Array.of(7).buffer;
+  });
+  class ForbiddenRawOrigin {
+    load() { throw new Error('Expected coalesced store path'); }
+    destroy() {}
+  }
+  const Loader = createPeerHlsFragmentLoader({
+    mode: 'peer', store, originLoader: ForbiddenRawOrigin as never,
+    canLoadOrigin: () => authorized,
+    preparedPlaybackReserve: () => authorized && current ? { playheadSeconds: 2, bufferedThroughSeconds: 40 } : null,
+    transport: {
+      requestSegment: () => Promise.reject(new Error('expected cooperative route')),
+      cooperativeOrigin: () => ownership === 'remote' ? 'remote' : null,
+      requestCooperativeSegment(_request, _ordinal, _signal, options) {
+        calls.push('owner');
+        // Due-tail post-miss / skip-probe owner fills set skipCache; ordinary cooperative does not.
+        if (expectedCalls.includes('cache')) assert.equal(options?.skipCache, true);
+        return Promise.reject(new Error('origin unavailable'));
+      },
+      requestCachedSegment(_request, signal) {
+        peerSignal = signal;
+        calls.push('cache');
+        if (action === 'peer') return Promise.resolve(Uint8Array.of(9).buffer);
+        if (action === 'miss') return Promise.reject(new Error('Cache miss'));
+        return new Promise((_, reject) => { finishPeer = reject; });
+      },
+    },
+  });
+  const loader = new Loader({} as never);
+  try {
+    const done = new Promise<string>((resolve, reject) => {
+      loader.load({ url, frag: { start: 40, duration: 2, sn: 20 } } as never, {} as never, {
+        onSuccess: ({ data }) => resolve(new Uint8Array(data as ArrayBuffer)[0] === 7 ? 'origin' : 'peer'),
+        onError: ({ text }) => resolve(text.includes('scope changed') ? 'stale' : 'blocked'),
+        onAbort: () => resolve('aborted'),
+        onTimeout: () => reject(new Error('timeout')),
+      });
+    });
+    assert.equal(provide.mock.calls.length, 0);
+    if (action === 'stale') { current = false; finishPeer?.(new Error('Cache miss')); }
+    if (action === 'seek') { loader.abort(); finishPeer?.(new Error('Cache miss after abort')); }
+    assert.equal(await done, expected);
+    assert.deepEqual(calls, [...expectedCalls]);
+    assert.equal(provide.mock.calls.length, expected === 'origin' ? 1 : 0);
+  } finally {
+    loader.destroy();
+    configurePreparedOriginRangePlaylist(null);
+    vi.unstubAllGlobals();
+  }
+});
+
+test('due-tail remote-owner escalates cache miss to one owner fill before local Direct', async () => {
+  assert.equal(shouldEscalatePreparedDueTailToRemoteOwnerFill({
+    urgent: true, cooperativeOrigin: 'remote',
+  }), true);
+  assert.equal(shouldEscalatePreparedDueTailToRemoteOwnerFill({
+    urgent: true, cooperativeOrigin: 'local',
+  }), false);
+  assert.equal(shouldEscalatePreparedDueTailToRemoteOwnerFill({
+    urgent: false, cooperativeOrigin: 'remote',
+  }), false);
+  assert.equal(shouldEscalatePreparedDueTailToRemoteOwnerFill({
+    urgent: true, cooperativeOrigin: null,
+  }), false);
+
+  const { configurePreparedOriginRangePlaylist } = await import('../src/media/preparedOriginRange');
+  const origin = 'https://qa.example';
+  const path = origin + '/api/prepared-renditions/abC123_-/scope/1/';
+  const url = path + 'seg_00020.m4s';
+  vi.stubGlobal('location', { origin });
+  configurePreparedOriginRangePlaylist(path + 'index.m3u8');
+  const store = new HlsSegmentStore();
+  const order: string[] = [];
+  let ownerSignal: AbortSignal | undefined;
+  let releaseOwner!: (data: ArrayBuffer) => void;
+  const ownerPending = new Promise<ArrayBuffer>((resolve) => { releaseOwner = resolve; });
+  const provide = vi.spyOn(store, 'provide').mockImplementation(() => {
+    order.push('origin');
+    return Uint8Array.of(7).buffer;
+  });
+  class ForbiddenRawOrigin {
+    load() { throw new Error('Expected coalesced store path'); }
+    destroy() {}
+  }
+  const Loader = createPeerHlsFragmentLoader({
+    mode: 'peer', store, originLoader: ForbiddenRawOrigin as never,
+    canLoadOrigin: () => true,
+    preparedPlaybackReserve: () => ({ playheadSeconds: 2, bufferedThroughSeconds: 40 }),
+    transport: {
+      requestSegment: () => Promise.reject(new Error('expected due-tail remote path')),
+      cooperativeOrigin: () => 'remote',
+      async requestCachedSegment(_request, signal) {
+        order.push('cache');
+        assert.equal(signal.aborted, false);
+        throw new Error('Cache miss');
+      },
+      async requestCooperativeSegment(_request, ordinal, signal, options) {
+        order.push('owner');
+        assert.equal(ordinal, 20);
+        assert.equal(options?.skipCache, true);
+        ownerSignal = signal;
+        // Live before response — not the post-settle acquirePeer cleanup abort.
+        assert.equal(signal.aborted, false);
+        assert.equal(provide.mock.calls.length, 0);
+        return ownerPending;
+      },
+    },
+  });
+  const loader = new Loader({} as never);
+  try {
+    const done = new Promise<string>((resolve, reject) => {
+      loader.load({ url, frag: { start: 40, duration: 2, sn: 20 } } as never, {} as never, {
+        onSuccess: ({ data }) => resolve(new Uint8Array(data as ArrayBuffer)[0] === 9 ? 'peer' : 'origin'),
+        onError: ({ text }) => reject(new Error(text)),
+        onAbort: () => reject(new Error('aborted')),
+        onTimeout: () => reject(new Error('timeout')),
+      });
+    });
+    await vi.waitFor(() => assert.deepEqual(order, ['cache', 'owner']));
+    // Bytes still pending: hedge must not abort a live remote-owner body.
+    assert.equal(ownerSignal?.aborted, false);
+    assert.equal(provide.mock.calls.length, 0);
+    releaseOwner(Uint8Array.of(9).buffer);
+    assert.equal(await done, 'peer');
+    assert.deepEqual(order, ['cache', 'owner']);
+    assert.equal(provide.mock.calls.length, 0);
+    // Last acquirePeer subscriber finishes → shared job controller abort (success cleanup).
+    assert.equal(ownerSignal?.aborted, true);
+  } finally {
+    loader.destroy();
+    configurePreparedOriginRangePlaylist(null);
+    vi.unstubAllGlobals();
+  }
+});
+
+test('due-tail sole prepared owner skips redundant cache-only before owner fill', async () => {
+  const { configurePreparedOriginRangePlaylist } = await import('../src/media/preparedOriginRange');
+  const origin = 'https://qa.example';
+  const path = origin + '/api/prepared-renditions/abC123_-/scope/1/';
+  const url = path + 'seg_00020.m4s';
+  vi.stubGlobal('location', { origin });
+  configurePreparedOriginRangePlaylist(path + 'index.m3u8');
+  const store = new HlsSegmentStore();
+  const order: string[] = [];
+  class ForbiddenRawOrigin {
+    load() { throw new Error('Expected coalesced store path'); }
+    destroy() {}
+  }
+  const Loader = createPeerHlsFragmentLoader({
+    mode: 'peer', store, originLoader: ForbiddenRawOrigin as never,
+    canLoadOrigin: () => true,
+    preparedPlaybackReserve: () => ({ playheadSeconds: 2, bufferedThroughSeconds: 40 }),
+    transport: {
+      requestSegment: () => Promise.reject(new Error('expected due-tail remote path')),
+      cooperativeOrigin: () => 'remote',
+      hasDirectSolePreparedOwner: () => true,
+      async requestCachedSegment() {
+        order.push('cache');
+        throw new Error('must not probe cache-only for sole owner');
+      },
+      async requestCooperativeSegment(_request, ordinal, _signal, options) {
+        order.push('owner');
+        assert.equal(ordinal, 20);
+        assert.equal(options?.skipCache, true);
+        return Uint8Array.of(9).buffer;
+      },
+    },
+  });
+  const loader = new Loader({} as never);
+  try {
+    const done = new Promise<string>((resolve, reject) => {
+      loader.load({ url, frag: { start: 40, duration: 2, sn: 20 } } as never, {} as never, {
+        onSuccess: ({ data }) => resolve(new Uint8Array(data as ArrayBuffer)[0] === 9 ? 'peer' : 'origin'),
+        onError: ({ text }) => reject(new Error(text)),
+        onAbort: () => reject(new Error('aborted')),
+        onTimeout: () => reject(new Error('timeout')),
+      });
+    });
+    assert.equal(await done, 'peer');
+    assert.deepEqual(order, ['owner']);
+  } finally {
+    loader.destroy();
+    configurePreparedOriginRangePlaylist(null);
+    vi.unstubAllGlobals();
+  }
+});
+
+test('due-tail remote-owner owner-fill failure falls back once without duplicate CDN while peer progresses', async () => {
+  const { configurePreparedOriginRangePlaylist } = await import('../src/media/preparedOriginRange');
+  const origin = 'https://qa.example';
+  const path = origin + '/api/prepared-renditions/abC123_-/scope/1/';
+  const url = path + 'seg_00021.m4s';
+  vi.stubGlobal('location', { origin });
+  configurePreparedOriginRangePlaylist(path + 'index.m3u8');
+  const store = new HlsSegmentStore();
+  const order: string[] = [];
+  let releaseOwner!: (error: Error) => void;
+  const ownerPending = new Promise<ArrayBuffer>((_resolve, reject) => { releaseOwner = reject; });
+  const provide = vi.spyOn(store, 'provide').mockImplementation((_key, options) => {
+    order.push('origin');
+    assert.equal(options.allowOrigin, true);
+    return Uint8Array.of(7).buffer;
+  });
+  class ForbiddenRawOrigin {
+    load() { throw new Error('Expected coalesced store path'); }
+    destroy() {}
+  }
+  const Loader = createPeerHlsFragmentLoader({
+    mode: 'peer', store, originLoader: ForbiddenRawOrigin as never,
+    canLoadOrigin: () => true,
+    preparedPlaybackReserve: () => ({ playheadSeconds: 2, bufferedThroughSeconds: 40 }),
+    transport: {
+      requestSegment: () => Promise.reject(new Error('expected due-tail remote path')),
+      cooperativeOrigin: () => 'remote',
+      async requestCachedSegment() {
+        order.push('cache');
+        throw new Error('Peer segment request timed out');
+      },
+      async requestCooperativeSegment(_request, _ordinal, signal, options) {
+        order.push('owner');
+        assert.equal(options?.skipCache, true);
+        assert.equal(provide.mock.calls.length, 0);
+        assert.equal(signal.aborted, false);
+        return ownerPending;
+      },
+    },
+  });
+  const loader = new Loader({} as never);
+  try {
+    const done = new Promise<string>((resolve, reject) => {
+      loader.load({ url, frag: { start: 40, duration: 2, sn: 21 } } as never, {} as never, {
+        onSuccess: ({ data }) => resolve(new Uint8Array(data as ArrayBuffer)[0] === 7 ? 'origin' : 'peer'),
+        onError: ({ text }) => reject(new Error(text)),
+        onAbort: () => reject(new Error('aborted')),
+        onTimeout: () => reject(new Error('timeout')),
+      });
+    });
+    await Promise.resolve();
+    assert.deepEqual(order, ['cache', 'owner']);
+    assert.equal(provide.mock.calls.length, 0);
+    releaseOwner(new Error('Prepared parity suspended'));
+    assert.equal(await done, 'origin');
+    assert.deepEqual(order, ['cache', 'owner', 'origin']);
+    assert.equal(provide.mock.calls.length, 1);
+  } finally {
+    loader.destroy();
+    configurePreparedOriginRangePlaylist(null);
+    vi.unstubAllGlobals();
+  }
+});
+
+test('fixed-seed shared forward prefetch selects earliest missing plus one successor only', () => {
+  const frags = [
+    { sn: 10, url: 'https://cdn.test/u10.m4s', start: 0, duration: 4 },
+    { sn: 11, url: 'https://cdn.test/u11.m4s', start: 4, duration: 4 },
+    { sn: 12, url: 'https://cdn.test/u12.m4s', start: 8, duration: 4 },
+    { sn: 13, url: 'https://cdn.test/u13.m4s', start: 12, duration: 4 },
+  ];
+  const present = new Set([10]);
+  const selected = selectFixedSeedSharedForwardPrefetchFragments(frags, {
+    playheadSeconds: 2,
+    bufferedThroughSeconds: 4,
+    isPresent: fragment => present.has(fragment.sn),
+  });
+  assert.deepEqual(selected.map(fragment => fragment.sn), [11, 12]);
+  assert.equal(PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS, 2);
+
+  const onlyEarliest = selectFixedSeedSharedForwardPrefetchFragments(frags, {
+    playheadSeconds: 2,
+    bufferedThroughSeconds: 4,
+    isPresent: fragment => fragment.sn !== 11,
+  });
+  assert.deepEqual(onlyEarliest.map(fragment => fragment.sn), [11]);
+});
+
+test('fixed-seed contiguous tip admission is tip-only while ahead < 45s (19857 class)', () => {
+  assert.equal(FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS, 45);
+  assert.equal(FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS, 5_000);
+  // 19857-shaped playlist around the contiguous tip; 374 is the hole.
+  const frags = [373, 374, 375, 376].map(sn => ({
+    sn,
+    url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+    start: sn * 2,
+    duration: 2,
+    cc: 0,
+  }));
+  const playheadSeconds = 373 * 2 + 0.5; // inside 373
+  const bufferedThroughSeconds = playheadSeconds + 44; // urgent: ahead 44 < 45
+  assert.equal(isFixedSeedContiguousTipAdmissionUrgent({
+    playheadSeconds,
+    bufferedThroughSeconds,
+  }), true);
+  // False present on 374 must not let successor win the urgent tip slot.
+  const present = new Set([373, 375]);
+  const tip = selectFixedSeedContiguousTipAdmissionFragment(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds: 373 * 2 + 2, // contiguous tip ends at 373
+    isPresent: fragment => present.has(fragment.sn),
+  });
+  assert.equal(tip?.sn, 374);
+  assert.equal(
+    selectFixedSeedContiguousTipAdmissionFragment(frags, {
+      playheadSeconds,
+      bufferedThroughSeconds: playheadSeconds + 45,
+      isPresent: fragment => present.has(fragment.sn),
+    }),
+    null,
+    'ahead >= 45 is not tip-urgent',
+  );
+});
+
+test('fixed-seed tip admission ignores unresolved queued jobs as present (88295 mask)', () => {
+  // Tip 390 hole must stay selectable when only a stale in-flight/queued marker
+  // exists; ready-cache alreadyQueued alone may advance past the tip.
+  const frags = [389, 390, 391].map(sn => ({
+    sn,
+    url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+    start: sn * 2,
+    duration: 2,
+    cc: 0,
+  }));
+  const playheadSeconds = 389 * 2 + 0.5;
+  const bufferedThroughSeconds = 389 * 2 + 2;
+  const readyCached = new Set([389]);
+  const tip = selectFixedSeedContiguousTipAdmissionFragment(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds,
+    isPresent: fragment => isFixedSeedSharedPrefetchFragmentHandled({
+      ownership: 'remote',
+      canLoadOrigin: false,
+      // Ready cache only — mirroring tip admission, not hasFragmentOrOriginJob.
+      alreadyQueued: readyCached.has(fragment.sn),
+    }),
+  });
+  assert.equal(tip?.sn, 390);
+  assert.equal(
+    isFixedSeedSharedPrefetchFragmentHandled({
+      ownership: 'remote', canLoadOrigin: false, alreadyQueued: false,
+    }),
+    false,
+    'unresolved remote tip stays eligible',
+  );
+  assert.equal(
+    selectFixedSeedContiguousTipAdmissionFragment(frags, {
+      playheadSeconds,
+      bufferedThroughSeconds,
+      isPresent: fragment => isFixedSeedSharedPrefetchFragmentHandled({
+        ownership: 'remote',
+        canLoadOrigin: false,
+        alreadyQueued: fragment.sn === 389 || fragment.sn === 390,
+      }),
+    })?.sn,
+    391,
+    'ready-cache alreadyQueued advances past a resolved tip',
+  );
+});
+
+test('fixed-seed remote-earliest warm returns empty when tip exceeds playhead+45 (19857 stall)', () => {
+  // Documents why paused remote-earliest stopped after 374 while reserve stayed ~61s:
+  // tip > playhead+forwardWindow ⇒ shared selector yields [] until ahead decays.
+  const frags = [
+    { sn: 374, url: 'https://cdn.test/seg_00374.m4s', start: 740, duration: 2, cc: 0 },
+    { sn: 375, url: 'https://cdn.test/seg_00375.m4s', start: 742, duration: 2, cc: 0 },
+    { sn: 376, url: 'https://cdn.test/seg_00376.m4s', start: 744, duration: 2, cc: 0 },
+    { sn: 377, url: 'https://cdn.test/seg_00377.m4s', start: 746, duration: 2, cc: 0 },
+  ];
+  const playheadSeconds = 700;
+  const bufferedThroughSeconds = 761; // ahead 61 > 45
+  const warm = selectFixedSeedSharedForwardPrefetchFragments(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds,
+    forwardWindowSeconds: 45,
+    isPresent: () => false,
+  });
+  assert.deepEqual(warm.map(fragment => fragment.sn), []);
+  assert.equal(isFixedSeedContiguousTipAdmissionUrgent({
+    playheadSeconds,
+    bufferedThroughSeconds,
+  }), false);
+  // Once ahead drops under 45, tip-only admission targets the exact first hole.
+  const urgentThrough = playheadSeconds + 44; // 744
+  const tip = selectFixedSeedContiguousTipAdmissionFragment(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds: urgentThrough,
+    isPresent: fragment => fragment.start + fragment.duration <= urgentThrough + 0.45,
+  });
+  assert.equal(tip?.sn, 376);
+});
+
+test('fixed-seed shared prefetch never preempts an active useful body; waitlist keeps ordinal priority', async () => {
+  const store = new HlsSegmentStore({ nowMs: () => 1_000, fixedSeedSharedPrefetch: true });
+  assert.equal(store.isFixedSeedSharedPrefetch(), true);
+  const items = [10, 11, 12].map(sn => {
+    const url = `https://cdn.test/segment-${sn}.m4s`;
+    return {
+      key: createHlsSegmentKey({ url }),
+      url,
+      mediaStartSeconds: sn * 4,
+      mediaDurationSeconds: 4,
+      mediaOrdinal: sn,
+    };
+  });
+  for (const item of items) store.register(item);
+  const origin = vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => {
+    const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+    if (init?.signal?.aborted) { onAbort(); return; }
+    init?.signal?.addEventListener('abort', onAbort, { once: true });
+  }));
+  const opts = (signal: AbortSignal, extra: {
+    ownerDemandDeadlineAt?: number;
+    ownerDemandLocal?: boolean;
+  } = {}) => ({
+    signal,
+    allowOrigin: true as const,
+    onPending() {},
+    ...extra,
+  });
+
+  const lateA = new AbortController();
+  const lateB = new AbortController();
+  const early = new AbortController();
+  const pLateA = store.provide(items[1]!.key, {
+    ...opts(lateA.signal, { ownerDemandDeadlineAt: 5_000, ownerDemandLocal: true }),
+  }, origin) as Promise<ArrayBuffer>;
+  const pLateB = store.provide(items[2]!.key, {
+    ...opts(lateB.signal, { ownerDemandDeadlineAt: 6_000, ownerDemandLocal: false }),
+  }, origin) as Promise<ArrayBuffer>;
+  assert.equal(origin.mock.calls.length, 2);
+  assert.equal(store.admittedOriginExactKeyCount(), 2);
+  assert.equal(store.waitingOriginExactKeyCount(), 0);
+
+  // Earlier ordinal must waitlist — never abort the useful in-flight bodies.
+  const pEarly = store.provide(items[0]!.key, {
+    ...opts(early.signal, { ownerDemandDeadlineAt: 9_000, ownerDemandLocal: true }),
+  }, origin) as Promise<ArrayBuffer>;
+  assert.ok(pEarly);
+  assert.equal(store.waitingOriginExactKeyCount(), 1);
+  assert.equal(store.admittedOriginExactKeyCount(), 3);
+  assert.equal(origin.mock.calls.length, 2, 'active bodies keep their CDN flights');
+
+  // Same-key coalesce onto the waitlisted earliest hole.
+  const join = new AbortController();
+  const pJoin = store.provide(items[0]!.key, {
+    ...opts(join.signal, { ownerDemandDeadlineAt: 8_500, ownerDemandLocal: false }),
+  }, origin) as Promise<ArrayBuffer>;
+  assert.ok(pJoin);
+  assert.equal(store.waitingOriginExactKeyCount(), 1);
+  assert.equal(origin.mock.calls.length, 2);
+
+  const droppedLateA = assert.rejects(pLateA, { name: 'AbortError' });
+  lateA.abort();
+  await new Promise(r => setTimeout(r, 0));
+  await droppedLateA;
+  assert.equal(origin.mock.calls.length, 3);
+  assert.ok(String(origin.mock.calls[2]![0]).includes('segment-10'), 'waitlist promotes earliest ordinal');
+
+  for (const ctl of [lateB, early, join]) ctl.abort();
+  await Promise.all([
+    assert.rejects(pLateB, { name: 'AbortError' }),
+    assert.rejects(pEarly, { name: 'AbortError' }),
+    assert.rejects(pJoin, { name: 'AbortError' }),
+  ]);
+});
+
+test('fixed-seed shared prefetch keeps dual origin under remote deadline pressure', async () => {
+  const store = new HlsSegmentStore({ nowMs: () => 1_000, fixedSeedSharedPrefetch: true });
+  const items = [20, 21, 22].map(sn => {
+    const url = `https://cdn.test/segment-${sn}.m4s`;
+    return {
+      key: createHlsSegmentKey({ url }),
+      url,
+      mediaStartSeconds: sn * 4,
+      mediaDurationSeconds: 4,
+      mediaOrdinal: sn,
+    };
+  });
+  for (const item of items) store.register(item);
+  const origin = vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => {
+    const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+    if (init?.signal?.aborted) { onAbort(); return; }
+    init?.signal?.addEventListener('abort', onAbort, { once: true });
+  }));
+  const warmA = new AbortController();
+  const warmB = new AbortController();
+  const peer = new AbortController();
+  const pWarmA = store.provide(items[0]!.key, {
+    signal: warmA.signal, allowOrigin: true, onPending() {},
+  }, origin) as Promise<ArrayBuffer>;
+  const pWarmB = store.provide(items[1]!.key, {
+    signal: warmB.signal, allowOrigin: true, onPending() {},
+  }, origin) as Promise<ArrayBuffer>;
+  assert.equal(origin.mock.calls.length, 2);
+
+  // Remote deadline must not collapse to a single flight or abort warm bodies.
+  const pPeer = store.provide(items[2]!.key, {
+    signal: peer.signal,
+    allowOrigin: true,
+    onPending() {},
+    ownerDemandDeadlineAt: 9_000,
+    ownerDemandLocal: false,
+  }, origin) as Promise<ArrayBuffer>;
+  assert.ok(pPeer);
+  assert.equal(store.waitingOriginExactKeyCount(), 1);
+  assert.equal(store.admittedOriginExactKeyCount(), 3);
+  assert.equal(origin.mock.calls.length, 2);
+
+  for (const ctl of [warmA, warmB, peer]) ctl.abort();
+  await Promise.all([
+    assert.rejects(pWarmA, { name: 'AbortError' }),
+    assert.rejects(pWarmB, { name: 'AbortError' }),
+    assert.rejects(pPeer, { name: 'AbortError' }),
+  ]);
+});
+
+test('fixed-seed remote-owner shared prefetch selects earliest missing gap plus successor', () => {
+  // Contiguous buffer through 400; hole starts at 401 (90715-class omission).
+  const frags = [400, 401, 402, 403].map(sn => ({
+    sn,
+    url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+    start: sn * 2,
+    duration: 2,
+    cc: 0,
+  }));
+  const queued = new Set<number>([400]);
+  const selected = selectFixedSeedSharedForwardPrefetchFragments(frags, {
+    playheadSeconds: 790,
+    bufferedThroughSeconds: 802, // end of ordinal 400
+    isPresent: fragment => isFixedSeedSharedPrefetchFragmentHandled({
+      ownership: 'remote',
+      canLoadOrigin: false, // remote path must not require viewer CDN
+      alreadyQueued: queued.has(fragment.sn),
+    }),
+  });
+  assert.deepEqual(selected.map(fragment => fragment.sn), [401, 402]);
+  assert.equal(isFixedSeedSharedPrefetchFragmentHandled({
+    ownership: 'remote', canLoadOrigin: false, alreadyQueued: false,
+  }), false);
+  assert.equal(isFixedSeedSharedPrefetchFragmentHandled({
+    ownership: null, canLoadOrigin: true, alreadyQueued: false,
+  }), true);
+  assert.equal(isFixedSeedSharedPrefetchFragmentHandled({
+    ownership: 'local', canLoadOrigin: false, alreadyQueued: false,
+  }), true);
+});
+
+test('fixed-seed remote-owner warm arms allowOrigin and coalesces with playback', async () => {
+  const store = new HlsSegmentStore({ fixedSeedSharedPrefetch: true });
+  const frags = [400, 401, 402].map(sn => ({
+    sn,
+    url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+    start: sn * 2,
+    duration: 2,
+    cc: 0,
+  }));
+  const selected = selectFixedSeedSharedForwardPrefetchFragments(frags, {
+    playheadSeconds: 790,
+    bufferedThroughSeconds: 802,
+    isPresent: fragment => fragment.sn === 400,
+  });
+  assert.deepEqual(selected.map(fragment => fragment.sn), [401, 402]);
+
+  const request401 = createHlsSegmentRequest({ url: selected[0]!.url });
+  const request402 = createHlsSegmentRequest({ url: selected[1]!.url });
+  let releaseOwner!: (value: ArrayBuffer) => void;
+  const ownerPending = new Promise<ArrayBuffer>(resolve => { releaseOwner = resolve; });
+  const cooperativeCalls: Array<{ ordinal: number; cacheOnly?: boolean; skipCache?: boolean }> = [];
+  const transport = {
+    cooperativeOrigin: () => 'remote' as const,
+    requestSegment: async () => {
+      throw new Error('viewer Direct must not run while remote owner is healthy');
+    },
+    async requestCooperativeSegment(
+      _req: ReturnType<typeof createHlsSegmentRequest>,
+      ordinal: number,
+      _signal: AbortSignal,
+      options?: { cacheOnly?: boolean; skipCache?: boolean },
+    ) {
+      cooperativeCalls.push({
+        ordinal,
+        ...(options?.cacheOnly ? { cacheOnly: true } : {}),
+        ...(options?.skipCache ? { skipCache: true } : {}),
+      });
+      if (ordinal === 401) return ownerPending;
+      return Uint8Array.from([0xb2]).buffer;
+    },
+  };
+
+  const warm = new AbortController();
+  const warm401 = store.acquirePeer(
+    request401.key,
+    warm.signal,
+    signal => fetchFixedSeedSharedRemoteOwnerPrefetch(transport, request401, 401, signal),
+  );
+  // Playback joins the same in-flight remote-owner key (no second cooperative call).
+  const playback = new AbortController();
+  const play401 = store.acquirePeer(
+    request401.key,
+    playback.signal,
+    signal => fetchFixedSeedSharedRemoteOwnerPrefetch(transport, request401, 401, signal),
+  );
+  assert.equal(store.hasPeerJob(request401.key), true);
+  assert.equal(cooperativeCalls.length, 1);
+  assert.deepEqual(cooperativeCalls[0], { ordinal: 401 });
+
+  const warm402 = store.acquirePeer(
+    request402.key,
+    warm.signal,
+    signal => fetchFixedSeedSharedRemoteOwnerPrefetch(transport, request402, 402, signal),
+  );
+
+  const body401 = Uint8Array.from([0xb1]).buffer;
+  releaseOwner(body401);
+  const [fromWarm, fromPlay, from402] = await Promise.all([warm401, play401, warm402]);
+  assert.equal(new Uint8Array(fromWarm)[0], 0xb1);
+  assert.equal(new Uint8Array(fromPlay)[0], 0xb1);
+  assert.equal(new Uint8Array(from402)[0], 0xb2);
+  assert.equal(cooperativeCalls.length, 2);
+  assert.ok(cooperativeCalls.every(call => call.cacheOnly !== true && call.skipCache !== true));
+  assert.equal(store.hasPeerJob(request401.key), false);
+});
+
+test('fixed-seed remote plan still live blocks follower Direct after owner miss', async () => {
+  const store = new HlsSegmentStore({ fixedSeedSharedPrefetch: true });
+  const url = 'https://cdn.test/seg_00410.m4s';
+  const request = createHlsSegmentRequest({ url });
+  let originLoads = 0;
+  class CountingOrigin {
+    load() {
+      originLoads += 1;
+      throw new Error('follower Direct must not open while remote plan is live');
+    }
+    abort() {}
+    destroy() {}
+  }
+  const transport = {
+    cooperativeOrigin: () => 'remote' as const,
+    requestSegment: async () => {
+      throw new Error('ordinary requestSegment must not run');
+    },
+    requestCooperativeSegment: async () => {
+      throw new Error('Prepared remote owner timed out');
+    },
+  };
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store,
+    originLoader: CountingOrigin as never,
+    canLoadOrigin: () => true,
+    transport,
+  });
+  const loader = new LoaderClass({} as never);
+  const error = await new Promise<{ text: string }>((resolve, reject) => {
+    loader.load({
+      url,
+      frag: { start: 820, duration: 2, sn: 410 },
+      responseType: 'arraybuffer',
+    } as never, { timeout: 5_000, loadPolicy: { maxLoadTimeMs: 5_000 } } as never, {
+      onSuccess: () => reject(new Error('expected owner-miss error')),
+      onError: (err: { text: string }) => resolve(err),
+      onTimeout: () => reject(new Error('timeout')),
+      onAbort: () => reject(new Error('aborted')),
+    } as never);
+  });
+  assert.match(error.text, /remote owner unavailable while plan live/i);
+  assert.equal(originLoads, 0);
+  loader.destroy();
+});
+
+test('prepared plan null after lease retire still allows ordinary Direct recovery', async () => {
+  const store = new HlsSegmentStore();
+  const url = 'https://cdn.test/seg_00411.m4s';
+  let originLoads = 0;
+  class RecoverOrigin {
+    load(
+      context: unknown,
+      _config: unknown,
+      callbacks: {
+        onSuccess: (
+          response: { url: string; data: ArrayBuffer; code?: number },
+          stats: unknown,
+          successContext: unknown,
+          networkDetails: unknown,
+        ) => void;
+      },
+    ) {
+      originLoads += 1;
+      // Pass the loader context through — createHlsSegmentRequest needs url/frag.
+      callbacks.onSuccess(
+        { url, data: Uint8Array.from([0x11]).buffer, code: 200 },
+        { loading: { start: 0, first: 1, end: 1 } },
+        context,
+        null,
+      );
+    }
+    abort() {}
+    destroy() {}
+  }
+  const transport = {
+    cooperativeOrigin: () => null,
+    requestSegment: async () => {
+      throw new Error('peer miss after lease retire');
+    },
+  };
+  const LoaderClass = createPeerHlsFragmentLoader({
+    mode: 'peer',
+    store,
+    originLoader: RecoverOrigin as never,
+    canLoadOrigin: () => true,
+    transport,
+  });
+  const loader = new LoaderClass({} as never);
+  const data = await new Promise<ArrayBuffer>((resolve, reject) => {
+    loader.load({
+      url,
+      frag: { start: 822, duration: 2, sn: 411 },
+      responseType: 'arraybuffer',
+    } as never, { timeout: 5_000, loadPolicy: { maxLoadTimeMs: 5_000 } } as never, {
+      onSuccess: (response: { data: ArrayBuffer }) => resolve(response.data),
+      onError: (err: { text: string }) => reject(new Error(err.text)),
+      onTimeout: () => reject(new Error('timeout')),
+      onAbort: () => reject(new Error('aborted')),
+    } as never);
+  });
+  assert.equal(originLoads, 1);
+  assert.equal(new Uint8Array(data)[0], 0x11);
+  loader.destroy();
 });

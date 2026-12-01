@@ -32,7 +32,7 @@ const schedulePersist = () => {
 
 export const p2pLog = (event: string, details?: Record<string, unknown>) => {
   const entry: P2pDebugEntry = { at: new Date().toISOString(), event, ...(details ? { details } : {}) };
-  console.info(`[P2PHLS] ${event}`, details ?? '');
+  console.info(`[P2PHLS] ${event}`, details ? JSON.stringify(details) : '');
   const buffer = loadEntries();
   buffer.push(entry);
   if (buffer.length > MAX_ENTRIES) buffer.splice(0, buffer.length - MAX_ENTRIES);
