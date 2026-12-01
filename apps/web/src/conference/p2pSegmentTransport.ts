@@ -317,6 +317,7 @@ export class PeerSegmentTransport {
   /**
    * Sanitized view for bounded segment-DC stall / closed recovery. Candidate
    * types only; never addresses. `directIce` mirrors serve-path `isDirect`.
+   * Hello is reported only while the mapped channel is actually `open`.
    */
   segmentChannelRecoveryView(peerId: string): {
     readyState: RTCDataChannelState | null;
@@ -336,14 +337,38 @@ export class PeerSegmentTransport {
     const isDirectCandidate = (type: RTCIceCandidateType | null | undefined) =>
       type === 'host' || type === 'srflx' || type === 'prflx';
     const directIce = isDirectCandidate(localIceType) && isDirectCandidate(remoteIceType);
+    const readyState = channel?.readyState ?? null;
     return {
-      readyState: channel?.readyState ?? null,
-      helloCompatible: this.compatiblePeers.has(peerId),
+      readyState,
+      // Stale hello on closed/missing DC must never look healthy.
+      helloCompatible: readyState === 'open' && this.compatiblePeers.has(peerId),
       hadOpened: this.openedPeers.has(peerId),
       localIceType,
       remoteIceType,
       directIce,
     };
+  }
+
+  /**
+   * Negotiation-owner reopen of `watch-segments-v1` on an already-connected PC.
+   * Avoids tearing down camera/audio transceivers. Returns false when an open
+   * channel already exists or createDataChannel is unavailable.
+   */
+  reopenOwnerChannel(peerId: string, pc: RTCPeerConnection): boolean {
+    const existing = this.channels.get(peerId);
+    if (existing?.readyState === 'open') return false;
+    if (typeof pc.createDataChannel !== 'function') return false;
+    // Drop closed/connecting mapping; keep hadOpened for recovery correlation.
+    if (existing) this.detachPeer(peerId, { clearOpened: false });
+    try {
+      const channel = pc.createDataChannel(CHANNEL_LABEL, { ordered: true });
+      this.channelPeers.set(channel, pc);
+      this.attachChannel(peerId, channel);
+      p2pLog('channel:reopen-owner', { peerId });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   observePreparedReadiness(observer: () => void): () => void {
@@ -674,19 +699,28 @@ export class PeerSegmentTransport {
     channel.bufferedAmountLowThreshold = this.lowWaterMark;
     channel.onbufferedamountlow = () => { void this.drainOutbound(channel); };
     channel.onmessage = (event) => { void this.handleMessage(peerId, channel, event.data as unknown); };
-    channel.onclose = () => {
+    const handleUnexpectedChannelDeath = (reason: 'close' | 'error') => {
       const mapped = this.channels.get(peerId) === channel;
       const hadOpened = this.openedPeers.has(peerId);
       const wasCompatible = this.compatiblePeers.has(peerId);
       // Lab 23419/37763: warm queues showed ready=closed without this event —
       // keep hadOpened/wasCompatible so recovery and traces can correlate.
-      p2pLog('channel:closed', { peerId, hadOpened, wasCompatible, unexpected: mapped });
+      p2pLog(reason === 'error' ? 'channel:error' : 'channel:closed', {
+        peerId,
+        hadOpened,
+        wasCompatible,
+        unexpected: mapped,
+      });
       if (!mapped) return;
+      // Detach first so a subsequent onclose after onerror cannot double-notify.
       this.detachPeer(peerId, { clearOpened: false });
       if (hadOpened) this.notifyUnexpectedChannelClose(peerId);
     };
+    channel.onclose = () => {
+      handleUnexpectedChannelDeath('close');
+    };
     channel.onerror = () => {
-      if (this.channels.get(peerId) === channel) this.detachPeer(peerId, { clearOpened: false });
+      handleUnexpectedChannelDeath('error');
     };
     channel.onopen = () => {
       this.openedPeers.add(peerId);

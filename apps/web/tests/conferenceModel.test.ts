@@ -1,12 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { negotiationOwner } from '../src/conference/model';
 import {
   SEGMENT_DC_CLOSED_RECOVERY_MS,
   SEGMENT_DC_STALL_MS,
+  segmentDcChannelIsHealthy,
+  segmentDcStallHasDirectIce,
   shouldArmSegmentDcClosedRecovery,
   shouldArmSegmentDcStallRecovery,
   shouldFireSegmentDcClosedRecovery,
   shouldFireSegmentDcStallRecovery,
+  shouldGrantFreshSegmentDcAttempt,
   type SegmentDcClosedRecoverySnapshot,
   type SegmentDcStallSnapshot,
 } from '../src/conference/iceTransport';
@@ -52,12 +55,29 @@ describe('segment DC stall recovery predicate', () => {
     expect(shouldFireSegmentDcStallRecovery({ ...stalled, alreadyAttempted: true }, SEGMENT_DC_STALL_MS)).toBe(false);
   });
 
-  it('ignores open/hello-compatible channels and non-owner / stale generations', () => {
-    expect(shouldArmSegmentDcStallRecovery({ ...stalled, channelReadyState: 'open' })).toBe(false);
-    expect(shouldArmSegmentDcStallRecovery({ ...stalled, helloCompatible: true, channelReadyState: 'connecting' })).toBe(false);
+  it('ignores healthy open+hello channels and non-owner / stale generations', () => {
+    expect(segmentDcChannelIsHealthy({ channelReadyState: 'open', helloCompatible: true })).toBe(true);
+    expect(shouldArmSegmentDcStallRecovery({
+      ...stalled,
+      channelReadyState: 'open',
+      helloCompatible: true,
+    })).toBe(false);
+    // Open without hello is still stalled (handshake incomplete).
+    expect(shouldArmSegmentDcStallRecovery({ ...stalled, channelReadyState: 'open' })).toBe(true);
+    // Hello while still connecting is not healthy either.
+    expect(shouldArmSegmentDcStallRecovery({ ...stalled, helloCompatible: true, channelReadyState: 'connecting' })).toBe(true);
     expect(shouldArmSegmentDcStallRecovery({ ...stalled, isNegotiationOwner: false })).toBe(false);
     expect(shouldArmSegmentDcStallRecovery({ ...stalled, currentGeneration: false })).toBe(false);
     expect(shouldArmSegmentDcStallRecovery({ ...stalled, connectionState: 'connecting' })).toBe(false);
+  });
+
+  it('arms when a mapped channel is closed with a stale hello', () => {
+    expect(segmentDcChannelIsHealthy({ channelReadyState: 'closed', helloCompatible: true })).toBe(false);
+    expect(shouldArmSegmentDcStallRecovery({
+      ...stalled,
+      channelReadyState: 'closed',
+      helloCompatible: true,
+    })).toBe(true);
   });
 
   it('never treats relay ICE as a segment-DC stall recovery case', () => {
@@ -114,11 +134,121 @@ describe('segment DC closed recovery predicate', () => {
     expect(shouldArmSegmentDcClosedRecovery({ ...closed, connectionState: 'connecting' })).toBe(false);
   });
 
+  it('arms closed recovery when hadOpened + closed/mapped with stale hello', () => {
+    expect(shouldArmSegmentDcClosedRecovery({
+      ...closed,
+      channelReadyState: 'closed',
+      helloCompatible: true,
+    })).toBe(true);
+    expect(shouldFireSegmentDcClosedRecovery({
+      ...closed,
+      channelReadyState: 'closed',
+      helloCompatible: true,
+    }, SEGMENT_DC_CLOSED_RECOVERY_MS)).toBe(true);
+  });
+
   it('never treats relay ICE as an open→closed recovery case', () => {
     expect(shouldArmSegmentDcClosedRecovery({
       ...closed,
       localIceType: 'relay',
       remoteIceType: 'host',
     })).toBe(false);
+  });
+
+  it('grants only one fresh attempt after verified recovered open+hello', () => {
+    expect(shouldGrantFreshSegmentDcAttempt({
+      attempted: true,
+      freshAlreadyGranted: false,
+      channelReadyState: 'open',
+      helloCompatible: true,
+    })).toBe(true);
+    expect(shouldGrantFreshSegmentDcAttempt({
+      attempted: true,
+      freshAlreadyGranted: true,
+      channelReadyState: 'open',
+      helloCompatible: true,
+    })).toBe(false);
+    expect(shouldGrantFreshSegmentDcAttempt({
+      attempted: true,
+      freshAlreadyGranted: false,
+      channelReadyState: 'closed',
+      helloCompatible: true,
+    })).toBe(false);
+  });
+});
+
+describe('segment DC closed recovery fake-clock behavior', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('fires forced-close recovery once and ignores late duplicate refreshes', () => {
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const closed: SegmentDcClosedRecoverySnapshot = {
+      connectionState: 'connected',
+      currentGeneration: true,
+      isNegotiationOwner: true,
+      alreadyAttempted: false,
+      localIceType: 'host',
+      remoteIceType: 'host',
+      channelReadyState: null,
+      helloCompatible: false,
+      hadOpened: true,
+      peerStillInRoom: true,
+      intentionalClose: false,
+    };
+    let attempted = false;
+    let armedAt: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const fires: number[] = [];
+
+    const cancel = () => {
+      if (timer != null) clearTimeout(timer);
+      timer = null;
+      armedAt = null;
+    };
+    const refresh = (snapshot: SegmentDcClosedRecoverySnapshot = closed) => {
+      if (attempted) {
+        cancel();
+        return;
+      }
+      if (!shouldArmSegmentDcClosedRecovery({ ...snapshot, alreadyAttempted: attempted })) {
+        // Mirror production: hint-less null-ICE must not cancel an armed closed timer.
+        if (timer != null && !segmentDcStallHasDirectIce(snapshot)) return;
+        cancel();
+        return;
+      }
+      if (timer != null) return;
+      armedAt = performance.now();
+      timer = setTimeout(() => {
+        timer = null;
+        const started = armedAt;
+        armedAt = null;
+        if (started == null || attempted) return;
+        const elapsed = performance.now() - started;
+        if (!shouldFireSegmentDcClosedRecovery({ ...snapshot, alreadyAttempted: attempted }, elapsed)) return;
+        attempted = true;
+        fires.push(performance.now());
+      }, SEGMENT_DC_CLOSED_RECOVERY_MS);
+    };
+
+    refresh();
+    // Hint-less mid-wait refresh must keep the single armed timer.
+    refresh({ ...closed, localIceType: null, remoteIceType: null });
+    now = SEGMENT_DC_CLOSED_RECOVERY_MS - 1;
+    vi.advanceTimersByTime(SEGMENT_DC_CLOSED_RECOVERY_MS - 1);
+    expect(fires).toEqual([]);
+    now = SEGMENT_DC_CLOSED_RECOVERY_MS;
+    vi.advanceTimersByTime(1);
+    expect(fires).toHaveLength(1);
+
+    // Late duplicate close/refresh after the attempt must not fire again.
+    refresh();
+    refresh({ ...closed, channelReadyState: 'closed', helloCompatible: true });
+    now += SEGMENT_DC_CLOSED_RECOVERY_MS * 3;
+    vi.advanceTimersByTime(SEGMENT_DC_CLOSED_RECOVERY_MS * 3);
+    expect(fires).toHaveLength(1);
   });
 });

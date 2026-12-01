@@ -163,6 +163,77 @@ test('unexpected open→closed keeps hadOpened and notifies once; intentional de
   transport.close();
 });
 
+test('stale hello on a closed mapped channel is not reported healthy', async () => {
+  const transport = new PeerSegmentTransport();
+  const [local, remote] = connectedChannels();
+  const remoteTransport = new PeerSegmentTransport();
+  attach(transport, 'peer', local, 'host');
+  attach(remoteTransport, 'local', remote, 'host');
+  await Promise.resolve();
+  assert.equal(transport.segmentChannelRecoveryView('peer').helloCompatible, true);
+  assert.equal(transport.segmentChannelRecoveryView('peer').readyState, 'open');
+  // Simulate missing onclose: channel dies in place with leftover compatiblePeers.
+  local.readyState = 'closed';
+  assert.equal(transport.segmentChannelRecoveryView('peer').readyState, 'closed');
+  assert.equal(transport.segmentChannelRecoveryView('peer').helloCompatible, false);
+  transport.close();
+  remoteTransport.close();
+});
+
+test('onerror follows the same unexpected-close path once; late onclose does not duplicate', () => {
+  const transport = new PeerSegmentTransport();
+  const channel = new FakeChannel();
+  channel.readyState = 'connecting';
+  const closedPeers: string[] = [];
+  const stop = transport.observeUnexpectedChannelClose((peerId) => closedPeers.push(peerId));
+  attach(transport, 'peer', channel, 'host');
+  channel.readyState = 'open';
+  channel.onopen?.();
+  channel.onerror?.();
+  assert.deepEqual(closedPeers, ['peer']);
+  // Browser may still deliver onclose after error; must not notify again.
+  channel.onclose?.();
+  assert.deepEqual(closedPeers, ['peer']);
+  stop();
+  transport.close();
+});
+
+test('reopenOwnerChannel creates a fresh movie DC on the same connected PC', () => {
+  const transport = new PeerSegmentTransport();
+  const created: FakeChannel[] = [];
+  const pc = {
+    sctp: { transport: { iceTransport: { getSelectedCandidatePair: () => ({ local: { type: 'host' }, remote: { type: 'host' } }) } } },
+    ondatachannel: null as ((event: { channel: RTCDataChannel }) => void) | null,
+    createDataChannel: (label: string) => {
+      assert.equal(label, 'watch-segments-v1');
+      const channel = new FakeChannel();
+      channel.readyState = 'connecting';
+      created.push(channel);
+      return channel as unknown as RTCDataChannel;
+    },
+  };
+  const first = new FakeChannel();
+  first.readyState = 'connecting';
+  transport.attachPeer('peer', pc as unknown as RTCPeerConnection, false);
+  pc.ondatachannel?.({ channel: first as unknown as RTCDataChannel });
+  first.readyState = 'open';
+  first.onopen?.();
+  first.close();
+  assert.equal(transport.segmentChannelRecoveryView('peer').hadOpened, true);
+  assert.equal(transport.segmentChannelRecoveryView('peer').readyState, null);
+  assert.equal(transport.reopenOwnerChannel('peer', pc as unknown as RTCPeerConnection), true);
+  assert.equal(created.length, 1);
+  assert.equal(transport.segmentChannelRecoveryView('peer').readyState, 'connecting');
+  // Prior open epoch survives unexpected close so closed-recovery traces stay correlated.
+  assert.equal(transport.segmentChannelRecoveryView('peer').hadOpened, true);
+  // Open channel must not be replaced.
+  created[0]!.readyState = 'open';
+  created[0]!.onopen?.();
+  assert.equal(transport.reopenOwnerChannel('peer', pc as unknown as RTCPeerConnection), false);
+  assert.equal(created.length, 1);
+  transport.close();
+});
+
 test.each(['relay', null] as const)('rejects movie transfers over %s ICE without closing the channel', async (candidateType) => {
   const [sender, receiver] = connectedChannels();
   const requester = new PeerSegmentTransport();

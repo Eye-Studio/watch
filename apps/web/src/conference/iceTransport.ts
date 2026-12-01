@@ -50,9 +50,33 @@ export const segmentDcStallHasDirectIce = (snapshot: Pick<SegmentDcStallSnapshot
   isDirectIceCandidateType(snapshot.localIceType) && isDirectIceCandidateType(snapshot.remoteIceType);
 
 /**
+ * Healthy movie DC requires both an open channel and a live hello. Stale hello
+ * on a closed/missing channel must never look healthy (labs 23419/37763).
+ */
+export const segmentDcChannelIsHealthy = (
+  snapshot: Pick<SegmentDcStallSnapshot, 'channelReadyState' | 'helloCompatible'>,
+): boolean => snapshot.channelReadyState === 'open' && snapshot.helloCompatible;
+
+/**
+ * After a recovery attempt succeeds (open+hello), grant one fresh unexpected-close
+ * attempt for this peer membership — never unbounded.
+ */
+export const shouldGrantFreshSegmentDcAttempt = (options: {
+  attempted: boolean;
+  freshAlreadyGranted: boolean;
+  channelReadyState: string | null;
+  helloCompatible: boolean;
+}): boolean =>
+  options.attempted &&
+  !options.freshAlreadyGranted &&
+  segmentDcChannelIsHealthy({
+    channelReadyState: options.channelReadyState,
+    helloCompatible: options.helloCompatible,
+  });
+
+/**
  * Arm / keep a single stall timer only while the PC is connected on a direct
- * pair with a non-open segment channel. Open channels and hello-compatible
- * peers are healthy and must not be disturbed.
+ * pair without a healthy open+hello movie DC.
  */
 export const shouldArmSegmentDcStallRecovery = (snapshot: SegmentDcStallSnapshot): boolean =>
   snapshot.currentGeneration &&
@@ -60,8 +84,7 @@ export const shouldArmSegmentDcStallRecovery = (snapshot: SegmentDcStallSnapshot
   snapshot.isNegotiationOwner &&
   !snapshot.alreadyAttempted &&
   segmentDcStallHasDirectIce(snapshot) &&
-  snapshot.channelReadyState !== 'open' &&
-  !snapshot.helloCompatible;
+  !segmentDcChannelIsHealthy(snapshot);
 
 /** Fire only after the armed stall window; same guards as arming. */
 export const shouldFireSegmentDcStallRecovery = (
