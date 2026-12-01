@@ -19,10 +19,11 @@ import { RoomLifecycleNotificationService } from './room-lifecycle-notification.
 import { FeedbackController } from './feedback.controller';
 import { FeedbackService } from './feedback.service';
 import { ReviewerAuthService } from './reviewer-auth.service';
+import { PreparedRenditionController } from './prepared-rendition.controller';
 
 @Module({
   imports: [],
-  controllers: [RoomStateController, QrController, AdminController, AuthController, SocialController, PushController, AppLinksController, FeedbackController],
+  controllers: [RoomStateController, QrController, AdminController, AuthController, SocialController, PushController, AppLinksController, FeedbackController, PreparedRenditionController],
   providers: [
     SignalingGateway,
     RoomStateService,

@@ -17,6 +17,11 @@ import { SessionService } from './session.service';
 import { createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { RedisService } from './redis.service';
+import {
+  loadTrustedPreparedRenditionConfigFromEnv,
+  projectAuthorizedRoomSource,
+  type TrustedPreparedRenditionConfig,
+} from './prepared-rendition';
 
 interface SignalPayload {
   to: string;
@@ -142,6 +147,9 @@ export class SignalingGateway {
   private emptyRoomSweepRunning = false;
   private readonly explicitLeaveGraceMs = 5_000;
   private readonly emptyRoomReconnectGraceMs = Math.max(5_000, Number(process.env.EMPTY_ROOM_RECONNECT_GRACE_MS ?? 120_000));
+  /** Opt-in operator map; null when disabled. Invalid env fails closed at boot. */
+  private readonly trustedPreparedRenditions: TrustedPreparedRenditionConfig | null =
+    loadTrustedPreparedRenditionConfigFromEnv();
 
   afterInit() {
     this.emptyRoomSweepTimer = setInterval(() => { void this.sweepEmptyRooms(); }, 500);
@@ -289,12 +297,13 @@ export class SignalingGateway {
 
   private emitQueueChanged(room: CinemaRoom, reason: string) {
     const state = this.publicRoom(room);
-    this.server.to(room.roomId).emit('room:queue_changed', {
+    this.emitRoomSource(room, 'room:queue_changed', {
       roomId: room.roomId, queue: state.queue, currentQueueItemId: state.currentQueueItemId,
-      source: state.source, playback: state.playback, reason,
+      playback: state.playback, reason,
     });
-    this.server.to(room.roomId).emit('media:state_changed', {
-      roomId: room.roomId, source: room.source, playback: room.playback,
+    this.emitRoomSource(room, 'media:state_changed', {
+      roomId: room.roomId,
+      playback: room.playback,
       capabilities: this.getPlaybackCapabilities(room.source.sourceType),
     });
     this.emitRoomsChanged(`queue-${reason}`, room.roomId);
@@ -313,10 +322,37 @@ export class SignalingGateway {
     client.emit('error', { code, message });
   }
 
+  hasActiveAuthorizedMembership(
+    roomId: string,
+    member: { socketId: string; userId?: string; deviceId: string },
+  ): boolean {
+    const session = this.sessions.get(member.socketId);
+    const socket = this.server?.sockets?.sockets?.get(member.socketId);
+    return Boolean(member.userId && session?.roomId === roomId
+      && session.userId === member.userId && session.deviceId === member.deviceId
+      && socket?.rooms?.has(roomId));
+  }
+
+  private emitRoomSource(room: CinemaRoom, event: string, payload: object) {
+    const prepared = projectAuthorizedRoomSource(room.source, this.trustedPreparedRenditions, room.roomId);
+    const eligible = prepared.playbackMediaUrl
+      ? room.members.filter(member => this.hasActiveAuthorizedMembership(room.roomId, member))
+          .map(member => member.socketId)
+      : [];
+    const audience = this.server.to(room.roomId);
+    const canonical = { ...payload, source: room.source };
+    if (eligible.length === 0) {
+      audience.emit(event, canonical);
+      return;
+    }
+    audience.except(eligible).emit(event, canonical);
+    this.server.to(eligible).emit(event, { ...payload, source: prepared });
+  }
+
   private publicRoom(room: {
     roomId: string;
     persistent?: boolean;
-    source: unknown;
+    source: CinemaRoom['source'];
     playback: unknown;
     members: CinemaRoom['members'];
     ownerUserId?: string;
@@ -326,14 +362,17 @@ export class SignalingGateway {
     adminUserIds?: string[];
     queue?: CinemaRoom['queue'];
     currentQueueItemId?: string | null;
-  }) {
+  }, recipientSocketId?: string) {
     const activeMembers = room.members.filter((member) =>
       this.server?.sockets?.sockets.has(member.socketId),
     );
+    const recipient = activeMembers.find(member => member.socketId === recipientSocketId);
     return {
       roomId: room.roomId,
       persistent: Boolean(room.persistent),
-      source: room.source,
+      source: recipient && this.hasActiveAuthorizedMembership(room.roomId, recipient)
+        ? projectAuthorizedRoomSource(room.source, this.trustedPreparedRenditions, room.roomId)
+        : room.source,
       playback: room.playback,
       members: activeMembers.map((member) => ({ ...member, role: this.cinemaRooms.roleFor(room as CinemaRoom, member) })),
       queue: room.queue ?? [],
@@ -361,9 +400,8 @@ export class SignalingGateway {
     });
     if (!updatedRoom) return null;
 
-    this.server.to(roomId).emit('media:state_changed', {
+    this.emitRoomSource(updatedRoom, 'media:state_changed', {
       roomId,
-      source: updatedRoom.source,
       playback: updatedRoom.playback,
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId,
@@ -704,7 +742,7 @@ export class SignalingGateway {
     });
 
     client.emit('room:joined', {
-      room: this.publicRoom(updatedRoom),
+      room: this.publicRoom(updatedRoom, client.id),
       ...(await this.createInvitePayload(room.roomId)),
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
@@ -766,7 +804,7 @@ export class SignalingGateway {
 
     await client.join(roomId);
     client.emit('room:joined', {
-      room: this.publicRoom(updatedRoom),
+      room: this.publicRoom(updatedRoom, client.id),
       ...(await this.createInvitePayload(roomId)),
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
     });
@@ -906,7 +944,7 @@ export class SignalingGateway {
     const inviteLink = `${this.appLinkBase}/join?token=${inviteToken}`;
     for (const socket of [client, targetSocket]) {
       socket.emit('room:created', { roomId: room.roomId, inviteToken, inviteLink });
-      socket.emit('room:joined', { room: this.publicRoom(updated), inviteToken, inviteLink, capabilities: this.getPlaybackCapabilities('none') });
+      socket.emit('room:joined', { room: this.publicRoom(updated, socket.id), inviteToken, inviteLink, capabilities: this.getPlaybackCapabilities('none') });
     }
     this.emitRoomMembers(room.roomId, updated);
     this.emitRoomsChanged('device-paired-room', room.roomId);
@@ -1020,7 +1058,7 @@ export class SignalingGateway {
         byDeviceId: claimer.deviceId,
       });
       waiterSocket.emit('room:joined', {
-        room: this.publicRoom(room),
+        room: this.publicRoom(room, waiterSocket.id),
         ...(await this.createInvitePayload(roomId)),
         capabilities: this.getPlaybackCapabilities(room.source.sourceType),
       });
@@ -1244,10 +1282,9 @@ export class SignalingGateway {
       return;
     }
 
-    this.server.to(payload.roomId).emit('media:state_changed', {
+    this.emitRoomSource(updatedRoom, 'media:state_changed', {
       roomId: payload.roomId,
       action,
-      source: updatedRoom.source,
       playback: updatedRoom.playback,
       capabilities: this.getPlaybackCapabilities(updatedRoom.source.sourceType),
       byDeviceId: session.deviceId,
