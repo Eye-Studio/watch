@@ -401,6 +401,23 @@ export class PeerSegmentTransport {
       .map(([peerId]) => peerId);
   }
 
+  /**
+   * Read-only production signal mirroring {@link waitForOutboundBudget}:
+   * `bufferedAmount > lowWaterMark` on an open movie DC. Prefer a single
+   * negotiated-owner relevant `peerId`; omit it only to scan any open channel
+   * (max-across). Closed/missing channels are not congested.
+   */
+  isMovieOutboundCongested(peerId?: string): boolean {
+    const aboveLowWater = (channel: RTCDataChannel | undefined) => (
+      Boolean(channel && channel.readyState === 'open' && channel.bufferedAmount > this.lowWaterMark)
+    );
+    if (peerId != null) return aboveLowWater(this.channels.get(peerId));
+    for (const channel of this.channels.values()) {
+      if (aboveLowWater(channel)) return true;
+    }
+    return false;
+  }
+
   availableCooperativePeers() { return this.availablePeers().filter(id => this.cooperativePeers.has(id)); }
 
   availableDemandPeers() { return this.availablePeers().filter(id => this.demandPeers.has(id)); }

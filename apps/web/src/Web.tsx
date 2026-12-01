@@ -367,6 +367,20 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         const ready = transport.availablePreparedSplitPeers(epoch);
         return peers.length === 1 && ready.length === 1 && peers[0] === ready[0];
       },
+      isMovieOutboundCongested: () => {
+        const transport = participantSegmentTransportRef.current;
+        if (!transport) return false;
+        // Prefer the single negotiated prepared/cooperative peer's movie DC;
+        // fall back to any-open-channel only when no sole relevant peer exists.
+        const epoch = preparedSplitEpochRef.current;
+        if (epoch && preparedSplitLocalReadyRef.current) {
+          const ready = transport.availablePreparedSplitPeers(epoch);
+          if (ready.length === 1) return transport.isMovieOutboundCongested(ready[0]);
+        }
+        const cooperative = transport.availableCooperativePeers();
+        if (cooperative.length === 1) return transport.isMovieOutboundCongested(cooperative[0]);
+        return transport.isMovieOutboundCongested();
+      },
       async requestCooperativeSegment(request, ordinal, signal, options) {
         const preparedPlan = preparedCooperativeOwner(ordinal, request.url);
         const postMutual = !preparedPlan ? preparedPostMutualLocalPlan(request.url) : null;

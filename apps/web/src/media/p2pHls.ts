@@ -145,6 +145,11 @@ export interface HlsPeerTransport {
    * short cache-only RTC probe (owner serve already peeks cache first).
    */
   hasDirectSolePreparedOwner?(): boolean;
+  /**
+   * Read-only: relevant negotiated movie peer's DC is above low-water
+   * (same predicate as PeerSegmentTransport.waitForOutboundBudget).
+   */
+  isMovieOutboundCongested?(): boolean;
 }
 
 /** Recheck the same resource after HTTP failure without stranding the player. */
@@ -1184,6 +1189,27 @@ export function isFixedSeedContiguousTipAdmissionUrgent(
 ): boolean {
   const ahead = fixedSeedContiguousAheadSeconds(reserve);
   return ahead != null && ahead < floorSeconds;
+}
+
+/**
+ * Defer only speculative local fixed-seed `warmFragments` provide while playing
+ * with a healthy contiguous reserve (≥ tip floor) and movie-DC egress above
+ * low-water. Never gates decoder/fLoader, paused warm, tip admission, remote
+ * owner fills, classic non-fixed warm, or offline/legacy ownership paths.
+ */
+export function shouldDeferLocalFixedSeedWarmProvide(args: {
+  playing: boolean;
+  fixedSeedSharedPrefetch: boolean;
+  ownership: 'local' | 'remote' | null | undefined;
+  reserve: PreparedPlaybackReserve | null | undefined;
+  movieOutboundCongested: boolean;
+}): boolean {
+  if (!args.playing || args.fixedSeedSharedPrefetch !== true || args.ownership !== 'local') {
+    return false;
+  }
+  if (!args.movieOutboundCongested || !args.reserve) return false;
+  // Healthy = known contiguous ahead at/above tip floor (not tip-urgent).
+  return !isFixedSeedContiguousTipAdmissionUrgent(args.reserve);
 }
 
 /**

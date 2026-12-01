@@ -1860,6 +1860,31 @@ test('allowOrigin ready tip cache hit skips outbound defer while speculative mis
   }
 });
 
+test('isMovieOutboundCongested mirrors low-water predicate for a peer or any open channel', () => {
+  const transport = new PeerSegmentTransport({ lowWaterMark: 16 * 1024 });
+  const [a, b] = connectedChannels();
+  const second = new FakeChannel();
+  assert.equal(transport.isMovieOutboundCongested(), false);
+  assert.equal(transport.isMovieOutboundCongested('viewer'), false);
+  attach(transport, 'viewer', a);
+  attach(transport, 'other', second);
+  a.bufferedAmount = 16 * 1024;
+  assert.equal(transport.isMovieOutboundCongested('viewer'), false, 'at low water is not congested');
+  assert.equal(transport.isMovieOutboundCongested(), false);
+  a.bufferedAmount = 16 * 1024 + 1;
+  assert.equal(transport.isMovieOutboundCongested('viewer'), true, 'above low water matches waitForOutboundBudget');
+  assert.equal(transport.isMovieOutboundCongested('other'), false, 'named peer stays specific');
+  assert.equal(transport.isMovieOutboundCongested(), true, 'any-open scan sees congested peer');
+  a.bufferedAmount = 0;
+  second.bufferedAmount = 32 * 1024;
+  assert.equal(transport.isMovieOutboundCongested('viewer'), false);
+  assert.equal(transport.isMovieOutboundCongested(), true);
+  a.close();
+  second.close();
+  b.close();
+  transport.close();
+});
+
 test('cache-only peer serve does not wait on outbound high water before provider', async () => {
   const { vi } = await import('vitest');
   vi.useFakeTimers();

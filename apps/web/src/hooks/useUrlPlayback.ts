@@ -19,6 +19,7 @@ import {
   selectExactNextMediaFragment,
   selectFixedSeedContiguousTipAdmissionFragment,
   selectFixedSeedSharedForwardPrefetchFragments,
+  shouldDeferLocalFixedSeedWarmProvide,
   shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
   trustedHlsMediaOrdinal,
   type CachedHlsSegment,
@@ -653,6 +654,21 @@ export const useUrlPlayback = ({
               if (job.signal.aborted || cancelled || hlsRef.current !== hls) return;
               const ownership = transport?.cooperativeOrigin?.(ordinal, request.url) ?? null;
               if (ownership === 'local') {
+                // Speculative fixed-seed local warm only: yield CDN while playing
+                // with healthy reserve when the relevant movie DC is above low-water.
+                // Decoder/fLoader, paused warm, tip admission, and remote fills stay ungated.
+                const bufferedThroughNow = sampleContiguousBufferedThrough();
+                if (shouldDeferLocalFixedSeedWarmProvide({
+                  playing: !video.paused,
+                  fixedSeedSharedPrefetch: sharedFixed,
+                  ownership,
+                  reserve: bufferedThroughNow != null
+                    ? { playheadSeconds: video.currentTime, bufferedThroughSeconds: bufferedThroughNow }
+                    : null,
+                  movieOutboundCongested: transport?.isMovieOutboundCongested?.() === true,
+                })) {
+                  return;
+                }
                 await hlsSegmentStore.provide(request.key, { allowOrigin: true, signal: job.signal, onPending: () => {} });
                 return;
               }

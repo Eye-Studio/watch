@@ -24,6 +24,7 @@ import {
   selectExactNextMediaFragment,
   selectFixedSeedContiguousTipAdmissionFragment,
   selectFixedSeedSharedForwardPrefetchFragments,
+  shouldDeferLocalFixedSeedWarmProvide,
   shouldEscalatePreparedDueTailToRemoteOwnerFill,
   shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
   PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS,
@@ -712,6 +713,38 @@ test('urgent reserve floor is contiguous ahead strictly below 38s', () => {
   assert.equal(isPreparedReserveBelowUrgentOriginFloor(below), true);
   assert.equal(isPreparedReserveBelowUrgentOriginFloor(atFloor), false);
   assert.equal(isPreparedReserveBelowUrgentOriginFloor(above), false);
+});
+
+test('local fixed-seed warm defers only while playing with healthy reserve and congested movie DC', () => {
+  const healthy = {
+    playheadSeconds: 10,
+    bufferedThroughSeconds: 10 + FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS,
+  };
+  const tipUrgent = {
+    playheadSeconds: 10,
+    bufferedThroughSeconds: 10 + FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS - 1,
+  };
+  const deferring = {
+    playing: true,
+    fixedSeedSharedPrefetch: true,
+    ownership: 'local' as const,
+    reserve: healthy,
+    movieOutboundCongested: true,
+  };
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide(deferring), true);
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide({ ...deferring, playing: false }), false, 'paused warm stays ungated');
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide({ ...deferring, reserve: tipUrgent }), false, 'tip-urgent reserve keeps warm');
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide({ ...deferring, reserve: null }), false, 'unknown reserve is not treated as healthy');
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide({ ...deferring, movieOutboundCongested: false }), false);
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide({ ...deferring, ownership: 'remote' }), false, 'remote owner fills stay ungated');
+  assert.equal(shouldDeferLocalFixedSeedWarmProvide({ ...deferring, ownership: null }), false);
+  assert.equal(
+    shouldDeferLocalFixedSeedWarmProvide({ ...deferring, fixedSeedSharedPrefetch: false }),
+    false,
+    'classic non-fixed warm stays ungated',
+  );
+  assert.equal(isFixedSeedContiguousTipAdmissionUrgent(tipUrgent), true);
+  assert.equal(isFixedSeedContiguousTipAdmissionUrgent(healthy), false);
 });
 
 test('exact next-fragment selector returns only the loading SN contiguous successor', () => {
