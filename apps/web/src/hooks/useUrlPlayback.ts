@@ -22,6 +22,7 @@ import {
   selectShortBlockIdleOriginBlockHeadCandidate,
   shouldAdmitPreparedContiguousTipHole,
   shouldArmPreparedContiguousTipAdmission,
+  shouldChainPreparedContiguousTipRefill,
   shouldDeferLocalFixedSeedWarmProvide,
   shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
   trustedHlsMediaOrdinal,
@@ -862,8 +863,10 @@ export const useUrlPlayback = ({
         const tipAdmissionTickMs = Math.min(1_000, FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
         /**
          * Admit the exact earliest contiguous tip hole. The 1s timer remains the
-         * recovery path; mutual block-v1:6 only chains the next tip synchronously
-         * after a successful single-in-flight completion (no speculative overlap).
+         * recovery path; mutual block-v1:6 may chain the next tip after a
+         * successful single-in-flight completion (no speculative overlap) when
+         * {@link shouldChainPreparedContiguousTipRefill} allows — peer
+         * completions always, local CDN only without a live remote origin peer.
          * Stops when the 45s target is reached or the tip SN does not advance.
          */
         const admitContiguousTipHole = (opts?: { requireAdvancePastSn?: number }): void => {
@@ -925,15 +928,28 @@ export const useUrlPlayback = ({
             rangeEnd: tip.rangeEnd,
           });
           if (hlsSegmentStore.get(request.key)) return;
-          // Only mutual block-v1:6 drops the post-success 1s gap; fixed-seed /
+          // Only mutual block-v1:6 may drop the post-success 1s gap; fixed-seed /
           // bare / block-12 keep timer-paced admission to avoid prior CDN races.
-          const chainMutualBlock6OnSuccess = hlsPeerTransport?.isMutualPreparedSplitReady?.() === true
-            && hlsPeerTransport?.mutualPreparedBlockSize?.() === 6;
-          const releaseTipJob = (job: AbortController, succeeded: boolean) => {
+          // Live remote origin peers further restrict chaining to peer completions
+          // so eager local CDN refill cannot suppress native/remote uplink+CDN.
+          const releaseTipJob = (
+            job: AbortController,
+            succeeded: boolean,
+            completedOwnership: 'local' | 'remote',
+          ) => {
             if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
+            const mutualBlock6Ready = hlsPeerTransport?.isMutualPreparedSplitReady?.() === true
+              && hlsPeerTransport?.mutualPreparedBlockSize?.() === 6;
+            // Mutual ready already requires availablePreparedSplitPeers on the
+            // live epoch — treat that as the demandFill-capable origin peer.
+            const liveRemoteOriginPeer = hlsPeerTransport?.isMutualPreparedSplitReady?.() === true;
             if (
               !succeeded
-              || !chainMutualBlock6OnSuccess
+              || !shouldChainPreparedContiguousTipRefill({
+                mutualBlock6Ready,
+                completedOwnership,
+                liveRemoteOriginPeer,
+              })
               || job.signal.aborted
               || cancelled
               || hlsRef.current !== hls
@@ -955,7 +971,7 @@ export const useUrlPlayback = ({
             })).then(() => {
               succeeded = true;
             }).catch(() => {}).finally(() => {
-              releaseTipJob(job, succeeded);
+              releaseTipJob(job, succeeded, 'local');
             });
             return;
           }
@@ -984,7 +1000,7 @@ export const useUrlPlayback = ({
             void transport.publishSegment?.(segment);
             succeeded = true;
           }).catch(() => {}).finally(() => {
-            releaseTipJob(job, succeeded);
+            releaseTipJob(job, succeeded, 'remote');
           });
         };
         const tipAdmissionTimer = window.setInterval(() => {

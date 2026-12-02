@@ -1304,6 +1304,29 @@ export function shouldAdmitPreparedContiguousTipHole(args: {
   return args.ownership === 'local' || args.ownership === 'remote';
 }
 
+/**
+ * Completion-driven mutual block-6 tip refill may skip the 1s recovery tick
+ * only when it will not starve a live remote origin peer under half-duplex caps.
+ *
+ * Mutual ready already proves capability negotiation (`preparedSplit` +
+ * demandFill + exact epoch). Eager chaining after *local* CDN tips keeps
+ * `tipAdmissionInFlight` set and saturates movie DC TX, suppressing the peer's
+ * CDN+uplink (mixed interop: browser TX≫RX, native served=0, duplicate CDN).
+ * Chain after remote/peer tip completions while that live origin peer exists;
+ * without one, local completions may still chain. Homogeneous peers keep the
+ * peer-receive cadence; Android wire protocol is unchanged.
+ */
+export function shouldChainPreparedContiguousTipRefill(args: {
+  mutualBlock6Ready: boolean;
+  completedOwnership: 'local' | 'remote';
+  /** Live mutual prepared peer that can originate (ready epoch / demandFill). */
+  liveRemoteOriginPeer: boolean;
+}): boolean {
+  if (!args.mutualBlock6Ready) return false;
+  if (args.completedOwnership === 'remote') return true;
+  return !args.liveRemoteOriginPeer;
+}
+
 
 /** Contiguous buffered-ahead strictly below the urgent congestion floor (not ≤). */
 export function isPreparedReserveBelowUrgentOriginFloor(
