@@ -809,10 +809,14 @@ test('FRAG_LOADING successor eligibility requires prepared rollout and verified 
     vi.stubEnv('VITE_WATCH_PREPARED_FIXED_SEED', undefined);
     vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_SPLIT', undefined);
     vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK_6', undefined);
     assert.equal(isPreparedNextFragmentPrefetchEnabled(), false);
     vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', 'true');
     assert.equal(isPreparedNextFragmentPrefetchEnabled(), true);
     vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK_6', 'true');
+    assert.equal(isPreparedNextFragmentPrefetchEnabled(), true);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK_6', undefined);
     vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', 'true');
     assert.equal(isPreparedNextFragmentPrefetchEnabled(), true);
   } finally {
@@ -1665,6 +1669,64 @@ test('mutual block-v1:12 tip admission selects earliest hole regardless of local
   );
   // Viewer must not skip 11 for local-owned 12.
   assert.equal(selectPreparedOrdinalOwner(roster, 12, blockEpoch), 'viewer-a');
+});
+
+test('mutual block-v1:6 tip admission selects earliest hole regardless of local ownership', () => {
+  // Same eedc18f earliest-hole tip path as block-v1:12; shorter contiguous groups
+  // (~12s at ~2s/frag) must still refuse to skip a remote tip for a later local SN.
+  const roster = ['seed-z', 'viewer-a'] as const;
+  const blockEpoch = createPreparedSplitReadyEpoch({
+    roomId: 'roomABCD',
+    playbackMediaUrl: '/api/prepared-renditions/roomABCD/pkg_opaque/3/index.m3u8',
+    renditionRevision: 3,
+    ordinalBlockShort: true,
+  })!;
+  // Tip at SN 5 (still group0 / seed-z); SN 6 flips to viewer-a.
+  const frags = [4, 5, 6, 7].map(sn => ({
+    sn,
+    url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+    start: sn * 2,
+    duration: 2,
+    cc: 0,
+  }));
+  const playheadSeconds = 4 * 2 + 0.5;
+  const bufferedThroughSeconds = 4 * 2 + 2; // tip ends at 4; ahead << 45
+  assert.equal(FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS, 45);
+  const present = new Set([4]);
+  const tip = selectFixedSeedContiguousTipAdmissionFragment(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds,
+    isPresent: fragment => {
+      const plan = resolvePreparedOrdinalOrigin({
+        localId: 'viewer-a',
+        signedInSocketIds: [...roster],
+        ordinal: fragment.sn,
+        readyEpoch: blockEpoch,
+        readyPeerIds: ['seed-z'],
+        mediaEligible: true,
+      });
+      return isFixedSeedSharedPrefetchFragmentHandled({
+        ownership: plan?.role ?? null,
+        canLoadOrigin: plan?.role === 'local',
+        alreadyQueued: present.has(fragment.sn),
+      });
+    },
+  });
+  assert.equal(tip?.sn, 5);
+  assert.equal(selectPreparedOrdinalOwner(roster, 5, blockEpoch), 'seed-z');
+  assert.equal(
+    resolvePreparedOrdinalOrigin({
+      localId: 'viewer-a',
+      signedInSocketIds: [...roster],
+      ordinal: 5,
+      readyEpoch: blockEpoch,
+      readyPeerIds: ['seed-z'],
+      mediaEligible: true,
+    })?.role,
+    'remote',
+  );
+  // Viewer must not skip 5 for local-owned 6.
+  assert.equal(selectPreparedOrdinalOwner(roster, 6, blockEpoch), 'viewer-a');
 });
 
 test('fixed-seed contiguous tip admission is tip-only while ahead < 45s (19857 class)', () => {

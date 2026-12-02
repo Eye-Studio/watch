@@ -145,10 +145,11 @@ const getDiscoveryPlaybackPosition = (room: DiscoveryRoom, now: number) => {
 };
 
 
-/** Lab A/B limbs — ORDINAL_BLOCK enables contiguous 12-segment ownership without arming suspension. */
+/** Lab A/B limbs — ORDINAL_BLOCK / BLOCK_6 enable contiguous ownership without arming suspension. */
 const {
   fixedSeed: PREPARED_FIXED_SEED_ENABLED,
   ordinalBlock: PREPARED_ORDINAL_BLOCK_ENABLED,
+  ordinalBlockShort: PREPARED_ORDINAL_BLOCK_6_ENABLED,
   splitEnabled: PREPARED_SPLIT_ENABLED,
 } = resolvePreparedSplitFlagMatrix();
 
@@ -2221,6 +2222,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         renditionRevision: preparedPlayback.renditionRevision,
         fixedSeed: PREPARED_FIXED_SEED_ENABLED,
         ordinalBlock: PREPARED_ORDINAL_BLOCK_ENABLED,
+        ordinalBlockShort: PREPARED_ORDINAL_BLOCK_6_ENABLED,
       })
       : null;
     const enabled = Boolean(
