@@ -12,6 +12,7 @@ import {
   comparePreparedOwnerDemandPriority,
   fetchFixedSeedSharedRemoteOwnerPrefetch,
   fetchPreparedSuccessorPrefetchPeer,
+  fixedSeedLocalOriginDemandProvideOptions,
   FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS,
   FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS,
   HlsSegmentStore,
@@ -2218,12 +2219,18 @@ test('fixed-seed shared prefetch keeps dual origin under remote deadline pressur
   const warmA = new AbortController();
   const warmB = new AbortController();
   const peer = new AbortController();
-  const pWarmA = store.provide(items[0]!.key, {
-    signal: warmA.signal, allowOrigin: true, onPending() {},
-  }, origin) as Promise<ArrayBuffer>;
-  const pWarmB = store.provide(items[1]!.key, {
-    signal: warmB.signal, allowOrigin: true, onPending() {},
-  }, origin) as Promise<ArrayBuffer>;
+  // Warm uses the shared tip budget so dual-full peer fills can waitlist without
+  // inventing a separate timeout or collapsing dual capacity.
+  const pWarmA = store.provide(
+    items[0]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: warmA.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  const pWarmB = store.provide(
+    items[1]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: warmB.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
   assert.equal(origin.mock.calls.length, 2);
 
   // Remote deadline must not collapse to a single flight or abort warm bodies.
@@ -2244,6 +2251,166 @@ test('fixed-seed shared prefetch keeps dual origin under remote deadline pressur
     assert.rejects(pWarmA, { name: 'AbortError' }),
     assert.rejects(pWarmB, { name: 'AbortError' }),
     assert.rejects(pPeer, { name: 'AbortError' }),
+  ]);
+});
+
+test('fixed-seed local tip/warm demand options reuse tip budget and preferLocal only for tip', () => {
+  const tipCtl = new AbortController();
+  const warmCtl = new AbortController();
+  const tip = fixedSeedLocalOriginDemandProvideOptions({
+    signal: tipCtl.signal,
+    kind: 'tip',
+    nowMs: () => 10_000,
+  });
+  const warm = fixedSeedLocalOriginDemandProvideOptions({
+    signal: warmCtl.signal,
+    kind: 'warm',
+    nowMs: () => 10_000,
+  });
+  assert.equal(tip.allowOrigin, true);
+  assert.equal(tip.ownerDemandLocal, true);
+  assert.equal(tip.ownerDemandDeadlineAt, 10_000 + FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
+  assert.equal(warm.allowOrigin, true);
+  assert.equal(warm.ownerDemandLocal, false);
+  assert.equal(warm.ownerDemandDeadlineAt, 10_000 + FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
+});
+
+test('fixed-seed tip and warm waitlist when dual origin is full instead of bouncing null', async () => {
+  const store = new HlsSegmentStore({ nowMs: () => 1_000, fixedSeedSharedPrefetch: true });
+  const items = [30, 31, 32, 33].map(sn => {
+    const url = `https://cdn.test/segment-${sn}.m4s`;
+    return {
+      key: createHlsSegmentKey({ url }),
+      url,
+      mediaStartSeconds: sn * 4,
+      mediaDurationSeconds: 4,
+      mediaOrdinal: sn,
+    };
+  });
+  for (const item of items) store.register(item);
+  const origin = vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => {
+    const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+    if (init?.signal?.aborted) { onAbort(); return; }
+    init?.signal?.addEventListener('abort', onAbort, { once: true });
+  }));
+
+  const activeA = new AbortController();
+  const activeB = new AbortController();
+  const tip = new AbortController();
+  const warm = new AbortController();
+  const pActiveA = store.provide(
+    items[2]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: activeA.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  const pActiveB = store.provide(
+    items[3]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: activeB.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  assert.equal(origin.mock.calls.length, 2);
+  assert.equal(store.waitingOriginExactKeyCount(), 0);
+
+  // Deadline-less provide still bounces when dual-full (baseline contract).
+  assert.equal(store.provide(items[0]!.key, {
+    signal: tip.signal, allowOrigin: true, onPending() {},
+  }, origin), null);
+
+  const pTip = store.provide(
+    items[0]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: tip.signal, kind: 'tip', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  assert.ok(pTip);
+  assert.equal(store.waitingOriginExactKeyCount(), 1);
+  assert.equal(origin.mock.calls.length, 2, 'tip waitlists without aborting active warm');
+
+  const pWarm = store.provide(
+    items[1]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: warm.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  assert.ok(pWarm);
+  assert.equal(store.waitingOriginExactKeyCount(), 2);
+  assert.equal(store.admittedOriginExactKeyCount(), 4);
+
+  for (const ctl of [activeA, activeB, tip, warm]) ctl.abort();
+  await Promise.all([
+    assert.rejects(pActiveA, { name: 'AbortError' }),
+    assert.rejects(pActiveB, { name: 'AbortError' }),
+    assert.rejects(pTip, { name: 'AbortError' }),
+    assert.rejects(pWarm, { name: 'AbortError' }),
+  ]);
+});
+
+test('fixed-seed shared origin queue promotes earlier peer tip before later local warm', async () => {
+  const store = new HlsSegmentStore({ nowMs: () => 1_000, fixedSeedSharedPrefetch: true });
+  const items = [40, 41, 42, 43].map(sn => {
+    const url = `https://cdn.test/segment-${sn}.m4s`;
+    return {
+      key: createHlsSegmentKey({ url }),
+      url,
+      mediaStartSeconds: sn * 4,
+      mediaDurationSeconds: 4,
+      mediaOrdinal: sn,
+    };
+  });
+  for (const item of items) store.register(item);
+  const origin = vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => {
+    const onAbort = () => reject(new DOMException('aborted', 'AbortError'));
+    if (init?.signal?.aborted) { onAbort(); return; }
+    init?.signal?.addEventListener('abort', onAbort, { once: true });
+  }));
+
+  const activeA = new AbortController();
+  const activeB = new AbortController();
+  const peerTip = new AbortController();
+  const localWarm = new AbortController();
+  const pActiveA = store.provide(
+    items[2]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: activeA.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  const pActiveB = store.provide(
+    items[3]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: activeB.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  assert.equal(origin.mock.calls.length, 2);
+
+  // Later warm and earlier peer tip both waitlist; drain promotes earliest ordinal.
+  const pWarm = store.provide(
+    items[1]!.key,
+    fixedSeedLocalOriginDemandProvideOptions({ signal: localWarm.signal, kind: 'warm', nowMs: () => 1_000 }),
+    origin,
+  ) as Promise<ArrayBuffer>;
+  assert.equal(store.waitingOriginExactKeyCount(), 1);
+
+  const pPeer = store.provide(items[0]!.key, {
+    signal: peerTip.signal,
+    allowOrigin: true,
+    onPending() {},
+    ownerDemandDeadlineAt: 1_000 + FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS,
+    ownerDemandLocal: false,
+  }, origin) as Promise<ArrayBuffer>;
+  assert.ok(pPeer);
+  assert.equal(store.waitingOriginExactKeyCount(), 2);
+
+  const droppedWarm = assert.rejects(pActiveA, { name: 'AbortError' });
+  activeA.abort();
+  await new Promise(r => setTimeout(r, 0));
+  await droppedWarm;
+  assert.equal(origin.mock.calls.length, 3);
+  assert.ok(
+    String(origin.mock.calls[2]![0]).includes('segment-40'),
+    'earlier peer tip promotes before later local warm',
+  );
+
+  for (const ctl of [activeB, peerTip, localWarm]) ctl.abort();
+  await Promise.all([
+    assert.rejects(pActiveB, { name: 'AbortError' }),
+    assert.rejects(pPeer, { name: 'AbortError' }),
+    assert.rejects(pWarm, { name: 'AbortError' }),
   ]);
 });
 

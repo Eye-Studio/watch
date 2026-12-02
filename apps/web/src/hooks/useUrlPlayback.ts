@@ -11,6 +11,7 @@ import {
   FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS,
   fetchFixedSeedSharedRemoteOwnerPrefetch,
   fetchPreparedSuccessorPrefetchPeer,
+  fixedSeedLocalOriginDemandProvideOptions,
   HlsSegmentStore,
   isFixedSeedContiguousTipAdmissionUrgent,
   isFixedSeedSharedPrefetchFragmentHandled,
@@ -711,9 +712,10 @@ export const useUrlPlayback = ({
               if (job.signal.aborted || cancelled || hlsRef.current !== hls) return;
               const ownership = transport?.cooperativeOrigin?.(ordinal, request.url) ?? null;
               if (ownership === 'local') {
-                // Speculative fixed-seed local warm only: yield CDN while playing
-                // with healthy reserve when the relevant movie DC is above low-water.
-                // Decoder/fLoader, paused warm, tip admission, and remote fills stay ungated.
+                // Speculative fixed-seed local warm: yield while playing with healthy
+                // reserve + congested movie DC, and while tip/peer admitted fills
+                // already own the shared origin queue. Decoder/fLoader and tip
+                // admission stay ungated; remote owner fills stay ungated.
                 const bufferedThroughNow = sampleContiguousBufferedThrough();
                 if (shouldDeferLocalFixedSeedWarmProvide({
                   playing: !video.paused,
@@ -724,6 +726,14 @@ export const useUrlPlayback = ({
                     : null,
                   movieOutboundCongested: transport?.isMovieOutboundCongested?.() === true,
                 })) {
+                  return;
+                }
+                // Sole-seed: do not occupy dual CDN while tip or peer admitted fills
+                // already need the shared origin queue (half-duplex tip starvation).
+                if (
+                  sharedFixed
+                  && (tipAdmissionInFlight != null || hlsSegmentStore.hasPendingAdmittedOwnerFill())
+                ) {
                   return;
                 }
                 // Short-block idle-slot head: re-check yield gates at provide time.
@@ -741,7 +751,14 @@ export const useUrlPlayback = ({
                     return;
                   }
                 }
-                await hlsSegmentStore.provide(request.key, { allowOrigin: true, signal: job.signal, onPending: () => {} });
+                // Fixed-seed warm joins the shared waitlist with tip/peer deadlines;
+                // ordinary mutual warm stays deadline-less (capacity=1 peer pressure).
+                await hlsSegmentStore.provide(
+                  request.key,
+                  sharedFixed
+                    ? fixedSeedLocalOriginDemandProvideOptions({ signal: job.signal, kind: 'warm' })
+                    : { allowOrigin: true, signal: job.signal, onPending: () => {} },
+                );
                 return;
               }
               if (ownership !== 'remote' || !transport?.requestCooperativeSegment) return;
@@ -969,12 +986,13 @@ export const useUrlPlayback = ({
             const job = new AbortController();
             tipAdmissionInFlight = job;
             let succeeded = false;
-            void Promise.resolve(hlsSegmentStore.provide(request.key, {
-              allowOrigin: true,
-              signal: job.signal,
-              onPending: () => {},
-            })).then(() => {
-              succeeded = true;
+            // Tip reuses the tip-admission budget so dual-full sole-seed CDN can
+            // waitlist behind peer/warm flights instead of bouncing null.
+            void Promise.resolve(hlsSegmentStore.provide(
+              request.key,
+              fixedSeedLocalOriginDemandProvideOptions({ signal: job.signal, kind: 'tip' }),
+            )).then((data) => {
+              succeeded = Boolean(data);
             }).catch(() => {}).finally(() => {
               releaseTipJob(job, succeeded, 'local');
             });

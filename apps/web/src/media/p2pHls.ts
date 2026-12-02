@@ -1265,6 +1265,35 @@ export const FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS = 45;
 /** Bound from tip-hole observation to a coalesced owner admission attempt. */
 export const FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS = 5_000;
 
+/**
+ * Local fixed-seed / prepared tip-admission CDN demand kinds that share the
+ * owner waitlist with peer `allowOrigin` fills. Tip prefers local (decoder
+ * contiguous hole); warm is speculative and yields on equal ordinal/deadline.
+ */
+export type FixedSeedLocalOriginDemandKind = 'tip' | 'warm';
+
+/**
+ * Attach the existing tip-admission budget so sole-seed local tip/warm
+ * `provide()` can enter the shared origin waitlist instead of snatching both
+ * active CDN slots deadline-less or bouncing with `null` when dual-full.
+ * Reuses {@link FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS} — no new timeout.
+ */
+export function fixedSeedLocalOriginDemandProvideOptions(args: {
+  signal: AbortSignal;
+  kind: FixedSeedLocalOriginDemandKind;
+  nowMs?: () => number;
+  onPending?: SegmentProviderOptions['onPending'];
+}): SegmentProviderOptions {
+  const nowMs = args.nowMs ?? (() => performance.now());
+  return {
+    allowOrigin: true,
+    signal: args.signal,
+    onPending: args.onPending ?? (() => undefined),
+    ownerDemandDeadlineAt: nowMs() + FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS,
+    ownerDemandLocal: args.kind === 'tip',
+  };
+}
+
 /** Prepared rollout gate for FRAG_LOADING successor cache-only P2P prefetch. */
 export function isPreparedNextFragmentPrefetchEnabled(): boolean {
   return resolvePreparedSplitFlagMatrix().splitEnabled;
