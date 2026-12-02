@@ -574,11 +574,16 @@ export const useUrlPlayback = ({
         };
         let prefetch: AbortController | null = null;
         let nextFragPrefetch: AbortController | null = null;
+        let tipAdmissionInFlight: AbortController | null = null;
         const cancelPrefetch = () => {
           prefetch?.abort();
           prefetch = null;
           nextFragPrefetch?.abort();
           nextFragPrefetch = null;
+          // Seek/dispose must abort tip admission so completion-driven block6
+          // refill cannot continue against a stale playhead.
+          tipAdmissionInFlight?.abort();
+          tipAdmissionInFlight = null;
         };
         const samplePreparedSuccessorReserve = (): { playheadSeconds: number; bufferedThroughSeconds: number } | null => {
           if (cancelled || hlsRef.current !== hls || video.paused || video.seeking || !urlHasOpenedRef.current) {
@@ -606,7 +611,6 @@ export const useUrlPlayback = ({
           }
           return null;
         };
-        let tipAdmissionInFlight: AbortController | null = null;
         const warmFragments = (details: import('hls.js').LevelDetails | undefined) => {
           if (cancelled || hlsRef.current !== hls || !details || details.live || !hlsSegmentStore || !activePeerMode || prefetch) return;
           const position = urlHasOpenedRef.current ? video.currentTime : playbackPositionMsRef.current / 1_000;
@@ -856,7 +860,13 @@ export const useUrlPlayback = ({
           }
         }, 2500);
         const tipAdmissionTickMs = Math.min(1_000, FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
-        const tipAdmissionTimer = window.setInterval(() => {
+        /**
+         * Admit the exact earliest contiguous tip hole. The 1s timer remains the
+         * recovery path; mutual block-v1:6 only chains the next tip synchronously
+         * after a successful single-in-flight completion (no speculative overlap).
+         * Stops when the 45s target is reached or the tip SN does not advance.
+         */
+        const admitContiguousTipHole = (opts?: { requireAdvancePastSn?: number }): void => {
           if (cancelled || hlsRef.current !== hls || !hlsSegmentStore) return;
           // Fixed-seed shared prefetch OR mutual prepared bare/block — not classic sole-seed.
           const tipAdmissionArmed = shouldArmPreparedContiguousTipAdmission({
@@ -891,6 +901,14 @@ export const useUrlPlayback = ({
             },
           });
           if (!tip) return;
+          // Completion-driven refill must observe a strictly later tip SN; otherwise
+          // fall back to the existing 1s tick instead of spinning the same hole.
+          if (
+            opts?.requireAdvancePastSn != null
+            && !(tip.sn > opts.requireAdvancePastSn)
+          ) {
+            return;
+          }
           const ownership = hlsPeerTransport?.cooperativeOrigin?.(tip.sn, tip.url) ?? null;
           // Paused stays eligible; reconnect/roster churn (ownership null) skips the tick.
           if (!shouldAdmitPreparedContiguousTipHole({
@@ -907,16 +925,37 @@ export const useUrlPlayback = ({
             rangeEnd: tip.rangeEnd,
           });
           if (hlsSegmentStore.get(request.key)) return;
+          // Only mutual block-v1:6 drops the post-success 1s gap; fixed-seed /
+          // bare / block-12 keep timer-paced admission to avoid prior CDN races.
+          const chainMutualBlock6OnSuccess = hlsPeerTransport?.isMutualPreparedSplitReady?.() === true
+            && hlsPeerTransport?.mutualPreparedBlockSize?.() === 6;
+          const releaseTipJob = (job: AbortController, succeeded: boolean) => {
+            if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
+            if (
+              !succeeded
+              || !chainMutualBlock6OnSuccess
+              || job.signal.aborted
+              || cancelled
+              || hlsRef.current !== hls
+              || video.seeking
+            ) {
+              return;
+            }
+            admitContiguousTipHole({ requireAdvancePastSn: tip.sn });
+          };
           if (ownership === 'local') {
             if (activePeerMode === 'peer' && !canLoadOrigin(tip.url)) return;
             const job = new AbortController();
             tipAdmissionInFlight = job;
+            let succeeded = false;
             void Promise.resolve(hlsSegmentStore.provide(request.key, {
               allowOrigin: true,
               signal: job.signal,
               onPending: () => {},
-            })).catch(() => {}).finally(() => {
-              if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
+            })).then(() => {
+              succeeded = true;
+            }).catch(() => {}).finally(() => {
+              releaseTipJob(job, succeeded);
             });
             return;
           }
@@ -924,6 +963,7 @@ export const useUrlPlayback = ({
           const transport = hlsPeerTransport;
           const job = new AbortController();
           tipAdmissionInFlight = job;
+          let succeeded = false;
           void hlsSegmentStore.acquirePeer(
             request.key,
             job.signal,
@@ -942,9 +982,13 @@ export const useUrlPlayback = ({
             };
             hlsSegmentStore.put(segment);
             void transport.publishSegment?.(segment);
+            succeeded = true;
           }).catch(() => {}).finally(() => {
-            if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
+            releaseTipJob(job, succeeded);
           });
+        };
+        const tipAdmissionTimer = window.setInterval(() => {
+          admitContiguousTipHole();
         }, tipAdmissionTickMs);
         const verificationAbort = new AbortController();
         let verifyingPlaylists = false;
@@ -976,8 +1020,6 @@ export const useUrlPlayback = ({
         hls.on(HlsCtor.Events.DESTROYING, () => {
           window.clearInterval(pausedWarmTimer);
           window.clearInterval(tipAdmissionTimer);
-          tipAdmissionInFlight?.abort();
-          tipAdmissionInFlight = null;
           verificationAbort.abort();
           video.removeEventListener('seeking', cancelPrefetch);
           cancelPrefetch();
