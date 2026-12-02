@@ -1616,33 +1616,63 @@ test('prepared tip hole admission allows paused and skips reconnect null ownersh
   }), false);
 });
 
-test('mutual block6 tip refill chains peer completions but not local while remote origin peer is live', () => {
-  // 2604-class: capability was negotiated (mutual block6); eager local CDN
-  // chaining suppressed native origin uplink. Peer-receive cadence stays eager.
+test('mutual block6 tip refill chains peer always; local only when reserve needs refill and idle', () => {
+  // Remote completions stay eager (browser/browser 11977). Local chains only
+  // while tip reserve is urgent and no remote demand / outbound queue waits —
+  // blanket local yield starved web/web; always-local starved mixed (0.62).
+  const urgent = { playheadSeconds: 10, bufferedThroughSeconds: 30 };
+  const healthy = { playheadSeconds: 10, bufferedThroughSeconds: 60 };
+  const idle = { pendingRemoteDemand: false, movieOutboundCongested: false };
   assert.equal(shouldChainPreparedContiguousTipRefill({
     mutualBlock6Ready: true,
     completedOwnership: 'remote',
-    liveRemoteOriginPeer: true,
-  }), true, 'peer tip success chains while mutual remote origin is live');
+    reserve: healthy,
+    pendingRemoteDemand: true,
+    movieOutboundCongested: true,
+  }), true, 'peer tip success always chains under mutual block6');
   assert.equal(shouldChainPreparedContiguousTipRefill({
     mutualBlock6Ready: true,
     completedOwnership: 'local',
-    liveRemoteOriginPeer: true,
-  }), false, 'local CDN tip yields to 1s tick when live remote can originate');
+    reserve: urgent,
+    ...idle,
+  }), true, 'local CDN tip chains when reserve needs refill and mesh is idle');
   assert.equal(shouldChainPreparedContiguousTipRefill({
     mutualBlock6Ready: true,
     completedOwnership: 'local',
-    liveRemoteOriginPeer: false,
-  }), true, 'local chain OK when no live remote origin peer to protect');
+    reserve: healthy,
+    ...idle,
+  }), false, 'local CDN tip yields when contiguous reserve is already healthy');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: true,
+    completedOwnership: 'local',
+    reserve: urgent,
+    pendingRemoteDemand: true,
+    movieOutboundCongested: false,
+  }), false, 'local yields while admitted remote owner demand is waiting');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: true,
+    completedOwnership: 'local',
+    reserve: urgent,
+    pendingRemoteDemand: false,
+    movieOutboundCongested: true,
+  }), false, 'local yields while queued movie outbound is congested');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: true,
+    completedOwnership: 'local',
+    reserve: null,
+    ...idle,
+  }), false, 'local without a known reserve sample does not chain');
   assert.equal(shouldChainPreparedContiguousTipRefill({
     mutualBlock6Ready: false,
     completedOwnership: 'remote',
-    liveRemoteOriginPeer: true,
+    reserve: urgent,
+    ...idle,
   }), false, 'non-block6 / not mutual keeps timer pacing');
   assert.equal(shouldChainPreparedContiguousTipRefill({
     mutualBlock6Ready: false,
     completedOwnership: 'local',
-    liveRemoteOriginPeer: false,
+    reserve: urgent,
+    ...idle,
   }), false);
 });
 

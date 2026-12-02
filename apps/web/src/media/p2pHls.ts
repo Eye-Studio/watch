@@ -1304,30 +1304,6 @@ export function shouldAdmitPreparedContiguousTipHole(args: {
   return args.ownership === 'local' || args.ownership === 'remote';
 }
 
-/**
- * Completion-driven mutual block-6 tip refill may skip the 1s recovery tick
- * only when it will not starve a live remote origin peer under half-duplex caps.
- *
- * Mutual ready already proves capability negotiation (`preparedSplit` +
- * demandFill + exact epoch). Eager chaining after *local* CDN tips keeps
- * `tipAdmissionInFlight` set and saturates movie DC TX, suppressing the peer's
- * CDN+uplink (mixed interop: browser TX≫RX, native served=0, duplicate CDN).
- * Chain after remote/peer tip completions while that live origin peer exists;
- * without one, local completions may still chain. Homogeneous peers keep the
- * peer-receive cadence; Android wire protocol is unchanged.
- */
-export function shouldChainPreparedContiguousTipRefill(args: {
-  mutualBlock6Ready: boolean;
-  completedOwnership: 'local' | 'remote';
-  /** Live mutual prepared peer that can originate (ready epoch / demandFill). */
-  liveRemoteOriginPeer: boolean;
-}): boolean {
-  if (!args.mutualBlock6Ready) return false;
-  if (args.completedOwnership === 'remote') return true;
-  return !args.liveRemoteOriginPeer;
-}
-
-
 /** Contiguous buffered-ahead strictly below the urgent congestion floor (not ≤). */
 export function isPreparedReserveBelowUrgentOriginFloor(
   reserve: PreparedPlaybackReserve,
@@ -1355,6 +1331,37 @@ export function isFixedSeedContiguousTipAdmissionUrgent(
 ): boolean {
   const ahead = fixedSeedContiguousAheadSeconds(reserve);
   return ahead != null && ahead < floorSeconds;
+}
+
+/**
+ * Completion-driven mutual block-6 tip refill may skip the 1s recovery tick
+ * without starving a remote peer under half-duplex caps.
+ *
+ * Mutual ready already proves capability negotiation (`preparedSplit` +
+ * demandFill + exact epoch). Remote/peer tip completions always chain so
+ * homogeneous browser pairs keep peer-receive cadence. Local CDN tip
+ * completions chain only while contiguous reserve still needs refill
+ * ({@link isFixedSeedContiguousTipAdmissionUrgent}) and neither an admitted
+ * remote owner demand nor queued movie outbound payload is waiting — otherwise
+ * eager local chaining saturates DC TX and suppresses the peer's CDN+uplink
+ * (mixed: browser TX≫RX, native served=0 / near-zero reserve). No UA /
+ * platform / lab gates; ownership, single-in-flight, and wire stay unchanged.
+ */
+export function shouldChainPreparedContiguousTipRefill(args: {
+  mutualBlock6Ready: boolean;
+  completedOwnership: 'local' | 'remote';
+  /** Contiguous MSE tip still below the tip-admission floor. */
+  reserve: PreparedPlaybackReserve | null | undefined;
+  /** Admitted remote owner-fill demand already in flight / waitlisted. */
+  pendingRemoteDemand: boolean;
+  /** Queued outbound movie payload waiting (DC above low-water). */
+  movieOutboundCongested: boolean;
+}): boolean {
+  if (!args.mutualBlock6Ready) return false;
+  if (args.completedOwnership === 'remote') return true;
+  if (args.pendingRemoteDemand || args.movieOutboundCongested) return false;
+  if (!args.reserve) return false;
+  return isFixedSeedContiguousTipAdmissionUrgent(args.reserve);
 }
 
 /**

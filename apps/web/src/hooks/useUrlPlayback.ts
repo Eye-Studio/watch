@@ -866,7 +866,8 @@ export const useUrlPlayback = ({
          * recovery path; mutual block-v1:6 may chain the next tip after a
          * successful single-in-flight completion (no speculative overlap) when
          * {@link shouldChainPreparedContiguousTipRefill} allows — peer
-         * completions always, local CDN only without a live remote origin peer.
+         * completions always; local CDN only while tip reserve still needs
+         * refill and no remote demand / queued movie outbound is waiting.
          * Stops when the 45s target is reached or the tip SN does not advance.
          */
         const admitContiguousTipHole = (opts?: { requireAdvancePastSn?: number }): void => {
@@ -930,8 +931,9 @@ export const useUrlPlayback = ({
           if (hlsSegmentStore.get(request.key)) return;
           // Only mutual block-v1:6 may drop the post-success 1s gap; fixed-seed /
           // bare / block-12 keep timer-paced admission to avoid prior CDN races.
-          // Live remote origin peers further restrict chaining to peer completions
-          // so eager local CDN refill cannot suppress native/remote uplink+CDN.
+          // Local CDN completions also require urgent contiguous reserve and no
+          // pending remote demand / queued movie outbound so eager refill cannot
+          // suppress native/remote uplink+CDN under half-duplex caps.
           const releaseTipJob = (
             job: AbortController,
             succeeded: boolean,
@@ -940,15 +942,18 @@ export const useUrlPlayback = ({
             if (tipAdmissionInFlight === job) tipAdmissionInFlight = null;
             const mutualBlock6Ready = hlsPeerTransport?.isMutualPreparedSplitReady?.() === true
               && hlsPeerTransport?.mutualPreparedBlockSize?.() === 6;
-            // Mutual ready already requires availablePreparedSplitPeers on the
-            // live epoch — treat that as the demandFill-capable origin peer.
-            const liveRemoteOriginPeer = hlsPeerTransport?.isMutualPreparedSplitReady?.() === true;
+            const bufferedThroughNow = sampleContiguousBufferedThrough();
+            const reserve = bufferedThroughNow != null
+              ? { playheadSeconds: video.currentTime, bufferedThroughSeconds: bufferedThroughNow }
+              : null;
             if (
               !succeeded
               || !shouldChainPreparedContiguousTipRefill({
                 mutualBlock6Ready,
                 completedOwnership,
-                liveRemoteOriginPeer,
+                reserve,
+                pendingRemoteDemand: hlsSegmentStore.hasPendingAdmittedOwnerFill(),
+                movieOutboundCongested: hlsPeerTransport?.isMovieOutboundCongested?.() === true,
               })
               || job.signal.aborted
               || cancelled
