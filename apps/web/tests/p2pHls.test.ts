@@ -24,12 +24,14 @@ import {
   selectExactNextMediaFragment,
   selectFixedSeedContiguousTipAdmissionFragment,
   selectFixedSeedSharedForwardPrefetchFragments,
+  selectShortBlockIdleOriginBlockHeadCandidate,
   shouldAdmitPreparedContiguousTipHole,
   shouldArmPreparedContiguousTipAdmission,
   shouldDeferLocalFixedSeedWarmProvide,
   shouldEscalatePreparedDueTailToRemoteOwnerFill,
   shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
   PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS,
+  SHORT_BLOCK_ORDINARY_WARM_HORIZON_SECONDS,
   type CachedHlsSegment,
 } from '../src/media/p2pHls.ts';
 import {
@@ -1727,6 +1729,222 @@ test('mutual block-v1:6 tip admission selects earliest hole regardless of local 
   );
   // Viewer must not skip 5 for local-owned 6.
   assert.equal(selectPreparedOrdinalOwner(roster, 6, blockEpoch), 'viewer-a');
+});
+
+test('short-block idle-slot arms one local block-head beyond 45 within 60 (43241 boundary)', () => {
+  // r3 short-block reserve: seed CDN idled while tip sat in remote block-6;
+  // next local head sn324 ≈ playhead+45 was gated out of ordinary ≤45 warm.
+  assert.equal(SHORT_BLOCK_ORDINARY_WARM_HORIZON_SECONDS, 45);
+  // Lexical roster: slot0=seed-z (even blocks), slot1=viewer-a (odd blocks).
+  const roster = ['seed-z', 'viewer-a'] as const;
+  const blockEpoch = createPreparedSplitReadyEpoch({
+    roomId: 'roomABCD',
+    playbackMediaUrl: '/api/prepared-renditions/roomABCD/pkg_opaque/3/index.m3u8',
+    renditionRevision: 3,
+    ordinalBlockShort: true,
+  })!;
+  assert.ok(blockEpoch.startsWith('block-v1:6:'));
+  // Contiguous 2s frags: remote tip in 318–323, local head 324 beyond ordinary 45.
+  const frags = [];
+  for (let sn = 316; sn <= 326; sn++) {
+    frags.push({
+      sn,
+      url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+      start: sn * 2,
+      duration: 2,
+      cc: 0,
+    });
+  }
+  const playheadSeconds = 602.08;
+  const bufferedThroughSeconds = playheadSeconds + 29.93; // tip ≈ 632; ahead ~30
+  assert.equal(324 * 2, 648);
+  assert.ok(648 > playheadSeconds + 45, 'local head beyond ordinary ≤45');
+  assert.ok(648 <= playheadSeconds + 60, 'local head inside prepared 60s');
+  assert.equal(selectPreparedOrdinalOwner(roster, 318, blockEpoch), 'viewer-a');
+  assert.equal(selectPreparedOrdinalOwner(roster, 323, blockEpoch), 'viewer-a');
+  assert.equal(selectPreparedOrdinalOwner(roster, 324, blockEpoch), 'seed-z');
+
+  const ownershipOf = (sn: number) => {
+    const plan = resolvePreparedOrdinalOrigin({
+      localId: 'seed-z',
+      signedInSocketIds: [...roster],
+      ordinal: sn,
+      readyEpoch: blockEpoch,
+      readyPeerIds: ['viewer-a'],
+      mediaEligible: true,
+    });
+    return plan?.role ?? null;
+  };
+  const present = new Set([316, 317]);
+  assert.equal(ownershipOf(318), 'remote');
+  assert.equal(ownershipOf(324), 'local');
+  assert.equal(isFixedSeedContiguousTipAdmissionUrgent({
+    playheadSeconds,
+    bufferedThroughSeconds,
+  }), true, 'ahead < 45 is tip-urgent — idle-slot must yield');
+
+  // Urgent tip refuses speculative beyond-45 head (tip admission owns the wake).
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      playheadSeconds,
+      bufferedThroughSeconds,
+      forwardWindowSeconds: 60,
+      blockSize: 6,
+      ownershipOf,
+      isLocalOwnedMissing: fragment => ownershipOf(fragment.sn) === 'local' && !present.has(fragment.sn),
+      tipUrgent: true,
+      pendingAdmittedOwnerFill: false,
+      movieOutboundCongested: false,
+      ordinaryLocalWarmCount: 0,
+    }),
+    null,
+    'urgent tip yields',
+  );
+
+  // Eligible boundary: healthy ahead (≥45), remote tip, ordinary warm empty.
+  // Tip still inside remote SN 323 (646–648); local head 324@648 is past ordinary 45.
+  const tipBeforeHead = playheadSeconds + 45; // 647.08 — not tip-urgent, still remote
+  assert.equal(isFixedSeedContiguousTipAdmissionUrgent({
+    playheadSeconds,
+    bufferedThroughSeconds: tipBeforeHead,
+  }), false);
+  assert.equal(ownershipOf(323), 'remote');
+  const eligible = selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds: tipBeforeHead,
+    forwardWindowSeconds: 60,
+    blockSize: 6,
+    ownershipOf,
+    isLocalOwnedMissing: fragment => ownershipOf(fragment.sn) === 'local' && !present.has(fragment.sn),
+    tipUrgent: false,
+    pendingAdmittedOwnerFill: false,
+    movieOutboundCongested: false,
+    ordinaryLocalWarmCount: 0,
+  });
+  assert.equal(eligible?.sn, 324, 'arms exactly one local block-head beyond 45');
+  assert.equal(ownershipOf(eligible!.sn), 'local');
+  // Never dual past-hole warm: only the head, not 325.
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      playheadSeconds,
+      bufferedThroughSeconds: tipBeforeHead,
+      forwardWindowSeconds: 60,
+      blockSize: 6,
+      ownershipOf,
+      isLocalOwnedMissing: fragment => ownershipOf(fragment.sn) === 'local' && !present.has(fragment.sn),
+      tipUrgent: false,
+      pendingAdmittedOwnerFill: false,
+      movieOutboundCongested: false,
+      ordinaryLocalWarmCount: 0,
+    })?.sn,
+    324,
+  );
+  // Ordinary ≤45 already holding a slot → no extra concurrent CDN.
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      playheadSeconds,
+      bufferedThroughSeconds: tipBeforeHead,
+      forwardWindowSeconds: 60,
+      blockSize: 6,
+      ownershipOf,
+      isLocalOwnedMissing: fragment => ownershipOf(fragment.sn) === 'local' && !present.has(fragment.sn),
+      tipUrgent: false,
+      pendingAdmittedOwnerFill: false,
+      movieOutboundCongested: false,
+      ordinaryLocalWarmCount: 1,
+    }),
+    null,
+    'ordinary warm occupies the idle slot',
+  );
+  // block-v1:12 must stay off this limb.
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      playheadSeconds,
+      bufferedThroughSeconds: tipBeforeHead,
+      forwardWindowSeconds: 60,
+      blockSize: 12,
+      ownershipOf,
+      isLocalOwnedMissing: fragment => ownershipOf(fragment.sn) === 'local' && !present.has(fragment.sn),
+      tipUrgent: false,
+      pendingAdmittedOwnerFill: false,
+      movieOutboundCongested: false,
+      ordinaryLocalWarmCount: 0,
+    }),
+    null,
+    'block-12 / fixed / legacy stay untouched',
+  );
+});
+
+test('short-block idle-slot refuses movie egress congestion and pending admitted fill', () => {
+  const roster = ['seed-z', 'viewer-a'] as const;
+  const blockEpoch = createPreparedSplitReadyEpoch({
+    roomId: 'roomABCD',
+    playbackMediaUrl: '/api/prepared-renditions/roomABCD/pkg_opaque/3/index.m3u8',
+    renditionRevision: 3,
+    ordinalBlockShort: true,
+  })!;
+  const frags = [];
+  for (let sn = 316; sn <= 326; sn++) {
+    frags.push({
+      sn,
+      url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+      start: sn * 2,
+      duration: 2,
+      cc: 0,
+    });
+  }
+  const playheadSeconds = 602.08;
+  const tipBeforeHead = playheadSeconds + 45;
+  const ownershipOf = (sn: number) => {
+    const plan = resolvePreparedOrdinalOrigin({
+      localId: 'seed-z',
+      signedInSocketIds: [...roster],
+      ordinal: sn,
+      readyEpoch: blockEpoch,
+      readyPeerIds: ['viewer-a'],
+      mediaEligible: true,
+    });
+    return plan?.role ?? null;
+  };
+  const base = {
+    playheadSeconds,
+    bufferedThroughSeconds: tipBeforeHead,
+    forwardWindowSeconds: 60,
+    blockSize: 6 as const,
+    ownershipOf,
+    isLocalOwnedMissing: (fragment: { sn: number }) => (
+      ownershipOf(fragment.sn) === 'local'
+    ),
+    tipUrgent: false,
+    ordinaryLocalWarmCount: 0,
+  };
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      ...base,
+      pendingAdmittedOwnerFill: false,
+      movieOutboundCongested: true,
+    }),
+    null,
+    'movie egress congestion refuses speculative head',
+  );
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      ...base,
+      pendingAdmittedOwnerFill: true,
+      movieOutboundCongested: false,
+    }),
+    null,
+    'pending admitted owner fill refuses speculative head',
+  );
+  assert.equal(
+    selectShortBlockIdleOriginBlockHeadCandidate(frags, {
+      ...base,
+      pendingAdmittedOwnerFill: false,
+      movieOutboundCongested: false,
+    })?.sn,
+    324,
+    'clear gates still arm the eligible head',
+  );
 });
 
 test('fixed-seed contiguous tip admission is tip-only while ahead < 45s (19857 class)', () => {

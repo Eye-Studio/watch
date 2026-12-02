@@ -19,6 +19,7 @@ import {
   selectExactNextMediaFragment,
   selectFixedSeedContiguousTipAdmissionFragment,
   selectFixedSeedSharedForwardPrefetchFragments,
+  selectShortBlockIdleOriginBlockHeadCandidate,
   shouldAdmitPreparedContiguousTipHole,
   shouldArmPreparedContiguousTipAdmission,
   shouldDeferLocalFixedSeedWarmProvide,
@@ -605,6 +606,7 @@ export const useUrlPlayback = ({
           }
           return null;
         };
+        let tipAdmissionInFlight: AbortController | null = null;
         const warmFragments = (details: import('hls.js').LevelDetails | undefined) => {
           if (cancelled || hlsRef.current !== hls || !details || details.live || !hlsSegmentStore || !activePeerMode || prefetch) return;
           const position = urlHasOpenedRef.current ? video.currentTime : playbackPositionMsRef.current / 1_000;
@@ -634,25 +636,73 @@ export const useUrlPlayback = ({
                 rangeStart: fragment.rangeStart,
                 rangeEnd: fragment.rangeEnd,
               });
-              return { request, ordinal: fragment.sn };
+              return { request, ordinal: fragment.sn, shortBlockIdleSlot: false as const };
             })
-            : details.fragments.flatMap(fragment => {
-              if (typeof fragment.sn !== 'number' || fragment.start <= position + 1 || fragment.start >= position + 45
-                || hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) !== 'local'
-                || (activePeerMode === 'peer' && !canLoadOrigin(fragment.url))) return [];
-              const request = createHlsSegmentRequest({
-                url: fragment.url,
-                rangeStart: fragment.byteRangeStartOffset,
-                rangeEnd: fragment.byteRangeEndOffset,
+            : (() => {
+              // Proven ordinary mutual local warm (playhead+1…+45) — keep untouched.
+              const ordinary = details.fragments.flatMap(fragment => {
+                if (typeof fragment.sn !== 'number' || fragment.start <= position + 1 || fragment.start >= position + 45
+                  || hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) !== 'local'
+                  || (activePeerMode === 'peer' && !canLoadOrigin(fragment.url))) return [];
+                const request = createHlsSegmentRequest({
+                  url: fragment.url,
+                  rangeStart: fragment.byteRangeStartOffset,
+                  rangeEnd: fragment.byteRangeEndOffset,
+                });
+                return hlsSegmentStore.hasFragmentOrOriginJob(request.key)
+                  ? []
+                  : [{ request, ordinal: fragment.sn, shortBlockIdleSlot: false as const }];
+              }).slice(0, 2);
+              // Six-block only: at most one next local-owned block-head beyond 45
+              // within prepared 60s when remote tip leaves an idle origin slot.
+              // Yields to urgent tip / pending admitted fill / movie egress congestion.
+              // Do not copy rejected tip→+60 dual past-hole warm (ad87e61).
+              const tipUrgent = bufferedThrough != null && isFixedSeedContiguousTipAdmissionUrgent({
+                playheadSeconds: position,
+                bufferedThroughSeconds: bufferedThrough,
               });
-              return hlsSegmentStore.hasFragmentOrOriginJob(request.key) ? [] : [{ request, ordinal: fragment.sn }];
-            }).slice(0, 2);
+              const pendingAdmittedOwnerFill = hlsSegmentStore.hasPendingAdmittedOwnerFill()
+                || tipAdmissionInFlight != null;
+              const blockHead = selectShortBlockIdleOriginBlockHeadCandidate(details.fragments, {
+                playheadSeconds: position,
+                bufferedThroughSeconds: bufferedThrough ?? undefined,
+                forwardWindowSeconds: forwardBufferSeconds,
+                blockSize: hlsPeerTransport?.mutualPreparedBlockSize?.() ?? null,
+                ownershipOf: sn => hlsPeerTransport?.cooperativeOrigin?.(sn) ?? null,
+                isLocalOwnedMissing: fragment => {
+                  if (hlsPeerTransport?.cooperativeOrigin?.(fragment.sn, fragment.url) !== 'local') {
+                    return false;
+                  }
+                  if (activePeerMode === 'peer' && !canLoadOrigin(fragment.url)) return false;
+                  const request = createHlsSegmentRequest({
+                    url: fragment.url,
+                    rangeStart: fragment.rangeStart,
+                    rangeEnd: fragment.rangeEnd,
+                  });
+                  return !hlsSegmentStore.hasFragmentOrOriginJob(request.key);
+                },
+                tipUrgent,
+                pendingAdmittedOwnerFill,
+                movieOutboundCongested: hlsPeerTransport?.isMovieOutboundCongested?.() === true,
+                ordinaryLocalWarmCount: ordinary.length,
+              });
+              if (!blockHead) return ordinary;
+              const request = createHlsSegmentRequest({
+                url: blockHead.url,
+                rangeStart: blockHead.rangeStart,
+                rangeEnd: blockHead.rangeEnd,
+              });
+              return [
+                ...ordinary,
+                { request, ordinal: blockHead.sn, shortBlockIdleSlot: true as const },
+              ];
+            })();
           if (candidates.length === 0) return;
           const job = new AbortController();
           prefetch = job;
           const transport = hlsPeerTransport;
           void (async () => {
-            await Promise.allSettled(candidates.map(async ({ request, ordinal }) => {
+            await Promise.allSettled(candidates.map(async ({ request, ordinal, shortBlockIdleSlot }) => {
               if (job.signal.aborted || cancelled || hlsRef.current !== hls) return;
               const ownership = transport?.cooperativeOrigin?.(ordinal, request.url) ?? null;
               if (ownership === 'local') {
@@ -670,6 +720,21 @@ export const useUrlPlayback = ({
                   movieOutboundCongested: transport?.isMovieOutboundCongested?.() === true,
                 })) {
                   return;
+                }
+                // Short-block idle-slot head: re-check yield gates at provide time.
+                if (shortBlockIdleSlot) {
+                  const tipUrgentNow = bufferedThroughNow != null && isFixedSeedContiguousTipAdmissionUrgent({
+                    playheadSeconds: video.currentTime,
+                    bufferedThroughSeconds: bufferedThroughNow,
+                  });
+                  if (
+                    tipUrgentNow
+                    || hlsSegmentStore.hasPendingAdmittedOwnerFill()
+                    || tipAdmissionInFlight != null
+                    || transport?.isMovieOutboundCongested?.() === true
+                  ) {
+                    return;
+                  }
                 }
                 await hlsSegmentStore.provide(request.key, { allowOrigin: true, signal: job.signal, onPending: () => {} });
                 return;
@@ -790,7 +855,6 @@ export const useUrlPlayback = ({
             if (hlsPeerTransport?.wantsPreparedRecipeVerification?.()) verifyCooperativeRecipes(hls.loadLevel);
           }
         }, 2500);
-        let tipAdmissionInFlight: AbortController | null = null;
         const tipAdmissionTickMs = Math.min(1_000, FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
         const tipAdmissionTimer = window.setInterval(() => {
           if (cancelled || hlsRef.current !== hls || !hlsSegmentStore) return;

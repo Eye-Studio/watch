@@ -52,6 +52,7 @@ import {
 } from './media/preparedPlayback';
 import {
   createPreparedSplitReadyEpoch,
+  preparedOrdinalBlockSizeFromEpoch,
   resolvePreparedOrdinalOrigin,
   resolvePreparedSplitFlagMatrix,
 } from './media/preparedOrdinalOwnership';
@@ -389,6 +390,26 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
           mediaEligible: true,
           preferredOwnerId: activeMovieSeedRef.current,
         }) != null;
+      },
+      mutualPreparedBlockSize: () => {
+        if (!preparedSplitEnabledRef.current || !preparedSplitLocalReadyRef.current) return null;
+        const local = socketRef.current?.id;
+        const epoch = preparedSplitEpochRef.current;
+        const transport = participantSegmentTransportRef.current;
+        if (!local || !epoch || !transport || !roomPeerStartupRef.current || !peerDiscoveryRef.current.epoch) {
+          return null;
+        }
+        const mutual = resolvePreparedOrdinalOrigin({
+          localId: local,
+          signedInSocketIds: [...preparedServePeersRef.current],
+          ordinal: 0,
+          readyEpoch: epoch,
+          readyPeerIds: transport.availablePreparedSplitPeers(epoch),
+          mediaEligible: true,
+          preferredOwnerId: activeMovieSeedRef.current,
+        }) != null;
+        if (!mutual) return null;
+        return preparedOrdinalBlockSizeFromEpoch(epoch);
       },
       isMovieOutboundCongested: () => {
         const transport = participantSegmentTransportRef.current;

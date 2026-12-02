@@ -28,6 +28,7 @@ import {
   isPreparedParitySuspensionMissReason,
   preparedSplitBlocksLocalDirect,
   resolvePreparedSplitFlagMatrix,
+  type PreparedOrdinalBlockSize,
 } from './preparedOrdinalOwnership';
 
 export type HlsPeerMode = 'seed' | 'peer';
@@ -158,6 +159,12 @@ export interface HlsPeerTransport {
    * cooperative alone must stay false so default tip admission stays off.
    */
   isMutualPreparedSplitReady?(): boolean;
+  /**
+   * Live mutual ready-epoch contiguous block size (`6` / `12`), or null when
+   * not mutual-ready / not a block epoch. Short-block idle-slot warm uses `6`
+   * only; fixed/12/bare/legacy stay off this limb.
+   */
+  mutualPreparedBlockSize?(): PreparedOrdinalBlockSize | null;
 }
 
 /** Recheck the same resource after HTTP failure without stranding the player. */
@@ -518,6 +525,15 @@ export class HlsSegmentStore {
   /** Distinct exact keys with admitted origin HTTP active or waitlisted. */
   admittedOriginExactKeyCount(): number {
     return this.activeDemandJobs.size + this.waitingDemandJobs.size;
+  }
+
+  /**
+   * True while any active/waitlisted demand carries a remote peer admitted-fill
+   * deadline. Short-block beyond-45 idle-slot warm yields to this pressure so
+   * speculative local CDN cannot stack on an admitted owner fill.
+   */
+  hasPendingAdmittedOwnerFill(): boolean {
+    return this.hasRemoteOwnerDeadlineDemand();
   }
 
   /** Exact keys waitlisted for prepared-owner origin (tests / diagnostics). */
@@ -1509,6 +1525,101 @@ export function selectFixedSeedSharedForwardPrefetchFragments(
     selected.push(successor);
   }
   return selected;
+}
+
+/** Proven ordinary mutual local warm horizon (playhead+1…+45). */
+export const SHORT_BLOCK_ORDINARY_WARM_HORIZON_SECONDS = 45;
+
+/**
+ * Short-block (`block-v1:6`) only: at most one local-owned **block-head** beyond
+ * the proven ordinary ≤45s warm, still inside the prepared forward window (60s).
+ *
+ * Eligibility: contiguous tip is remote-owned (local origin idle for tip) and
+ * ordinary ≤45 warm is not already holding a local CDN slot. Yields to urgent
+ * tip, pending admitted owner fill, and movie egress congestion. Never selects
+ * remote keys, non-heads, or block-12/bare/fixed-seed paths. Distinct from the
+ * rejected tip→+60 dual past-hole warm (ad87e61): ordinary ≤45 stays untouched.
+ */
+export function selectShortBlockIdleOriginBlockHeadCandidate(
+  fragments: ReadonlyArray<PrefetchFragmentLike>,
+  args: {
+    playheadSeconds: number;
+    /** Contiguous buffered-through when known; defaults to playhead. */
+    bufferedThroughSeconds?: number;
+    /** Ordinary mutual warm horizon; callers keep proven 45. */
+    ordinaryWarmHorizonSeconds?: number;
+    /** Prepared forward horizon; callers pass forwardBufferSeconds (60). */
+    forwardWindowSeconds?: number;
+    /** Live mutual block size — only `6` is eligible. */
+    blockSize: PreparedOrdinalBlockSize | null | undefined;
+    ownershipOf: (ordinal: number) => 'local' | 'remote' | null;
+    /** True only for local-owned keys that still need a warm provide. */
+    isLocalOwnedMissing: (fragment: PreparedPrefetchFragment) => boolean;
+    tipUrgent: boolean;
+    pendingAdmittedOwnerFill: boolean;
+    movieOutboundCongested: boolean;
+    /** Count of ordinary ≤45 local warm candidates already selected this wake. */
+    ordinaryLocalWarmCount: number;
+  },
+): PreparedPrefetchFragment | null {
+  if (args.blockSize !== 6) return null;
+  if (args.tipUrgent || args.pendingAdmittedOwnerFill || args.movieOutboundCongested) {
+    return null;
+  }
+  // Idle origin slot: ordinary ≤45 must not already occupy local CDN this wake.
+  if (!(args.ordinaryLocalWarmCount === 0)) return null;
+  const playheadSeconds = args.playheadSeconds;
+  if (!Number.isFinite(playheadSeconds)) return null;
+  const ordinaryWarmHorizonSeconds = args.ordinaryWarmHorizonSeconds
+    ?? SHORT_BLOCK_ORDINARY_WARM_HORIZON_SECONDS;
+  const forwardWindowSeconds = args.forwardWindowSeconds ?? 60;
+  if (!(ordinaryWarmHorizonSeconds > 0) || !(forwardWindowSeconds > ordinaryWarmHorizonSeconds)) {
+    return null;
+  }
+  const tip = args.bufferedThroughSeconds != null && Number.isFinite(args.bufferedThroughSeconds)
+    ? Math.max(playheadSeconds, args.bufferedThroughSeconds)
+    : playheadSeconds;
+  const ordinaryHorizon = playheadSeconds + ordinaryWarmHorizonSeconds;
+  const forwardHorizon = playheadSeconds + forwardWindowSeconds;
+
+  // Tip fragment = earliest media key past contiguous MSE tip.
+  let tipOwnership: 'local' | 'remote' | null = null;
+  for (let i = 0; i < fragments.length; i++) {
+    const fragment = fragments[i]!;
+    const sn = trustedHlsMediaOrdinal(fragment.sn);
+    if (sn == null || !fragment.url) continue;
+    if (!Number.isFinite(fragment.start) || !Number.isFinite(fragment.duration) || fragment.duration <= 0) {
+      continue;
+    }
+    if (fragment.start + fragment.duration <= tip + 0.45) continue;
+    if (fragment.start > forwardHorizon) break;
+    tipOwnership = args.ownershipOf(sn);
+    break;
+  }
+  // Remote tip leaves the local origin slot idle; local/null tip keeps classic paths.
+  if (tipOwnership !== 'remote') return null;
+
+  for (let i = 0; i < fragments.length; i++) {
+    const fragment = fragments[i]!;
+    const sn = trustedHlsMediaOrdinal(fragment.sn);
+    if (sn == null || !fragment.url) continue;
+    if (!Number.isFinite(fragment.start) || !Number.isFinite(fragment.duration) || fragment.duration <= 0) {
+      continue;
+    }
+    // Block-head only (floor(sn/6) boundary); never mid-block speculative CDN.
+    if (sn % 6 !== 0) continue;
+    // Already covered by contiguous tip — skip.
+    if (fragment.start + fragment.duration <= tip + 0.45) continue;
+    // Keep proven ordinary ≤45 untouched: only arm beyond that horizon.
+    if (fragment.start <= ordinaryHorizon) continue;
+    // Past prepared forward window — stop (playlist is time-ordered).
+    if (fragment.start > forwardHorizon) break;
+    if (args.ownershipOf(sn) !== 'local') continue;
+    const prepared = toPreparedPrefetchFragment(fragment, sn);
+    if (!args.isLocalOwnedMissing(prepared)) continue;
+    return prepared;
+  }
+  return null;
 }
 
 /**
