@@ -27,6 +27,7 @@ import {
 import {
   isPreparedParitySuspensionMissReason,
   preparedSplitBlocksLocalDirect,
+  resolvePreparedSplitFlagMatrix,
 } from './preparedOrdinalOwnership';
 
 export type HlsPeerMode = 'seed' | 'peer';
@@ -150,6 +151,13 @@ export interface HlsPeerTransport {
    * (same predicate as PeerSegmentTransport.waitForOutboundBudget).
    */
   isMovieOutboundCongested?(): boolean;
+  /**
+   * Mutual prepared ordinal-split plan is live (exact-epoch ready peers +
+   * two-slot roster). Arms earliest-hole tip admission for balanced bare/block
+   * modes without requiring fixedSeedSharedPrefetch. Classic sole-seed
+   * cooperative alone must stay false so default tip admission stays off.
+   */
+  isMutualPreparedSplitReady?(): boolean;
 }
 
 /** Recheck the same resource after HTTP failure without stranding the player. */
@@ -1232,9 +1240,10 @@ export function isNextPreparedFragmentNearReserveFloor(
 export const PREPARED_URGENT_ORIGIN_FLOOR_AHEAD_SECONDS = 38;
 
 /**
- * Fixed-seed sole-CDN tip floor (19857/19592): while contiguous ahead is strictly
+ * Contiguous tip floor (19857/19592 + mutual balanced): while ahead is strictly
  * below this, the exact first missing ordinal at the MSE tip must receive owner
  * admission within {@link FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS}.
+ * Shared by fixed-seed sole-CDN and mutual prepared bare/block tip admission.
  */
 export const FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS = 45;
 /** Bound from tip-hole observation to a coalesced owner admission attempt. */
@@ -1242,8 +1251,41 @@ export const FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS = 5_000;
 
 /** Prepared rollout gate for FRAG_LOADING successor cache-only P2P prefetch. */
 export function isPreparedNextFragmentPrefetchEnabled(): boolean {
-  return import.meta.env.VITE_WATCH_PREPARED_PARITY_SUSPENSION === 'true'
-    || import.meta.env.VITE_WATCH_PREPARED_FIXED_SEED === 'true';
+  return resolvePreparedSplitFlagMatrix().splitEnabled;
+}
+
+/**
+ * Arm the contiguous tip-admission timer for fixed-seed shared prefetch and/or
+ * mutual prepared bare/block ownership. Classic sole-seed cooperative alone
+ * must not arm (would change default CDN tip behavior).
+ */
+export function shouldArmPreparedContiguousTipAdmission(args: {
+  fixedSeedSharedPrefetch: boolean;
+  mutualPreparedSplitReady: boolean;
+}): boolean {
+  return args.fixedSeedSharedPrefetch === true || args.mutualPreparedSplitReady === true;
+}
+
+/**
+ * Per-tick gate for admitting the earliest MSE tip hole. Paused playback is
+ * intentionally allowed (paused cushion + reconnect refill). Seeking, closed
+ * URL, in-flight tip job, disarmed timer, or null ownership (reconnect /
+ * roster churn before mutual ready returns) skip the tick.
+ */
+export function shouldAdmitPreparedContiguousTipHole(args: {
+  tipAdmissionArmed: boolean;
+  seeking: boolean;
+  urlOpened: boolean;
+  tipAdmissionInFlight: boolean;
+  ownership: 'local' | 'remote' | null | undefined;
+  /** Playback pause state — retained for callers/tests; never blocks tip. */
+  paused?: boolean;
+}): boolean {
+  void args.paused;
+  if (!args.tipAdmissionArmed || args.seeking || !args.urlOpened || args.tipAdmissionInFlight) {
+    return false;
+  }
+  return args.ownership === 'local' || args.ownership === 'remote';
 }
 
 
@@ -1264,8 +1306,9 @@ export function fixedSeedContiguousAheadSeconds(reserve: PreparedPlaybackReserve
 }
 
 /**
- * True while fixed-seed sole-CDN playback must keep admitting the contiguous tip
+ * True while prepared tip admission must keep filling the contiguous tip
  * ordinal (ahead strictly below {@link FIXED_SEED_CONTIGUOUS_TIP_AHEAD_SECONDS}).
+ * Used by fixed-seed sole-CDN and mutual prepared bare/block modes.
  */
 export function isFixedSeedContiguousTipAdmissionUrgent(
   reserve: PreparedPlaybackReserve,
@@ -1300,7 +1343,10 @@ export function shouldDeferLocalFixedSeedWarmProvide(args: {
  * Exact first missing media fragment at the contiguous MSE tip while ahead &lt; 45s.
  * Tip-only (no successor): dual warm may still run separately, but the urgent path
  * must not skip the hole for a later ordinal (19857 armed 373+375 before 374;
- * nginx then idled ~71s before 376). Returns null when not urgent or tip is handled.
+ * nginx then idled ~71s before 376; balanced block-12 89430 left tip waits with
+ * near-zero buffers when this path was fixed-seed-gated). Returns null when not
+ * urgent or tip is handled. Ownership-agnostic — callers apply local provide /
+ * remote acquirePeer after selection.
  */
 export function selectFixedSeedContiguousTipAdmissionFragment(
   fragments: ReadonlyArray<PrefetchFragmentLike>,

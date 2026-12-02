@@ -24,12 +24,19 @@ import {
   selectExactNextMediaFragment,
   selectFixedSeedContiguousTipAdmissionFragment,
   selectFixedSeedSharedForwardPrefetchFragments,
+  shouldAdmitPreparedContiguousTipHole,
+  shouldArmPreparedContiguousTipAdmission,
   shouldDeferLocalFixedSeedWarmProvide,
   shouldEscalatePreparedDueTailToRemoteOwnerFill,
   shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
   PREPARED_OWNER_MAX_ACTIVE_ORIGIN_KEYS,
   type CachedHlsSegment,
 } from '../src/media/p2pHls.ts';
+import {
+  createPreparedSplitReadyEpoch,
+  resolvePreparedOrdinalOrigin,
+  selectPreparedOrdinalOwner,
+} from '../src/media/preparedOrdinalOwnership';
 
 (globalThis as typeof globalThis & { window: typeof globalThis }).window = globalThis;
 
@@ -799,7 +806,13 @@ test('FRAG_LOADING successor eligibility requires prepared rollout and verified 
   }), false);
   try {
     vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_FIXED_SEED', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_SPLIT', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', undefined);
     assert.equal(isPreparedNextFragmentPrefetchEnabled(), false);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', 'true');
+    assert.equal(isPreparedNextFragmentPrefetchEnabled(), true);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', undefined);
     vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', 'true');
     assert.equal(isPreparedNextFragmentPrefetchEnabled(), true);
   } finally {
@@ -1538,6 +1551,120 @@ test('fixed-seed shared forward prefetch selects earliest missing plus one succe
     isPresent: fragment => fragment.sn !== 11,
   });
   assert.deepEqual(onlyEarliest.map(fragment => fragment.sn), [11]);
+});
+
+test('mutual prepared tip admission arms without fixedSeedSharedPrefetch; classic stays off', () => {
+  assert.equal(shouldArmPreparedContiguousTipAdmission({
+    fixedSeedSharedPrefetch: false,
+    mutualPreparedSplitReady: false,
+  }), false, 'default / classic sole-seed must not arm tip admission');
+  assert.equal(shouldArmPreparedContiguousTipAdmission({
+    fixedSeedSharedPrefetch: false,
+    mutualPreparedSplitReady: true,
+  }), true, 'mutual bare/block arms tip admission');
+  assert.equal(shouldArmPreparedContiguousTipAdmission({
+    fixedSeedSharedPrefetch: true,
+    mutualPreparedSplitReady: false,
+  }), true, 'fixed-seed shared prefetch path preserved');
+  assert.equal(shouldArmPreparedContiguousTipAdmission({
+    fixedSeedSharedPrefetch: true,
+    mutualPreparedSplitReady: true,
+  }), true);
+});
+
+test('prepared tip hole admission allows paused and skips reconnect null ownership', () => {
+  const base = {
+    tipAdmissionArmed: true,
+    seeking: false,
+    urlOpened: true,
+    tipAdmissionInFlight: false,
+  };
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: 'local', paused: true,
+  }), true, 'paused cushion refill stays eligible');
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: 'remote', paused: false,
+  }), true);
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: null, paused: false,
+  }), false, 'reconnect / roster churn null ownership skips');
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: undefined, paused: true,
+  }), false);
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: 'local', seeking: true,
+  }), false);
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: 'local', urlOpened: false,
+  }), false);
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    ...base, ownership: 'local', tipAdmissionInFlight: true,
+  }), false);
+  assert.equal(shouldAdmitPreparedContiguousTipHole({
+    tipAdmissionArmed: false,
+    seeking: false,
+    urlOpened: true,
+    tipAdmissionInFlight: false,
+    ownership: 'local',
+  }), false);
+});
+
+test('mutual block-v1:12 tip admission selects earliest hole regardless of local ownership', () => {
+  // 89430-class: ownership was disjoint (no CDN dupes) but tip waits starved without
+  // tip-hole admission under mutual balanced. Tip selector must not skip a remote
+  // hole for a later local SN.
+  const roster = ['seed-z', 'viewer-a'] as const;
+  const blockEpoch = createPreparedSplitReadyEpoch({
+    roomId: 'roomABCD',
+    playbackMediaUrl: '/api/prepared-renditions/roomABCD/pkg_opaque/3/index.m3u8',
+    renditionRevision: 3,
+    ordinalBlock: true,
+  })!;
+  // Tip at SN 11 (still group0 / seed-z); SN 12 flips to viewer-a.
+  const frags = [10, 11, 12, 13].map(sn => ({
+    sn,
+    url: `https://cdn.test/seg_${String(sn).padStart(5, '0')}.m4s`,
+    start: sn * 2,
+    duration: 2,
+    cc: 0,
+  }));
+  const playheadSeconds = 10 * 2 + 0.5;
+  const bufferedThroughSeconds = 10 * 2 + 2; // tip ends at 10; ahead << 45
+  const present = new Set([10]);
+  const tip = selectFixedSeedContiguousTipAdmissionFragment(frags, {
+    playheadSeconds,
+    bufferedThroughSeconds,
+    isPresent: fragment => {
+      const plan = resolvePreparedOrdinalOrigin({
+        localId: 'viewer-a',
+        signedInSocketIds: [...roster],
+        ordinal: fragment.sn,
+        readyEpoch: blockEpoch,
+        readyPeerIds: ['seed-z'],
+        mediaEligible: true,
+      });
+      return isFixedSeedSharedPrefetchFragmentHandled({
+        ownership: plan?.role ?? null,
+        canLoadOrigin: plan?.role === 'local',
+        alreadyQueued: present.has(fragment.sn),
+      });
+    },
+  });
+  assert.equal(tip?.sn, 11);
+  assert.equal(selectPreparedOrdinalOwner(roster, 11, blockEpoch), 'seed-z');
+  assert.equal(
+    resolvePreparedOrdinalOrigin({
+      localId: 'viewer-a',
+      signedInSocketIds: [...roster],
+      ordinal: 11,
+      readyEpoch: blockEpoch,
+      readyPeerIds: ['seed-z'],
+      mediaEligible: true,
+    })?.role,
+    'remote',
+  );
+  // Viewer must not skip 11 for local-owned 12.
+  assert.equal(selectPreparedOrdinalOwner(roster, 12, blockEpoch), 'viewer-a');
 });
 
 test('fixed-seed contiguous tip admission is tip-only while ahead < 45s (19857 class)', () => {

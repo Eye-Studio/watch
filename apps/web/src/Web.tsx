@@ -53,6 +53,7 @@ import {
 import {
   createPreparedSplitReadyEpoch,
   resolvePreparedOrdinalOrigin,
+  resolvePreparedSplitFlagMatrix,
 } from './media/preparedOrdinalOwnership';
 import { isPreparedOriginPackageSegment } from './media/preparedOriginRange';
 import {
@@ -144,9 +145,12 @@ const getDiscoveryPlaybackPosition = (room: DiscoveryRoom, now: number) => {
 };
 
 
-/** Opt-in: prefix preparedReadyEpoch with fixed-seed-v2: and sticky-bind sole owner to classic seed. */
-const PREPARED_FIXED_SEED_ENABLED = import.meta.env.VITE_WATCH_PREPARED_FIXED_SEED === 'true';
-const PREPARED_SPLIT_ENABLED = PREPARED_FIXED_SEED_ENABLED;
+/** Lab A/B limbs — ORDINAL_BLOCK enables contiguous 12-segment ownership without arming suspension. */
+const {
+  fixedSeed: PREPARED_FIXED_SEED_ENABLED,
+  ordinalBlock: PREPARED_ORDINAL_BLOCK_ENABLED,
+  splitEnabled: PREPARED_SPLIT_ENABLED,
+} = resolvePreparedSplitFlagMatrix();
 
 const VIEWER_PREFERENCES_KEY = 'watch:viewer-preferences:v1';
 
@@ -366,6 +370,24 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         const peers = transport.availablePeers();
         const ready = transport.availablePreparedSplitPeers(epoch);
         return peers.length === 1 && ready.length === 1 && peers[0] === ready[0];
+      },
+      isMutualPreparedSplitReady: () => {
+        if (!preparedSplitEnabledRef.current || !preparedSplitLocalReadyRef.current) return false;
+        const local = socketRef.current?.id;
+        const epoch = preparedSplitEpochRef.current;
+        const transport = participantSegmentTransportRef.current;
+        if (!local || !epoch || !transport || !roomPeerStartupRef.current || !peerDiscoveryRef.current.epoch) {
+          return false;
+        }
+        return resolvePreparedOrdinalOrigin({
+          localId: local,
+          signedInSocketIds: [...preparedServePeersRef.current],
+          ordinal: 0,
+          readyEpoch: epoch,
+          readyPeerIds: transport.availablePreparedSplitPeers(epoch),
+          mediaEligible: true,
+          preferredOwnerId: activeMovieSeedRef.current,
+        }) != null;
       },
       isMovieOutboundCongested: () => {
         const transport = participantSegmentTransportRef.current;
@@ -2198,6 +2220,7 @@ const Web: React.FC<WebProps> = ({ setCurrentPath }) => {
         playbackMediaUrl: preparedPlayback.playbackMediaUrl,
         renditionRevision: preparedPlayback.renditionRevision,
         fixedSeed: PREPARED_FIXED_SEED_ENABLED,
+        ordinalBlock: PREPARED_ORDINAL_BLOCK_ENABLED,
       })
       : null;
     const enabled = Boolean(

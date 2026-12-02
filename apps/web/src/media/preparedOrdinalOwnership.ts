@@ -9,11 +9,64 @@ import { segmentQueryHash } from './segmentQueryHash';
  * peer remains on the roster (same id both browsers already share from the
  * server); lexical slot0 is only the departure fallback. Exact epoch equality
  * isolates v2 from Android lab `fixed-seed-v1` lexical slot0 — no unilateral
- * redefinition of v1. Playlist/init/bootstrap stay on the existing seed path;
- * ordinary HLS/MP4/live/legacy peers are unchanged.
+ * redefinition of v1. Disposable lab block ownership uses distinct
+ * `block-v1:12:` epochs with `floor(ordinal/12)%2` contiguous groups so mixed
+ * bare/fixed-seed peers cannot mutual-match. Playlist/init/bootstrap stay on
+ * the existing seed path; ordinary HLS/MP4/live/legacy peers are unchanged.
+ *
+ * Lab Vite A/B limbs (default all off; any one enables split hello/ownership):
+ * - VITE_WATCH_PREPARED_ORDINAL_SPLIT — bare even/odd ownership only
+ * - VITE_WATCH_PREPARED_ORDINAL_BLOCK — contiguous 12-segment block ownership
+ * - VITE_WATCH_PREPARED_PARITY_SUSPENSION — split + buffer-ahead suspension limb
+ * - VITE_WATCH_PREPARED_FIXED_SEED — split with fixed-seed-v2: sole owner
  */
 
 export type PreparedOwnerRoster = readonly [string, string];
+
+/** Snapshot of the independent prepared-split lab Vite flags. */
+export type PreparedSplitFlagMatrix = {
+  ordinalSplit: boolean;
+  ordinalBlock: boolean;
+  paritySuspension: boolean;
+  fixedSeed: boolean;
+  /** True when any limb enables prepared split hello / ordinal ownership. */
+  splitEnabled: boolean;
+  /**
+   * Bare hex epoch (even/odd). False when fixed-seed or block prefixes the epoch.
+   * ORDINAL_SPLIT alone keeps this true while suspension stays independently off.
+   */
+  bareAlternatingEpoch: boolean;
+  /** Contiguous block-v1:12 epoch while fixed-seed is not also selected. */
+  blockEpoch: boolean;
+};
+
+type PreparedSplitViteEnv = {
+  VITE_WATCH_PREPARED_ORDINAL_SPLIT?: unknown;
+  VITE_WATCH_PREPARED_ORDINAL_BLOCK?: unknown;
+  VITE_WATCH_PREPARED_PARITY_SUSPENSION?: unknown;
+  VITE_WATCH_PREPARED_FIXED_SEED?: unknown;
+};
+
+/** Resolve the lab prepared-split flag matrix (defaults all off). */
+export function resolvePreparedSplitFlagMatrix(
+  env: PreparedSplitViteEnv = import.meta.env as PreparedSplitViteEnv,
+): PreparedSplitFlagMatrix {
+  const ordinalSplit = env.VITE_WATCH_PREPARED_ORDINAL_SPLIT === 'true';
+  const ordinalBlock = env.VITE_WATCH_PREPARED_ORDINAL_BLOCK === 'true';
+  const paritySuspension = env.VITE_WATCH_PREPARED_PARITY_SUSPENSION === 'true';
+  const fixedSeed = env.VITE_WATCH_PREPARED_FIXED_SEED === 'true';
+  const splitEnabled = ordinalSplit || ordinalBlock || paritySuspension || fixedSeed;
+  return {
+    ordinalSplit,
+    ordinalBlock,
+    paritySuspension,
+    fixedSeed,
+    splitEnabled,
+    // Fixed-seed wins epoch shape when co-enabled so v1/v2 interop stays intact.
+    bareAlternatingEpoch: splitEnabled && !fixedSeed && !ordinalBlock,
+    blockEpoch: splitEnabled && ordinalBlock && !fixedSeed,
+  };
+}
 
 export type PreparedOrdinalOriginPlan = {
   owner: string;
@@ -32,11 +85,17 @@ export const PREPARED_FIXED_SEED_EPOCH_PREFIX = 'fixed-seed-v2:';
 /** Legacy Android/web lab prefix: lexical roster slot0 only — do not redefine. */
 export const PREPARED_FIXED_SEED_V1_EPOCH_PREFIX = 'fixed-seed-v1:';
 
+/** Disposable contiguous-block lab size (N≈8–16 plan; fixed at 12 for this A/B). */
+export const PREPARED_ORDINAL_BLOCK_SIZE = 12;
+
+/** Distinct ready-epoch prefix: no mutual-match with bare or fixed-seed peers. */
+export const PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX = `block-v1:${PREPARED_ORDINAL_BLOCK_SIZE}:`;
+
 const PREPARED_READY_EPOCH_BODY_RE = /^[a-f0-9]{64}$/;
-const PREPARED_READY_EPOCH_RE = /^(?:fixed-seed-v(?:1|2):)?[a-f0-9]{64}$/;
+const PREPARED_READY_EPOCH_RE = /^(?:(?:fixed-seed-v(?:1|2):)|(?:block-v1:12:))?[a-f0-9]{64}$/;
 const PREPARED_FIXED_SEED_PREFIX_RE = /^fixed-seed-v(?:1|2):/;
 
-/** Accept alternating (64 hex) or fixed-seed (`fixed-seed-v1|v2:` + 64 hex) epochs. */
+/** Accept alternating (64 hex), fixed-seed, or block-v1:12 epochs. */
 export function isPreparedReadyEpoch(value: string | null | undefined): value is string {
   return typeof value === 'string' && PREPARED_READY_EPOCH_RE.test(value);
 }
@@ -55,6 +114,13 @@ export function isPreparedFixedSeedV2Epoch(value: string | null | undefined): bo
     && PREPARED_READY_EPOCH_BODY_RE.test(value.slice(PREPARED_FIXED_SEED_EPOCH_PREFIX.length));
 }
 
+/** True when the advertised epoch opted into contiguous 12-segment block ownership. */
+export function isPreparedOrdinalBlockEpoch(value: string | null | undefined): boolean {
+  return typeof value === 'string'
+    && value.startsWith(PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX)
+    && PREPARED_READY_EPOCH_BODY_RE.test(value.slice(PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX.length));
+}
+
 /** Stable opaque epoch for hello readiness (never a raw media URL). */
 export function createPreparedSplitReadyEpoch(args: {
   roomId: string;
@@ -63,6 +129,11 @@ export function createPreparedSplitReadyEpoch(args: {
   renditionRevision: number;
   /** When true, prefix with fixed-seed-v2: so mixed peers cannot mutual-match. */
   fixedSeed?: boolean;
+  /**
+   * When true (and fixedSeed is false), prefix with block-v1:12: for contiguous
+   * block ownership. Ignored when fixedSeed wins the epoch shape.
+   */
+  ordinalBlock?: boolean;
 }): string | null {
   const { roomId, playbackMediaUrl, renditionRevision } = args;
   if (!roomId || !playbackMediaUrl || !Number.isSafeInteger(renditionRevision) || renditionRevision < 1) {
@@ -73,7 +144,9 @@ export function createPreparedSplitReadyEpoch(args: {
   }
   const body = segmentQueryHash(`${roomId}\0${playbackMediaUrl}\0${renditionRevision}`);
   if (!body || !PREPARED_READY_EPOCH_BODY_RE.test(body)) return null;
-  return args.fixedSeed ? `${PREPARED_FIXED_SEED_EPOCH_PREFIX}${body}` : body;
+  if (args.fixedSeed) return `${PREPARED_FIXED_SEED_EPOCH_PREFIX}${body}`;
+  if (args.ordinalBlock) return `${PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX}${body}`;
+  return body;
 }
 
 /** Authoritative trusted roster: exactly two distinct sorted socket IDs. */
@@ -94,6 +167,7 @@ export function isPreparedMediaOrdinal(ordinal: number): boolean {
 /**
  * Deterministic owner from stable roster slots.
  * Default: even → slot 0, odd → slot 1.
+ * Block-v1:12: floor(ordinal/12)%2 → slot.
  * Fixed-seed v2: classic preferredOwnerId while still on the roster; else lexical slot0.
  * Fixed-seed v1 (legacy): lexical slot0 only — never apply preferredOwnerId under v1.
  */
@@ -116,6 +190,9 @@ export function selectPreparedOrdinalOwner(
     }
     return roster[0]!;
   }
+  if (readyEpoch && isPreparedOrdinalBlockEpoch(readyEpoch)) {
+    return roster[Math.floor(ordinal / PREPARED_ORDINAL_BLOCK_SIZE) % 2]!;
+  }
   return roster[ordinal % 2]!;
 }
 
@@ -137,7 +214,7 @@ export function isPreparedSplitFragmentEligible(args: {
  * for the same opaque epoch and the fragment is prepared media-eligible.
  * Mismatched/legacy/undefined readiness returns null (caller keeps seed election).
  * Fixed-seed v2 prefers preferredOwnerId while in roster; v1 / missing preferred
- * keep lexical slot0; unprefixed keep alternating.
+ * keep lexical slot0; block-v1:12 uses contiguous groups; unprefixed keep alternating.
  */
 export function resolvePreparedOrdinalOrigin(args: {
   localId: string;

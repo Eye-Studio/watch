@@ -19,6 +19,8 @@ import {
   selectExactNextMediaFragment,
   selectFixedSeedContiguousTipAdmissionFragment,
   selectFixedSeedSharedForwardPrefetchFragments,
+  shouldAdmitPreparedContiguousTipHole,
+  shouldArmPreparedContiguousTipAdmission,
   shouldDeferLocalFixedSeedWarmProvide,
   shouldEscalatePreparedSuccessorPrefetchToRemoteOwnerFill,
   trustedHlsMediaOrdinal,
@@ -791,7 +793,13 @@ export const useUrlPlayback = ({
         let tipAdmissionInFlight: AbortController | null = null;
         const tipAdmissionTickMs = Math.min(1_000, FIXED_SEED_CONTIGUOUS_TIP_ADMISSION_BUDGET_MS);
         const tipAdmissionTimer = window.setInterval(() => {
-          if (cancelled || hlsRef.current !== hls || !hlsSegmentStore?.isFixedSeedSharedPrefetch()) return;
+          if (cancelled || hlsRef.current !== hls || !hlsSegmentStore) return;
+          // Fixed-seed shared prefetch OR mutual prepared bare/block — not classic sole-seed.
+          const tipAdmissionArmed = shouldArmPreparedContiguousTipAdmission({
+            fixedSeedSharedPrefetch: hlsSegmentStore.isFixedSeedSharedPrefetch(),
+            mutualPreparedSplitReady: hlsPeerTransport?.isMutualPreparedSplitReady?.() === true,
+          });
+          if (!tipAdmissionArmed) return;
           if (video.seeking || !urlHasOpenedRef.current || tipAdmissionInFlight) return;
           const bufferedThrough = sampleContiguousBufferedThrough();
           if (bufferedThrough == null) return;
@@ -820,7 +828,15 @@ export const useUrlPlayback = ({
           });
           if (!tip) return;
           const ownership = hlsPeerTransport?.cooperativeOrigin?.(tip.sn, tip.url) ?? null;
-          if (ownership == null) return;
+          // Paused stays eligible; reconnect/roster churn (ownership null) skips the tick.
+          if (!shouldAdmitPreparedContiguousTipHole({
+            tipAdmissionArmed: true,
+            seeking: video.seeking,
+            urlOpened: urlHasOpenedRef.current,
+            tipAdmissionInFlight: Boolean(tipAdmissionInFlight),
+            ownership,
+            paused: video.paused,
+          })) return;
           const request = createHlsSegmentRequest({
             url: tip.url,
             rangeStart: tip.rangeStart,

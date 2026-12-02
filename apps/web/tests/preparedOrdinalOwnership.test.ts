@@ -1,23 +1,105 @@
 import assert from 'node:assert/strict';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPreparedOwnerRoster,
   createPreparedSplitReadyEpoch,
   isPreparedFixedSeedEpoch,
   isPreparedFixedSeedV2Epoch,
   isPreparedMediaOrdinal,
+  isPreparedOrdinalBlockEpoch,
   isPreparedReadyEpoch,
   isPreparedSplitFragmentEligible,
   PREPARED_FIXED_SEED_EPOCH_PREFIX,
   PREPARED_FIXED_SEED_V1_EPOCH_PREFIX,
+  PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX,
+  PREPARED_ORDINAL_BLOCK_SIZE,
   isPreparedParitySuspensionMissReason,
   preparedSplitBlocksLocalDirect,
   resolvePreparedOrdinalOrigin,
+  resolvePreparedSplitFlagMatrix,
   selectPreparedOrdinalOwner,
 } from '../src/media/preparedOrdinalOwnership';
 
 const ROOM = 'roomABCD';
 const PATH = '/api/prepared-renditions/roomABCD/pkg_opaque/3/index.m3u8';
+
+describe('prepared split lab Vite flag matrix', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('defaults all limbs off', () => {
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_SPLIT', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_FIXED_SEED', undefined);
+    expect(resolvePreparedSplitFlagMatrix()).toEqual({
+      ordinalSplit: false,
+      ordinalBlock: false,
+      paritySuspension: false,
+      fixedSeed: false,
+      splitEnabled: false,
+      bareAlternatingEpoch: false,
+      blockEpoch: false,
+    });
+  });
+
+  it('ORDINAL_BLOCK alone enables contiguous block ownership without arming suspension', () => {
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_SPLIT', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', 'true');
+    vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_FIXED_SEED', undefined);
+    expect(resolvePreparedSplitFlagMatrix()).toEqual({
+      ordinalSplit: false,
+      ordinalBlock: true,
+      paritySuspension: false,
+      fixedSeed: false,
+      splitEnabled: true,
+      bareAlternatingEpoch: false,
+      blockEpoch: true,
+    });
+  });
+
+  it('ORDINAL_SPLIT alone enables bare even/odd without arming suspension', () => {
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_SPLIT', 'true');
+    vi.stubEnv('VITE_WATCH_PREPARED_ORDINAL_BLOCK', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_PARITY_SUSPENSION', undefined);
+    vi.stubEnv('VITE_WATCH_PREPARED_FIXED_SEED', undefined);
+    expect(resolvePreparedSplitFlagMatrix()).toEqual({
+      ordinalSplit: true,
+      ordinalBlock: false,
+      paritySuspension: false,
+      fixedSeed: false,
+      splitEnabled: true,
+      bareAlternatingEpoch: true,
+      blockEpoch: false,
+    });
+  });
+
+  it('fixed-seed wins epoch shape when co-enabled with ORDINAL_BLOCK', () => {
+    expect(resolvePreparedSplitFlagMatrix({
+      VITE_WATCH_PREPARED_ORDINAL_BLOCK: 'true',
+      VITE_WATCH_PREPARED_FIXED_SEED: 'true',
+    })).toMatchObject({
+      ordinalBlock: true,
+      fixedSeed: true,
+      splitEnabled: true,
+      bareAlternatingEpoch: false,
+      blockEpoch: false,
+    });
+  });
+
+  it('rejects non-exact truthy strings for every limb', () => {
+    for (const value of ['1', 'TRUE', 'yes', ''] as const) {
+      expect(resolvePreparedSplitFlagMatrix({
+        VITE_WATCH_PREPARED_ORDINAL_SPLIT: value,
+        VITE_WATCH_PREPARED_ORDINAL_BLOCK: value,
+        VITE_WATCH_PREPARED_PARITY_SUSPENSION: value,
+        VITE_WATCH_PREPARED_FIXED_SEED: value,
+      }).splitEnabled).toBe(false);
+    }
+  });
+});
 
 describe('prepared split ready epoch', () => {
   it('builds a stable opaque epoch without embedding a raw media URL shape', () => {
@@ -62,6 +144,41 @@ describe('prepared split ready epoch', () => {
     expect(isPreparedFixedSeedEpoch(legacyV1)).toBe(true);
     expect(isPreparedFixedSeedV2Epoch(legacyV1)).toBe(false);
     expect(legacyV1).not.toEqual(fixed);
+  });
+
+  it('opt-in ordinal block prefixes block-v1:12 and stays distinct from bare/fixed-seed', () => {
+    const alternating = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+    })!;
+    const block = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      ordinalBlock: true,
+    })!;
+    const fixed = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      fixedSeed: true,
+    })!;
+    expect(block).toBe(`${PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX}${alternating}`);
+    expect(block.startsWith('block-v1:12:')).toBe(true);
+    expect(isPreparedReadyEpoch(block)).toBe(true);
+    expect(isPreparedOrdinalBlockEpoch(block)).toBe(true);
+    expect(isPreparedFixedSeedEpoch(block)).toBe(false);
+    expect(block).not.toEqual(alternating);
+    expect(block).not.toEqual(fixed);
+    // fixedSeed wins when both options are requested.
+    expect(createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      fixedSeed: true,
+      ordinalBlock: true,
+    })).toBe(fixed);
   });
 
   it('rejects undefined / incomplete prepared scope', () => {
@@ -109,6 +226,68 @@ describe('prepared ordinal parity ownership', () => {
     expect(selectPreparedOrdinalOwner(roster, 1)).toBe('viewer-a');
     expect(selectPreparedOrdinalOwner(roster, 2)).toBe('seed-z');
     expect(selectPreparedOrdinalOwner(roster, 3)).toBe('viewer-a');
+  });
+
+  it('block-v1:12 assigns contiguous groups with owner symmetry and boundary flip at 11→12', () => {
+    const blockEpoch = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      ordinalBlock: true,
+    })!;
+    expect(PREPARED_ORDINAL_BLOCK_SIZE).toBe(12);
+    // Group 0 (0..11) → slot0; group 1 (12..23) → slot1.
+    expect(selectPreparedOrdinalOwner(roster, 0, blockEpoch)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 11, blockEpoch)).toBe('seed-z');
+    expect(selectPreparedOrdinalOwner(roster, 12, blockEpoch)).toBe('viewer-a');
+    expect(selectPreparedOrdinalOwner(roster, 23, blockEpoch)).toBe('viewer-a');
+    expect(selectPreparedOrdinalOwner(roster, 24, blockEpoch)).toBe('seed-z');
+
+    const signedIn = [...roster];
+    const owners = new Set<string>();
+    for (const ordinal of [11, 12] as const) {
+      const onViewer = resolvePreparedOrdinalOrigin({
+        localId: 'viewer-a',
+        signedInSocketIds: signedIn,
+        ordinal,
+        readyEpoch: blockEpoch,
+        readyPeerIds: ['seed-z'],
+        mediaEligible: true,
+      });
+      const onSeed = resolvePreparedOrdinalOrigin({
+        localId: 'seed-z',
+        signedInSocketIds: signedIn,
+        ordinal,
+        readyEpoch: blockEpoch,
+        readyPeerIds: ['viewer-a'],
+        mediaEligible: true,
+      });
+      expect(onViewer).not.toBeNull();
+      expect(onSeed).not.toBeNull();
+      // Both sides name the same sole CDN owner — no dual authorization.
+      expect(onViewer!.owner).toBe(onSeed!.owner);
+      expect(onViewer!.owner).toBe(selectPreparedOrdinalOwner(roster, ordinal, blockEpoch));
+      const localCdn = [onViewer!, onSeed!].filter((plan) => plan.role === 'local');
+      expect(localCdn).toHaveLength(1);
+      owners.add(onViewer!.owner);
+    }
+    // Boundary ordinals belong to disjoint peers.
+    expect(owners.size).toBe(2);
+    expect(selectPreparedOrdinalOwner(roster, 11, blockEpoch))
+      .not.toBe(selectPreparedOrdinalOwner(roster, 12, blockEpoch));
+  });
+
+  it('block ownership keeps a full 12-segment group on one peer before flipping', () => {
+    const blockEpoch = createPreparedSplitReadyEpoch({
+      roomId: ROOM,
+      playbackMediaUrl: PATH,
+      renditionRevision: 3,
+      ordinalBlock: true,
+    })!;
+    const group0 = Array.from({ length: 12 }, (_, i) => selectPreparedOrdinalOwner(roster, i, blockEpoch));
+    const group1 = Array.from({ length: 12 }, (_, i) => selectPreparedOrdinalOwner(roster, i + 12, blockEpoch));
+    expect(new Set(group0)).toEqual(new Set(['seed-z']));
+    expect(new Set(group1)).toEqual(new Set(['viewer-a']));
   });
 
   it('fixed-seed v2 without preferredOwner still binds both ordinals to lexical slot0', () => {
@@ -436,6 +615,44 @@ describe('prepared split readiness gates', () => {
       readyPeerIds: ['beta'],
       mediaEligible: true,
     })).toMatchObject({ owner: 'beta', role: 'remote' });
+  });
+
+  it('exact epoch equality isolates block-v1:12 from bare and fixed-seed/v1 peers', () => {
+    const blockEpoch = `${PREPARED_ORDINAL_BLOCK_EPOCH_PREFIX}${epoch}`;
+    const fixedEpoch = `${PREPARED_FIXED_SEED_EPOCH_PREFIX}${epoch}`;
+    const legacyV1 = `${PREPARED_FIXED_SEED_V1_EPOCH_PREFIX}${epoch}`;
+    expect(blockEpoch).not.toEqual(epoch);
+    expect(blockEpoch).not.toEqual(fixedEpoch);
+    expect(blockEpoch).not.toEqual(legacyV1);
+    // Block local vs bare/fixed/v1 peer: transport yields no matching ready peers → null.
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 0,
+      readyEpoch: blockEpoch,
+      readyPeerIds: [],
+      mediaEligible: true,
+    })).toBeNull();
+    // Mutual block still activates contiguous ownership.
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 11,
+      readyEpoch: blockEpoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toMatchObject({ owner: 'alpha', role: 'local' });
+    expect(resolvePreparedOrdinalOrigin({
+      localId: 'alpha',
+      signedInSocketIds: roster,
+      ordinal: 12,
+      readyEpoch: blockEpoch,
+      readyPeerIds: ['beta'],
+      mediaEligible: true,
+    })).toMatchObject({ owner: 'beta', role: 'remote' });
+    // Wrong block version/size prefix is not a ready epoch → no ownership.
+    expect(isPreparedReadyEpoch(`block-v1:8:${epoch}`)).toBe(false);
+    expect(isPreparedReadyEpoch(`block-v2:12:${epoch}`)).toBe(false);
   });
 
   it('falls back on roster size changes and foreign ready peers (reconnect / rollover)', () => {
