@@ -65,6 +65,14 @@ services:
       TURN_PUBLIC_HOST: ${TURN_PUBLIC_HOST}
       TURN_AUTH_SECRET: ${TURN_AUTH_SECRET}
       TURN_PORT: ${TURN_PORT:-3480}
+      # Optional trusted prepared renditions: set both JSON map and absolute
+      # container root together, or leave both blank to keep the feature off.
+      WATCH_TRUSTED_PREPARED_RENDITIONS_JSON: ${WATCH_TRUSTED_PREPARED_RENDITIONS_JSON:-}
+      WATCH_TRUSTED_PREPARED_RENDITIONS_ROOT: ${WATCH_TRUSTED_PREPARED_RENDITIONS_ROOT:-}
+    volumes:
+      # Read-only host packages tree. Feature stays disabled until both env
+      # vars above are set; ROOT should then be /var/lib/watch/prepared-renditions.
+      - ${WATCH_TRUSTED_PREPARED_PACKAGES_HOST:-./packages}:/var/lib/watch/prepared-renditions:ro
     depends_on:
       redis:
         condition: service_healthy

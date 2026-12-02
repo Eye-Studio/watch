@@ -26,6 +26,7 @@ const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 const APPROVED_PREPARED_PROFILES = new Set([
   'watch-h264-1280k-aac96-fmp4-2s',
   'watch-h264-960k-aac96-fmp4-2s',
+  'watch-h264-720k-aac96-fmp4-2s',
 ]);
 const packageMetadata = new Map<string, Promise<{ directory: string; segmentCount: number }>>();
 const contentEtags = new Map<string, string>();

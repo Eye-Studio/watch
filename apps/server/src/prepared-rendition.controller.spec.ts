@@ -137,6 +137,7 @@ describe('prepared rendition private HTTP route', () => {
 
   it.each([
     ['watch-h264-960k-aac96-fmp4-2s', 206],
+    ['watch-h264-720k-aac96-fmp4-2s', 206],
     ['unregistered-local-encode', 404],
   ])('only serves approved profile %s', async (profile, status) => {
     await writeFile(path.join(packagePath, 'manifest.json'), JSON.stringify({
