@@ -1677,6 +1677,61 @@ test('mutual block6 tip refill chains peer always; local only when reserve needs
   }), false);
 });
 
+test('fixed-seed tip refill chains remote always; local only when reserve needs refill and idle', () => {
+  // 75060: sole-CDN web guest dipped to 26.4s while seed held 35.6s under
+  // 2 Mbit UDP — fixed-seed tip stayed timer-paced after useful remote
+  // completions while MSE ahead was still sparse. Mirror block-6 remote
+  // cadence; keep local half-duplex yield gates.
+  const urgent = { playheadSeconds: 10, bufferedThroughSeconds: 30 };
+  const healthy = { playheadSeconds: 10, bufferedThroughSeconds: 60 };
+  const idle = { pendingRemoteDemand: false, movieOutboundCongested: false };
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: false,
+    fixedSeedSharedPrefetch: true,
+    completedOwnership: 'remote',
+    reserve: healthy,
+    pendingRemoteDemand: true,
+    movieOutboundCongested: true,
+  }), true, 'fixed-seed remote tip success always chains');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: false,
+    fixedSeedSharedPrefetch: true,
+    completedOwnership: 'local',
+    reserve: urgent,
+    ...idle,
+  }), true, 'fixed-seed local CDN tip chains when reserve needs refill and mesh is idle');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: false,
+    fixedSeedSharedPrefetch: true,
+    completedOwnership: 'local',
+    reserve: healthy,
+    ...idle,
+  }), false, 'fixed-seed local yields when contiguous reserve is already healthy');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: false,
+    fixedSeedSharedPrefetch: true,
+    completedOwnership: 'local',
+    reserve: urgent,
+    pendingRemoteDemand: true,
+    movieOutboundCongested: false,
+  }), false, 'fixed-seed local yields while admitted remote owner demand is waiting');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: false,
+    fixedSeedSharedPrefetch: true,
+    completedOwnership: 'local',
+    reserve: urgent,
+    pendingRemoteDemand: false,
+    movieOutboundCongested: true,
+  }), false, 'fixed-seed local yields while queued movie outbound is congested');
+  assert.equal(shouldChainPreparedContiguousTipRefill({
+    mutualBlock6Ready: false,
+    fixedSeedSharedPrefetch: false,
+    completedOwnership: 'remote',
+    reserve: urgent,
+    ...idle,
+  }), false, 'bare / classic without fixed-seed keeps timer pacing');
+});
+
 test('mutual block-v1:12 tip admission selects earliest hole regardless of local ownership', () => {
   // 89430-class: ownership was disjoint (no CDN dupes) but tip waits starved without
   // tip-hole admission under mutual balanced. Tip selector must not skip a remote

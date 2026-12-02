@@ -946,11 +946,12 @@ export const useUrlPlayback = ({
             rangeEnd: tip.rangeEnd,
           });
           if (hlsSegmentStore.get(request.key)) return;
-          // Only mutual block-v1:6 may drop the post-success 1s gap; fixed-seed /
-          // bare / block-12 keep timer-paced admission to avoid prior CDN races.
-          // Local CDN completions also require urgent contiguous reserve and no
-          // pending remote demand / queued movie outbound so eager refill cannot
-          // suppress native/remote uplink+CDN under half-duplex caps.
+          // Mutual block-v1:6 and fixed-seed shared prefetch may drop the
+          // post-success 1s gap (remote always; local only while tip-urgent and
+          // mesh egress idle). Bare / block-12 stay timer-paced. Local CDN
+          // completions still yield to admitted remote demand / queued movie
+          // outbound so eager refill cannot suppress uplink+CDN under
+          // half-duplex caps.
           const releaseTipJob = (
             job: AbortController,
             succeeded: boolean,
@@ -967,6 +968,7 @@ export const useUrlPlayback = ({
               !succeeded
               || !shouldChainPreparedContiguousTipRefill({
                 mutualBlock6Ready,
+                fixedSeedSharedPrefetch: hlsSegmentStore.isFixedSeedSharedPrefetch(),
                 completedOwnership,
                 reserve,
                 pendingRemoteDemand: hlsSegmentStore.hasPendingAdmittedOwnerFill(),

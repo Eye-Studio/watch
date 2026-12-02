@@ -1363,21 +1363,30 @@ export function isFixedSeedContiguousTipAdmissionUrgent(
 }
 
 /**
- * Completion-driven mutual block-6 tip refill may skip the 1s recovery tick
- * without starving a remote peer under half-duplex caps.
+ * Completion-driven tip refill may skip the 1s recovery tick without starving
+ * a remote peer under half-duplex caps.
  *
- * Mutual ready already proves capability negotiation (`preparedSplit` +
- * demandFill + exact epoch). Remote/peer tip completions always chain so
- * homogeneous browser pairs keep peer-receive cadence. Local CDN tip
- * completions chain only while contiguous reserve still needs refill
- * ({@link isFixedSeedContiguousTipAdmissionUrgent}) and neither an admitted
- * remote owner demand nor queued movie outbound payload is waiting — otherwise
- * eager local chaining saturates DC TX and suppresses the peer's CDN+uplink
- * (mixed: browser TX≫RX, native served=0 / near-zero reserve). No UA /
- * platform / lab gates; ownership, single-in-flight, and wire stay unchanged.
+ * Eligible modes: mutual block-6 readiness (`preparedSplit` + demandFill +
+ * exact epoch) **or** sticky fixed-seed shared prefetch. Fixed-seed guests
+ * otherwise idle up to ~1s between useful remote tip completions while MSE
+ * ahead is still sparse (75060: seed 35.6s / guest 26.4s, UDP direct, sole
+ * CDN) — block-6 already chained remotes; fixed-seed kept timer pacing only
+ * to avoid pre-waitlist CDN races that {@link fixedSeedLocalOriginDemandProvideOptions}
+ * closed. Bare / block-12 stay timer-paced.
+ *
+ * Remote/peer tip completions always chain so receive cadence stays tight.
+ * Local CDN tip completions chain only while contiguous reserve still needs
+ * refill ({@link isFixedSeedContiguousTipAdmissionUrgent}) and neither an
+ * admitted remote owner demand nor queued movie outbound payload is waiting —
+ * otherwise eager local chaining saturates DC TX and suppresses the peer's
+ * CDN+uplink. No UA / platform / lab gates; ownership, single-in-flight, and
+ * wire stay unchanged. Pause startup and seed-departure still rely on the
+ * existing admit gates (null ownership / abort → no chain).
  */
 export function shouldChainPreparedContiguousTipRefill(args: {
   mutualBlock6Ready: boolean;
+  /** Sticky fixed-seed sole-CDN shared prefetch (follower tips are remote). */
+  fixedSeedSharedPrefetch?: boolean;
   completedOwnership: 'local' | 'remote';
   /** Contiguous MSE tip still below the tip-admission floor. */
   reserve: PreparedPlaybackReserve | null | undefined;
@@ -1386,7 +1395,9 @@ export function shouldChainPreparedContiguousTipRefill(args: {
   /** Queued outbound movie payload waiting (DC above low-water). */
   movieOutboundCongested: boolean;
 }): boolean {
-  if (!args.mutualBlock6Ready) return false;
+  const completionDriven = args.mutualBlock6Ready === true
+    || args.fixedSeedSharedPrefetch === true;
+  if (!completionDriven) return false;
   if (args.completedOwnership === 'remote') return true;
   if (args.pendingRemoteDemand || args.movieOutboundCongested) return false;
   if (!args.reserve) return false;
